@@ -33,7 +33,7 @@ fn the_command_reports_each_outcome_and_refused_paths() {
     );
     assert!(out.contains("unchanged: "), "{out}");
     assert!(
-        out.contains("1 written, 0 updated, 33 unchanged, 1 refused"),
+        out.contains("1 written, 0 updated, 40 unchanged, 1 refused"),
         "{out}"
     );
     assert!(out.contains("--force"), "{out}");
@@ -94,11 +94,18 @@ fn refresh_output_matches_the_golden_text() {
         "node/agents/factory-kb-refresher.md",
         "node/agents/factory-security-reviewer.md",
         "node/agents/factory-spec-reviewer.md",
+        "python/config.toml",
+        "python/agents/factory-builder.md",
+        "python/agents/factory-code-reviewer.md",
+        "python/agents/factory-intake-drafter.md",
+        "python/agents/factory-kb-refresher.md",
+        "python/agents/factory-security-reviewer.md",
+        "python/agents/factory-spec-reviewer.md",
     ] {
         expected.push(format!("unchanged: {}", p(rel)));
     }
     expected.push(format!("refused: {}", p("rust/config.toml")));
-    expected.push("1 written, 0 updated, 33 unchanged, 1 refused".to_string());
+    expected.push("1 written, 0 updated, 40 unchanged, 1 refused".to_string());
     expected.push(
         "refused files differ from every known text, use --force to overwrite them".to_string(),
     );
@@ -138,7 +145,7 @@ fn the_refresh_output_is_byte_identical() {
             p.join("go/agents").join(a).display()
         ));
     }
-    for name in ["ruby", "csharp", "node"] {
+    for name in ["ruby", "csharp", "node", "python"] {
         expected.push(format!(
             "unchanged: {}",
             p.join(name).join("config.toml").display()
@@ -151,9 +158,36 @@ fn the_refresh_output_is_byte_identical() {
         }
     }
     expected.push(format!("refused: {}", p.join("rust/config.toml").display()));
-    expected.push("1 written, 0 updated, 33 unchanged, 1 refused".to_string());
+    expected.push("1 written, 0 updated, 40 unchanged, 1 refused".to_string());
     expected.push(
         "refused files differ from every known text, use --force to overwrite them".to_string(),
     );
     assert_eq!(run(&home, &["refresh"]), expected.join("\n"));
+}
+
+#[test]
+fn refresh_adds_the_python_preset_to_an_older_home() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let home = Home::at(tmp.path().join("home"));
+    preset::seed(&home.presets_dir()).expect("seed");
+    let python = home.presets_dir().join("python");
+    std::fs::remove_dir_all(&python).expect("rm");
+
+    let out = run(&home, &["refresh"]);
+    for rel in [
+        "config.toml",
+        "agents/factory-builder.md",
+        "agents/factory-code-reviewer.md",
+        "agents/factory-intake-drafter.md",
+        "agents/factory-kb-refresher.md",
+        "agents/factory-security-reviewer.md",
+        "agents/factory-spec-reviewer.md",
+    ] {
+        let line = format!("written: {}", python.join(rel).display());
+        assert!(out.contains(&line), "{rel}: {out}");
+    }
+    assert!(
+        out.contains("7 written, 0 updated, 35 unchanged, 0 refused"),
+        "{out}"
+    );
 }

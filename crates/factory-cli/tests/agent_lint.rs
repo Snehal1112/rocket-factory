@@ -906,6 +906,10 @@ fn agent_max_turns_match_the_driver_constants() -> TestResult {
             factory_engine::BUILDER_MAX_TURNS,
         ),
         (
+            "crates/factory-core/presets/python/agents/factory-builder.md",
+            factory_engine::BUILDER_MAX_TURNS,
+        ),
+        (
             "crates/factory-core/presets/rust/agents/factory-code-reviewer.md",
             factory_engine::REVIEWER_MAX_TURNS,
         ),
@@ -926,6 +930,10 @@ fn agent_max_turns_match_the_driver_constants() -> TestResult {
             factory_engine::REVIEWER_MAX_TURNS,
         ),
         (
+            "crates/factory-core/presets/python/agents/factory-code-reviewer.md",
+            factory_engine::REVIEWER_MAX_TURNS,
+        ),
+        (
             "crates/factory-core/presets/rust/agents/factory-security-reviewer.md",
             factory_engine::REVIEWER_MAX_TURNS,
         ),
@@ -943,6 +951,10 @@ fn agent_max_turns_match_the_driver_constants() -> TestResult {
         ),
         (
             "crates/factory-core/presets/node/agents/factory-security-reviewer.md",
+            factory_engine::REVIEWER_MAX_TURNS,
+        ),
+        (
+            "crates/factory-core/presets/python/agents/factory-security-reviewer.md",
             factory_engine::REVIEWER_MAX_TURNS,
         ),
     ];
@@ -1001,13 +1013,14 @@ fn security_reviewer_files_follow_the_reviewer_contract() -> TestResult {
     Ok(())
 }
 
-/// Every reviewer agent file of the five presets.
-const REVIEWER_FILES: [&str; 5] = [
+/// Every reviewer agent file of the six presets.
+const REVIEWER_FILES: [&str; 6] = [
     "crates/factory-core/presets/rust/agents/factory-code-reviewer.md",
     "crates/factory-core/presets/go/agents/factory-code-reviewer.md",
     "crates/factory-core/presets/ruby/agents/factory-code-reviewer.md",
     "crates/factory-core/presets/csharp/agents/factory-code-reviewer.md",
     "crates/factory-core/presets/node/agents/factory-code-reviewer.md",
+    "crates/factory-core/presets/python/agents/factory-code-reviewer.md",
 ];
 
 #[test]
@@ -1045,12 +1058,13 @@ fn reviewer_files_carry_the_vision_rule_and_declined_to_judge() -> TestResult {
     Ok(())
 }
 
-const PRESET_BUILDERS: [&str; 5] = [
+const PRESET_BUILDERS: [&str; 6] = [
     "crates/factory-core/presets/rust/agents/factory-builder.md",
     "crates/factory-core/presets/go/agents/factory-builder.md",
     "crates/factory-core/presets/ruby/agents/factory-builder.md",
     "crates/factory-core/presets/csharp/agents/factory-builder.md",
     "crates/factory-core/presets/node/agents/factory-builder.md",
+    "crates/factory-core/presets/python/agents/factory-builder.md",
 ];
 
 #[test]
@@ -1290,7 +1304,7 @@ fn reviewer_files_walk_the_acceptance_criteria() -> TestResult {
     Ok(())
 }
 
-const MARKED: [&str; 10] = [
+const MARKED: [&str; 12] = [
     "crates/factory-core/presets/rust/agents/factory-builder.md",
     "crates/factory-core/presets/rust/agents/factory-code-reviewer.md",
     "crates/factory-core/presets/go/agents/factory-builder.md",
@@ -1301,6 +1315,8 @@ const MARKED: [&str; 10] = [
     "crates/factory-core/presets/csharp/agents/factory-code-reviewer.md",
     "crates/factory-core/presets/node/agents/factory-builder.md",
     "crates/factory-core/presets/node/agents/factory-code-reviewer.md",
+    "crates/factory-core/presets/python/agents/factory-builder.md",
+    "crates/factory-core/presets/python/agents/factory-code-reviewer.md",
 ];
 
 #[test]

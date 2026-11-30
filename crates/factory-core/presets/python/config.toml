@@ -1,0 +1,53 @@
+# Preset: Python project (uv, pytest, ruff). Edit this file in ~/.factory/presets/python/ to change every project that uses it.
+risk_paths = [
+  "**/pyproject.toml",
+  "**/uv.lock",
+  "**/setup.py",
+  "**/.python-version",
+  "**/migrations/**",
+  "**/alembic/**",
+  "**/settings*.py",
+  "**/.env*",
+  "**/*auth*",
+  "**/*secret*",
+  "**/*credential*",
+  "**/Dockerfile",
+  ".github/**",
+]
+setup = ["uv sync --locked"]
+test_paths = ["**/tests/**", "**/test_*.py", "**/*_test.py"]
+test_markers = ["def test_", "class Test"]
+unchecked_paths = ["LICENSE", "LICENSE-*", "LICENSE.txt", "COPYING", "COPYING.*", ".gitignore", ".gitattributes", ".editorconfig"]
+read_first = ["CLAUDE.md"]
+builder_rules = [
+  "Use `uv` for every Python command, and add dependencies with `uv add` so `uv.lock` stays current.",
+  "Run tests and ruff only as `uv run --locked ...`, because other `uv run` commands are refused.",
+  "Type-hint new code.",
+  "Never write a bare `except` or swallow an error.",
+  "Keep `.venv/` and `__pycache__/` out of git.",
+]
+check_hints = ["uv run --locked pytest", "uv run --locked ruff format --check", "uv run --locked ruff check"]
+builder_allow = ["Bash(uv run --locked pytest:*)", "Bash(uv run --locked ruff:*)", "Bash(uv add:*)", "Bash(uv sync:*)"]
+reviewer_rules = [
+  "Judge correctness, error handling (no swallowed exceptions), typing, test quality and the project's own rules in CLAUDE.md.",
+]
+
+[[checks]]
+paths = [
+  "**/*.py",
+  "**/*.pyi",
+  "**/pyproject.toml",
+  "**/uv.lock",
+  "**/.python-version",
+  "**/ruff.toml",
+  "**/.ruff.toml",
+  "**/pytest.ini",
+  "**/setup.cfg",
+  "**/tox.ini",
+  "**/requirements*.txt",
+  "**/py.typed",
+  "**/MANIFEST.in",
+]
+commands = ["uv run --locked pytest"]
+format = ["uv run --locked ruff format --check"]
+lint = ["uv run --locked ruff check"]
