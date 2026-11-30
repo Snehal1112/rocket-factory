@@ -61,8 +61,9 @@ setup = ["uv sync --locked"]
 - The same validation as check commands applies (not empty, the cargo rules). It happens at engine
   start.
 - A fail-closed config has no setup commands.
-- The first word of each setup command joins the derived builder allowlist, under the same never
-  list as check commands.
+- Setup commands add nothing to the builder allowlist, because the driver runs them itself.
+- `uv` and `uvx` are never derived into the builder allowlist from check commands or hints, because
+  `uv run` starts any program. A `builder_allow` entry may still name them.
 - The key is listed in the commented settings block of `project.toml`.
 
 ### Before the build
@@ -133,9 +134,11 @@ files, parks as `no-checks` unless the project maps them.
 | `unchecked_paths` | the license and git dotfile exemptions the `rust` preset uses |
 | `read_first` | `CLAUDE.md` |
 | `check_hints` | the three check commands |
+| `builder_allow` | `Bash(uv run --locked pytest:*)`, `Bash(uv run --locked ruff:*)`, `Bash(uv add:*)`, `Bash(uv sync:*)` |
 
 Builder rules: use `uv` for every Python command and add dependencies with `uv add`, which keeps
-`uv.lock` current; type-hint new code and run the project's type checker when it has one; never
+`uv.lock` current; run tests and ruff only as `uv run --locked ...`, because other `uv run`
+commands are refused; type-hint new code; never
 write a bare `except` or swallow an error; keep `.venv/` and `__pycache__/` out of git.
 
 Reviewer rules: judge correctness, error handling, typing, test quality and the project's own rules
@@ -175,6 +178,12 @@ the getting-started and user guides (including the `uv` prerequisite) and
 - Setup that dirties a clean worktree fails and the worktree is restored.
 - A project without `setup` behaves as before.
 - `factory project add <repo> --preset python` gives uv setup, pytest and ruff gates, Python risk paths and pytest test detection.
+
+## Decisions
+
+- How may the Python builder use uv, given that `uv run` starts any program and so passes the ban
+  on `git` and `rm`? Options: narrow `uv` rules, allow bare `uv`. Chosen: narrow rules. This is not
+  a sandbox, since tests still run any code, as with `cargo test`. Decided by: user
 
 ## Delivery
 

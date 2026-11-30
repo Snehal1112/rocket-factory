@@ -120,7 +120,24 @@ fn run_setup_stops_at_the_first_failure() {
 | `run_setup_of_an_empty_list_is_none` | `[]` | `None` |
 | `run_setup_times_out` | `["sleep 5"]`, 1 s | summary starts with `timed out` |
 
-In `permissions.rs`: `setup_programs_join_the_allowlist`: with `setup = ["uv sync --locked", "env x"]` the allowlist holds `Bash(uv:*)` and no `Bash(env:*)`.
+In `permissions.rs`:
+
+```rust
+#[test]
+fn uv_is_never_derived_and_setup_grants_nothing() {
+    let mut cfg = with_commands(&["uv run --locked pytest", "/usr/bin/uvx ruff", "make test"]);
+    cfg.check_hints = vec!["UV_X=1 uv run x".into()];
+    cfg.setup = vec!["poetry install".into()];
+    cfg.builder_allow = vec!["Bash(uv add:*)".into()];
+    let tools = builder_allowed_tools(&cfg);
+    for bare in ["Bash(uv:*)", "Bash(/usr/bin/uvx:*)", "Bash(poetry:*)"] {
+        assert!(!tools.contains(&bare.to_string()), "{bare}: {tools:?}");
+    }
+    for rule in ["Bash(make:*)", "Bash(uv add:*)"] {
+        assert!(tools.contains(&rule.to_string()), "{rule}: {tools:?}");
+    }
+}
+```
 
 - [ ] **Step 3: Run them to see the failure**
 
@@ -129,12 +146,12 @@ Expected: compile errors, `no field 'setup' on type 'Config'` and `cannot find f
 
 - [ ] **Step 4: Implement**
 
-Add the field with a doc comment next to `check_hints`, its default, its entry in the one-line validation list, and `("setup", None)` before `checks` in the "Checks and gates." group of `GROUPS`. `run_setup` loops over `run_one` and returns the first result that did not pass. `derived_programs` chains `config.setup`. In the reference doc add the `setup` row to "Checks and gates" (type, default, the run rules from Global Constraints, that a project value replaces the preset's list, that the override file cannot set it). Add setup commands to the "Derived programs" line of the software factory doc.
+Add the field with a doc comment next to `check_hints`, its default, its entry in the one-line validation list, and `("setup", None)` before `checks` in the "Checks and gates." group of `GROUPS`. `run_setup` loops over `run_one` and returns the first result that did not pass. `derived_programs` skips a program whose lowercased basename is in a new constant `NEVER_DERIVED_PROGRAMS: [&str; 2] = ["uv", "uvx"]` in `permissions.rs`; `builder_allow` is unaffected and `config.setup` is not read there. In the reference doc add the `setup` row to "Checks and gates" (type, default, the run rules from Global Constraints, that a project value replaces the preset's list, that the override file cannot set it). In the "Derived programs" line of the software factory doc, say that `uv` and `uvx` are never derived and that setup commands grant nothing.
 
 - [ ] **Step 5: Run the tests**
 
 Run: `cargo test -j4 -p factory-core`, `cargo test -j4 -p factory-checks`, `cargo test -j4 -p factory-engine permissions`, `cargo test -j4 -p factory-cli --test project_toml_reference`
-Expected: all pass, including `every_config_key_is_listed_once` and the 9 new tests.
+Expected: all pass, including `every_config_key_is_listed_once` and the new tests.
 
 - [ ] **Step 6: Format and lint** `factory-core`, `factory-checks` and `factory-engine` with `cargo fmt -p <crate> -- --check` and `cargo clippy -j4 -p <crate> --all-targets -- -D warnings`.
 

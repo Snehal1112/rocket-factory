@@ -41,10 +41,10 @@
 
 **Files:**
 - Create: `crates/factory-core/presets/python/config.toml`, `crates/factory-core/presets/python/agents/factory-{builder,code-reviewer,intake-drafter,kb-refresher,security-reviewer,spec-reviewer}.md`
-- Modify: `crates/factory-core/src/preset.rs`, `crates/factory-cli/tests/presets_refresh.rs`, `crates/factory-cli/tests/agent_lint.rs`
+- Modify: `crates/factory-engine/src/permissions.rs` (test only), `crates/factory-core/src/preset.rs`, `crates/factory-cli/tests/presets_refresh.rs`, `crates/factory-cli/tests/agent_lint.rs`
 
 **Interfaces:**
-- Consumes: the `setup` config key.
+- Consumes: the `setup` config key, and that `uv` is never derived into the builder allowlist.
 - Produces: preset name `python`, last in `PRESET_NAMES: [&str; 6]`.
 
 - [ ] **Step 1: Read** `preset.rs` (the `NODE` static and its tests), the six `node` agent files, and every list of preset paths found by `grep -rn 'csharp' crates dashboard/src`.
@@ -116,6 +116,30 @@ fn the_python_preset_covers_its_config_files() {
 }
 ```
 
+In the tests module of `crates/factory-engine/src/permissions.rs`:
+
+```rust
+#[test]
+fn the_python_preset_grants_only_narrow_uv_rules() {
+    let text = factory_core::preset::embedded("python").expect("python").config;
+    let tools = builder_allowed_tools(&Config::parse(text).expect("parse"));
+    let uv: Vec<&str> = tools
+        .iter()
+        .map(String::as_str)
+        .filter(|t| t.contains("uv"))
+        .collect();
+    assert_eq!(
+        uv,
+        [
+            "Bash(uv run --locked pytest:*)",
+            "Bash(uv run --locked ruff:*)",
+            "Bash(uv add:*)",
+            "Bash(uv sync:*)"
+        ]
+    );
+}
+```
+
 In `presets_refresh.rs`: `refresh_adds_the_python_preset_to_an_older_home`, built as the existing refresh tests: seed a home, delete `presets/python`, run `factory presets refresh`, assert the 7 `python/` files are reported as written and no file is updated or refused. Add `python` to every preset name and path list in that file.
 
 - [ ] **Step 3: Run them to see the failure**
@@ -149,11 +173,13 @@ unchecked_paths = ["LICENSE", "LICENSE-*", "LICENSE.txt", "COPYING", "COPYING.*"
 read_first = ["CLAUDE.md"]
 builder_rules = [
   "Use `uv` for every Python command, and add dependencies with `uv add` so `uv.lock` stays current.",
-  "Type-hint new code and run the project's type checker when it has one.",
+  "Run tests and ruff only as `uv run --locked ...`, because other `uv run` commands are refused.",
+  "Type-hint new code.",
   "Never write a bare `except` or swallow an error.",
   "Keep `.venv/` and `__pycache__/` out of git.",
 ]
 check_hints = ["uv run --locked pytest", "uv run --locked ruff format --check", "uv run --locked ruff check"]
+builder_allow = ["Bash(uv run --locked pytest:*)", "Bash(uv run --locked ruff:*)", "Bash(uv add:*)", "Bash(uv sync:*)"]
 reviewer_rules = [
   "Judge correctness, error handling (no swallowed exceptions), typing, test quality and the project's own rules in CLAUDE.md.",
 ]
@@ -195,10 +221,10 @@ Add a `PYTHON` static to `preset.rs`, the `embedded` arm and the `PRESET_NAMES` 
 
 - [ ] **Step 6: Run the tests**
 
-Run: `cargo test -j4 -p factory-core`, `cargo test -j4 -p factory-cli --test presets_refresh`, `cargo test -j4 -p factory-cli --test agent_lint`, `cargo test -j4 -p factory-cli`
-Expected: all pass, including the 5 new tests.
+Run: `cargo test -j4 -p factory-core`, `cargo test -j4 -p factory-engine permissions`, `cargo test -j4 -p factory-cli --test presets_refresh`, `cargo test -j4 -p factory-cli --test agent_lint`, `cargo test -j4 -p factory-cli`
+Expected: all pass, including the new tests.
 
-- [ ] **Step 7: Format and lint** `factory-core` and `factory-cli`.
+- [ ] **Step 7: Format and lint** `factory-core`, `factory-engine` and `factory-cli`.
 
 ### Task 2: Document the Python preset
 
@@ -242,7 +268,7 @@ Expected: FAIL with `README.md does not name python`.
 
 - [ ] **Step 4: Update the docs**
 
-Add `python` to every list of presets. Add the gate table row (`uv run --locked ruff format --check`, `uv run --locked ruff check`). In getting started add the `uv` prerequisite row (check `uv --version`), the `--preset python` sentence, and the project requirements from Global Constraints. In the user guide add the preset table row with its risky paths and check commands.
+Add `python` to every list of presets. Add the gate table row (`uv run --locked ruff format --check`, `uv run --locked ruff check`). In getting started add the `uv` prerequisite row (check `uv --version`), say that the builder may run only the narrow `uv` commands and that other tools need a `builder_allow` entry (a project value replaces the preset list), the `--preset python` sentence, and the project requirements from Global Constraints. In the user guide add the preset table row with its risky paths and check commands.
 
 - [ ] **Step 5: Run the test**
 
