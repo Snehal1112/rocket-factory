@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 
 use clap::{error::ErrorKind, Parser};
 use factory_cli::{project, Cli, Command};
-use factory_core::Home;
+use factory_core::{classify_paths, has_test_path, resolve, DiffClass, Home};
+use factory_engine::RepoTip;
+use factory_git::Repo;
 use git2::{Repository, RepositoryInitOptions, Signature};
 
 struct Env {
@@ -107,6 +109,34 @@ fn add_records_the_current_branch_when_no_base_is_given() {
     assert!(run(&e, &["list"])
         .expect("list")
         .starts_with("demo go trunk "));
+}
+
+#[test]
+fn add_with_the_python_preset_gives_the_uv_gates() {
+    let e = env();
+    let path = make_repo(e.tmp.path(), "r1", "main");
+    run(
+        &e,
+        &["add", s(&path), "--preset", "python", "--name", "demo"],
+    )
+    .expect("add");
+    let repo = Repo::open(&path).expect("open").with_base_branch("main");
+    let resolved = resolve(&e.home, "demo", &RepoTip(&repo)).expect("resolve");
+    assert!(resolved.problems.is_empty(), "{:?}", resolved.problems);
+    let config = resolved.config;
+    assert_eq!(config.setup, ["uv sync --locked"]);
+    assert_eq!(config.checks.len(), 1);
+    assert_eq!(config.checks[0].commands, ["uv run --locked pytest"]);
+    assert_eq!(
+        config.checks[0].format,
+        ["uv run --locked ruff format --check"]
+    );
+    assert_eq!(config.checks[0].lint, ["uv run --locked ruff check"]);
+    assert_eq!(
+        classify_paths(&["services/api/uv.lock"], &config),
+        DiffClass::Risky
+    );
+    assert!(has_test_path(&["src/pkg/test_x.py"], &config));
 }
 
 #[test]

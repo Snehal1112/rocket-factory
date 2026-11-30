@@ -785,7 +785,7 @@ What each preset sets up:
 | `ruby` | `Gemfile`, lock, gemspec, credentials, `master.key`, `db/migrate` | `bundle exec rubocop` and `bundle exec rspec` |
 | `csharp` | project and solution files, `Directory.*.props`, `nuget.config`, `appsettings`, migrations | `dotnet build --nologo` and `dotnet test --nologo` |
 | `node` | `package.json`, `tsconfig*.json`, `vite.config.*`, `next.config.*`, `.env*`, auth, secret, credential files, `Dockerfile`, `.github/` | `bun run typecheck`, `bun run lint` and `bun test`, for changed `.ts`, `.tsx`, `.js` and `.jsx` files |
-| `python` | `pyproject.toml`, `uv.lock`, `setup.py`, `.python-version`, migrations, `alembic`, `settings*.py`, `.env*`, auth, secret, credential files, `Dockerfile`, `.github/` | `uv run --locked pytest`, `uv run --locked ruff format --check` and `uv run --locked ruff check`, for changed Python files and tool config |
+| `python` | `pyproject.toml`, `uv.lock`, `uv.toml`, `setup.py`, `.python-version`, migrations, `alembic`, `settings*.py`, `.env*`, auth, secret, credential files, `Dockerfile`, `.github/` | `uv run --locked pytest`, `uv run --locked ruff format --check` and `uv run --locked ruff check`, for changed Python files and tool config |
 
 The `node` preset covers Node.js and React projects and uses Bun only. It runs your project's own `typecheck`, `lint` and `test` scripts from `package.json`, so the project needs all three. Lockfiles (`bun.lock`, `bun.lockb`) are not sensitive paths.
 

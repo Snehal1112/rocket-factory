@@ -45,7 +45,7 @@ Before `Status: DONE`, read your own diff once and fix what you find:
 
 ## Stack
 
-This is a Python project on uv. The driver already ran `uv sync --locked` before the first build. Run `uv run --locked pytest`, `uv run --locked ruff format` and `uv run --locked ruff check` for what you touch, and add dependencies with `uv add`. Run them yourself before you finish, so the driver's checks start warm.
+This is a Python project on uv. The driver runs the project's `setup` (by default `uv sync --locked`) before the first build, except on a rework. Run `uv run --locked pytest`, `uv run --locked ruff format` and `uv run --locked ruff check` for what you touch, and add dependencies with `uv add`. Run them yourself before you finish, so the driver's checks start warm.
 
 ## Commits
 

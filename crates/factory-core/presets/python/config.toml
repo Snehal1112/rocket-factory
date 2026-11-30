@@ -2,6 +2,7 @@
 risk_paths = [
   "**/pyproject.toml",
   "**/uv.lock",
+  "**/uv.toml",
   "**/setup.py",
   "**/.python-version",
   "**/migrations/**",
@@ -38,6 +39,7 @@ paths = [
   "**/*.pyi",
   "**/pyproject.toml",
   "**/uv.lock",
+  "**/uv.toml",
   "**/.python-version",
   "**/ruff.toml",
   "**/.ruff.toml",
