@@ -40,7 +40,7 @@ The agent runs of one job in order: a fresh builder per task, checks, review, an
 
 ![Agent turns in one job](docs/assets/images/factory-turns.svg)
 
-The same five diagrams as one page: [Rocket Factory Workflow](https://claude.ai/code/artifact/64fc3640-5deb-4003-a67d-60b5fc29f80b) (a Claude artifact shared with its owner's organization). The page source is `docs/assets/factory-workflow.html` and the images are in `docs/assets/images/`.
+More diagrams on one page: [How the Rocket Factory Works](https://claude.ai/code/artifact/5ce911a2-eaf6-44b7-9fb5-3f5f38aee114) (a private Claude artifact; its owner decides who can open it). The page source is `docs/assets/factory-explained.html`. The images above are in `docs/assets/images/`.
 
 ## What you get
 
