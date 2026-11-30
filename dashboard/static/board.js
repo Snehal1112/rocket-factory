@@ -52,7 +52,7 @@
 
   // The rework chip beside retry for a park that resumes at build, except series-waiting, which has no work to redo,
   // and for the kinds that keep rework. It mirrors ParkKind::keeps_rework in crates/factory-core/src/park.rs.
-  const KEEPS_REWORK = ["machine-waiting", "builder-stopped", "checks-failed"];
+  const KEEPS_REWORK = ["machine-waiting", "builder-stopped", "checks-failed", "setup-failed"];
   function retryRework(job) {
     const open = (job.park_resume === "build" && job.park_kind !== "series-waiting") || KEEPS_REWORK.includes(job.park_kind);
     return open ? copyChip(`factory rework ${job.id} <note>`) : "";
@@ -437,9 +437,10 @@
     "review-failed": "Review failed",
     "series-waiting": "Waiting for the earlier plan",
     "machine-waiting": "Waiting for the machine",
+    "setup-failed": "Setup failed",
     other: "Needs a human",
   };
-  const PARK_RED = ["checks-failed", "changes-remain", "builder-stopped", "builder-blocked", "builder-tampered", "commit-failed"];
+  const PARK_RED = ["checks-failed", "changes-remain", "builder-stopped", "builder-blocked", "builder-tampered", "commit-failed", "setup-failed"];
   // A line that starts with an error word, ends a failed test, or reports a panic is a line that matters.
   const PARK_HIT = /^\s*(error|FAIL|\[blocker\])|\sFAILED\s*$|panicked at/;
 

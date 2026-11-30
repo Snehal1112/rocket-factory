@@ -1,6 +1,7 @@
 mod common;
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use common::{commit_file, scripted, Effect, Fixture, ScriptedRunner};
 use factory_core::gate_record::{read, GateKey, GateResult};
@@ -112,6 +113,113 @@ fn a_used_up_setup_failure_parks_as_checks_failed() {
     assert!(matches!(out, StageOutcome::NeedsHuman(_)), "{out:?}");
     let rec = ParkRecord::read(&fx.job_dir).expect("park.json");
     assert_eq!(rec.kind, ParkKind::ChecksFailed);
+}
+
+/// A fresh job whose first build parks on a failing setup.
+fn parked_on_setup() -> Fixture {
+    let mut fx = Fixture::new();
+    fx.config.setup = cmds(&["false"]);
+    fx.engine(&scripted(vec![])).build_stage().expect("build");
+    assert_eq!(fx.job().park_kind.as_deref(), Some("setup-failed"));
+    fx
+}
+
+/// A job in Build with a plan of two tasks.
+fn two_tasks() -> Fixture {
+    let fx = Fixture::new();
+    let plan = "# P\n\n### Task 1: first\n\nx\n\n### Task 2: second\n\ny\n";
+    std::fs::write(&fx.plan_file, plan).expect("plan");
+    factory_engine::BoardStore::new(&fx.board_path, Duration::from_secs(5))
+        .update_job("001", |j| j.set_stage(Stage::Build, None, false, 1.0))
+        .expect("stage");
+    fx
+}
+
+#[test]
+fn a_failed_setup_parks_the_first_build_before_any_agent_runs() {
+    let mut fx = Fixture::new();
+    fx.config.setup = cmds(&["false"]);
+    let runner = scripted(vec![]);
+    let out = fx.engine(&runner).build_stage().expect("build");
+    assert!(
+        matches!(out, StageOutcome::NeedsHuman(ref r) if r.contains("setup failed: false")),
+        "{out:?}"
+    );
+    assert_eq!(runner.call_count(), 0);
+    assert_eq!(fx.job().park_kind.as_deref(), Some("setup-failed"));
+    let rec = ParkRecord::read(&fx.job_dir).expect("park.json");
+    assert_eq!(
+        rec.next,
+        vec![
+            "factory retry 001",
+            "factory rework 001 <note>",
+            "factory cancel 001"
+        ]
+    );
+    let saved = std::fs::read_to_string(fx.job_dir.join("setup-failure.md")).expect("saved");
+    assert!(saved.contains("false"), "{saved}");
+}
+
+#[test]
+fn a_retry_runs_setup_again_before_the_build() {
+    let mut fx = parked_on_setup();
+    fx.resume_to_build();
+    let runner = scripted(vec![]);
+    fx.engine(&runner).build_stage().expect("build");
+    assert_eq!(runner.call_count(), 0, "setup still fails");
+
+    fx.resume_to_build();
+    fx.config.setup = cmds(&["true"]);
+    let runner = scripted(vec![change_effect("a.txt", 3)]);
+    let out = fx.engine(&runner).build_stage().expect("build");
+    assert_eq!(out, StageOutcome::Advanced(Stage::Review));
+    assert_eq!(runner.call_count(), 1);
+}
+
+#[test]
+fn a_rework_skips_the_pre_build_setup() {
+    let mut fx = Fixture::new();
+    fx.config.setup = cmds(&["false"]);
+    std::fs::write(fx.job_dir.join("rework-note.md"), "fix the setup").expect("note");
+    let runner = scripted(vec![change_effect("a.txt", 3)]);
+    fx.engine(&runner).build_stage().expect("build");
+    assert_eq!(runner.call_count(), 1);
+}
+
+#[test]
+fn a_next_round_rework_skips_the_pre_build_setup() {
+    let mut fx = Fixture::new();
+    fx.config.setup = cmds(&["false"]);
+    factory_engine::BoardStore::new(&fx.board_path, Duration::from_secs(5))
+        .update_job("001", |j| {
+            j.round = 2;
+            Ok(())
+        })
+        .expect("round");
+    std::fs::write(fx.job_dir.join("changes-r2.md"), "fix the setup").expect("findings");
+    let runner = scripted(vec![change_effect("a.txt", 3)]);
+    fx.engine(&runner).build_stage().expect("build");
+    assert_eq!(runner.call_count(), 1);
+}
+
+#[test]
+fn setup_runs_before_a_task_build() {
+    let mut fx = two_tasks();
+    fx.config.setup = cmds(&["false"]);
+    let runner = scripted(vec![]);
+    fx.engine(&runner).build_stage().expect("build");
+    assert_eq!(fx.job().park_kind.as_deref(), Some("setup-failed"));
+    assert_eq!(runner.call_count(), 0);
+}
+
+#[test]
+fn setup_does_not_run_before_the_build_after_the_first_commit() {
+    let mut fx = two_tasks();
+    let runner = scripted(vec![change_effect("a.txt", 3), change_effect("b.txt", 2)]);
+    fx.engine(&runner).build_stage().expect("task 1");
+    fx.config.setup = cmds(&["false"]);
+    fx.engine(&runner).build_stage().expect("task 2");
+    assert_eq!(runner.call_count(), 2);
 }
 
 #[test]

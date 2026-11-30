@@ -2,13 +2,55 @@
 
 use std::path::Path;
 
-use factory_checks::{CheckResult, DEFAULT_TIMEOUT};
+use factory_checks::{CheckResult, ChecksReport, DEFAULT_TIMEOUT};
+use factory_core::{write_atomic, ParkKind, ParkPart};
 use factory_git::Worktree;
 
 use crate::ports::git_err;
-use crate::{Engine, EngineError};
+use crate::{Engine, EngineError, StageOutcome};
+
+/// The file in the job folder that holds the output of a failed setup before the first build.
+pub(crate) const SETUP_FAILURE_FILE: &str = "setup-failure.md";
 
 impl Engine<'_> {
+    /// Runs setup before the first build of a job and parks the job when it fails. A rework, and a
+    /// branch that already holds commits, run none, so the builder can fix a broken setup.
+    pub(crate) fn pre_build_setup(
+        &self,
+        cwd: &Path,
+        base: &str,
+        branch: &str,
+    ) -> Result<Option<StageOutcome>, EngineError> {
+        if self.config.setup.is_empty() {
+            return Ok(None);
+        }
+        let job = self.job()?;
+        if job.round > 1 || self.job_dir.join("rework-note.md").exists() {
+            return Ok(None);
+        }
+        let tip = self.repo.tip(branch).map_err(git_err)?;
+        let commits = self.repo.commits_above(base, &tip).map_err(git_err)?;
+        if !commits.is_empty() {
+            return Ok(None);
+        }
+        let wt = self.job_worktree(&job, cwd, base, branch);
+        let Some(failed) = self.run_setup(&wt, &self.repo.workdir_in(cwd))? else {
+            return Ok(None);
+        };
+        let reason = format!("setup failed: {}: {}", failed.command, failed.summary);
+        let report = ChecksReport {
+            results: vec![failed],
+        };
+        let text = format!(
+            "The setup command failed. Fix it.\n\n{}",
+            report.failure_text()
+        );
+        write_atomic(&self.job_dir.join(SETUP_FAILURE_FILE), text.as_bytes())?;
+        let part = ParkPart::new("Setup output", SETUP_FAILURE_FILE, &text);
+        self.park_with(ParkKind::SetupFailed, reason, vec![part])
+            .map(Some)
+    }
+
     /// Runs the `setup` commands in `workdir` and returns the failure, or `None` on success and for an
     /// empty `setup`. Setup that dirties a clean worktree fails and the worktree is restored. A worktree
     /// that was dirty before is never restored, so its uncommitted work survives.

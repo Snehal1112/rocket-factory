@@ -1,5 +1,8 @@
+use factory_core::ParkKind;
+
 use crate::build::is_mid_task;
 use crate::checks_stage::CHECKS_FAILURES_FILE;
+use crate::setup::SETUP_FAILURE_FILE;
 use crate::tasks::parse_tasks;
 use crate::{Driver, Engine, EngineError};
 
@@ -27,7 +30,8 @@ impl Engine<'_> {
         })
     }
 
-    /// The open findings of the job: the last review when it asked for changes, else the failing checks.
+    /// The open findings of the job: the last review when it asked for changes, else the failed setup
+    /// or the failing checks.
     fn open_findings(&self) -> Result<String, EngineError> {
         let job = self.job()?;
         if let Some(last) = &job.last_review {
@@ -37,6 +41,11 @@ impl Engine<'_> {
                     return Ok(text);
                 }
             }
+        }
+        if job.park_kind.as_deref() == Some(ParkKind::SetupFailed.as_str()) {
+            // A missing file leaves the note alone.
+            let path = self.job_dir.join(SETUP_FAILURE_FILE);
+            return Ok(std::fs::read_to_string(path).unwrap_or_default());
         }
         if job.park_kind.as_deref() == Some("checks-failed") {
             // Jobs from before `checks-failures.md` have only the `FAIL` lines.
@@ -85,10 +94,19 @@ mod tests {
         last_review: Option<factory_core::LastReview>,
         body: impl FnOnce(&Engine, &Path),
     ) {
+        with_parked_job("checks-failed", last_review, body);
+    }
+
+    /// Runs `body` with an engine over a board that holds job `001` parked as `kind`.
+    fn with_parked_job(
+        kind: &str,
+        last_review: Option<factory_core::LastReview>,
+        body: impl FnOnce(&Engine, &Path),
+    ) {
         with_engine(
             |board_path| {
                 let mut job = factory_core::Job::new("001", "job", "s", "2026-11-22", "f", 1.0);
-                job.park_kind = Some("checks-failed".into());
+                job.park_kind = Some(kind.into());
                 job.last_review = last_review;
                 crate::BoardStore::new(board_path, std::time::Duration::from_secs(1))
                     .update(|board| {
@@ -112,6 +130,26 @@ mod tests {
             .expect("failures");
             let text = engine.open_findings().expect("findings");
             assert!(text.contains("error[E0425]: x"), "{text}");
+        });
+    }
+
+    #[test]
+    fn rework_findings_carry_the_setup_failure() {
+        with_parked_job("setup-failed", None, |engine, job_dir| {
+            std::fs::write(
+                job_dir.join(SETUP_FAILURE_FILE),
+                "## uv sync (exit 1)\nuv sync boom\n",
+            )
+            .expect("failure");
+            let text = engine.open_findings().expect("findings");
+            assert!(text.contains("uv sync boom"), "{text}");
+        });
+    }
+
+    #[test]
+    fn rework_findings_are_empty_without_the_setup_failure_file() {
+        with_parked_job("setup-failed", None, |engine, _| {
+            assert_eq!(engine.open_findings().expect("findings"), "");
         });
     }
 

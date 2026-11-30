@@ -883,11 +883,11 @@ fn rework(ctx: &CliCtx, id: &str, note: &str, force: bool) -> Result<String, Cli
     }
     // A park the driver can resume goes to retry. A cancelled job is revived by rework as before.
     // Parks that keep rework stay open, since a note helps the builder there.
-    let builder_park = job
+    let park_kind = job
         .park_kind
         .as_deref()
-        .and_then(factory_core::ParkKind::from_name)
-        .is_some_and(factory_core::ParkKind::keeps_rework);
+        .and_then(factory_core::ParkKind::from_name);
+    let builder_park = park_kind.is_some_and(factory_core::ParkKind::keeps_rework);
     if !force && !job.cancelled && job.park_resume.is_some() && !builder_park {
         let why = job
             .reason
@@ -902,8 +902,14 @@ fn rework(ctx: &CliCtx, id: &str, note: &str, force: bool) -> Result<String, Cli
     let now = now_secs();
     let line = match kind {
         factory_engine::ReworkKind::MidTask => {
-            // The note is stored verbatim. The builder gets exactly this text.
-            std::fs::write(d.job_dir(&job).join("rework-note.md"), note)?;
+            // The note is stored verbatim, so the builder gets exactly this text. A setup park adds the
+            // failure output, which the builder cannot see otherwise.
+            let text = if park_kind == Some(factory_core::ParkKind::SetupFailed) {
+                d.rework_findings(id, note)?
+            } else {
+                note.to_string()
+            };
+            std::fs::write(d.job_dir(&job).join("rework-note.md"), text)?;
             // The reviewer of this round reads the note alone from its own file.
             let user_note = format!("user-note-r{}.md", job.round.max(1));
             std::fs::write(d.job_dir(&job).join(user_note), note)?;
