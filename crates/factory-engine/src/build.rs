@@ -159,6 +159,9 @@ impl Engine<'_> {
             let (cwd, base) = self.existing_worktree(&job)?;
             (cwd, base, job.head.clone(), job.branch.clone())
         };
+        if let Some(out) = self.pre_build_setup(&cwd, &base, &branch)? {
+            return Ok(out);
+        }
         if let Some(text) = &cold {
             self.ruling(text)?;
         }
@@ -655,6 +658,9 @@ impl Engine<'_> {
         };
         if fresh {
             self.ruling(&format!("per-task builders, {} tasks", tasks.len()))?;
+        }
+        if let Some(out) = self.pre_build_setup(&cwd, &base, &branch)? {
+            return Ok(out);
         }
         let tip = self.repo.tip(&branch).map_err(git_err)?;
         let earlier = self.repo.log_oneline(&base, &tip).map_err(git_err)?;

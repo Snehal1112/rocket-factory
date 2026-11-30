@@ -132,7 +132,7 @@
     if (job.stage === "needs-human" && job.park_resume === "build") return ["retry", "rework", "cancel"];
     const resumable = job.stage === "needs-human" && typeof job.park_resume === "string" && job.park_resume !== "";
     // These kinds keep rework next to retry. It mirrors ParkKind::keeps_rework in crates/factory-core/src/park.rs.
-    if (resumable && ["machine-waiting", "builder-stopped", "checks-failed"].includes(job.park_kind)) return ["retry", "rework", "cancel"];
+    if (resumable && ["machine-waiting", "builder-stopped", "checks-failed", "setup-failed"].includes(job.park_kind)) return ["retry", "rework", "cancel"];
     if (resumable) return ["retry", "approve", "cancel"];
     if (job.stage === "needs-human") return ["approve", "rework", "cancel"];
     if (job.stage === "approve") return ["approve", "cancel"];

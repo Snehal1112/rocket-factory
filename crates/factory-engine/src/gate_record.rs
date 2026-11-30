@@ -37,7 +37,7 @@ pub(crate) fn fail_key(
             | ParkKind::NothingChanged
             | ParkKind::CommitFailed => GateKey::Builder,
             ParkKind::BuilderTampered => GateKey::BuilderGuard,
-            ParkKind::ChecksFailed => GateKey::Checks,
+            ParkKind::ChecksFailed | ParkKind::SetupFailed => GateKey::Checks,
             ParkKind::NoChecks => GateKey::NoChecks,
             ParkKind::NoTests => GateKey::NoTests,
             ParkKind::DiffTooLarge => GateKey::DiffCap,
@@ -230,6 +230,7 @@ mod tests {
                 Some((GateKey::BuilderGuard, Fail)),
             ),
             (ParkKind::ChecksFailed, None, Some((GateKey::Checks, Fail))),
+            (ParkKind::SetupFailed, None, Some((GateKey::Checks, Fail))),
             (ParkKind::NoChecks, None, Some((GateKey::NoChecks, Fail))),
             (ParkKind::NoTests, None, Some((GateKey::NoTests, Fail))),
             (ParkKind::DiffTooLarge, None, Some((GateKey::DiffCap, Fail))),

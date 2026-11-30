@@ -127,6 +127,49 @@ fn plain_rework_is_allowed_on_machine_and_stopped_parks() {
 }
 
 #[test]
+fn rework_of_a_setup_park_hands_the_output_to_the_builder() {
+    let fx = parked_as("setup-failed", factory_core::ResumeAt::Build);
+    let dir = factory_core::Layout::in_repo(&fx.root).job_dir(&job(&fx).dir);
+    // A plan task left to run makes the rework a note for that task.
+    store(&fx)
+        .update_job("001", |j| {
+            j.task_index = 0;
+            j.builder_id = None;
+            Ok(())
+        })
+        .expect("task");
+    std::fs::write(dir.join("setup-failure.md"), "## uv sync\nuv sync boom\n").expect("failure");
+    let out = fx.run(&["rework", "1", "pin uv"]).expect("rework");
+    assert_eq!(out, "job 001 back to build, same task");
+    let note = std::fs::read_to_string(dir.join("rework-note.md")).expect("note");
+    assert!(note.contains("pin uv"), "{note}");
+    assert!(note.contains("uv sync boom"), "{note}");
+    let user = std::fs::read_to_string(dir.join("user-note-r1.md")).expect("user note");
+    assert_eq!(user, "pin uv");
+}
+
+#[test]
+fn rework_of_a_whole_plan_setup_park_writes_the_output_into_the_next_round() {
+    let fx = parked_as("setup-failed", factory_core::ResumeAt::Build);
+    let dir = factory_core::Layout::in_repo(&fx.root).job_dir(&job(&fx).dir);
+    // A plan without task headings makes the rework the next round.
+    std::fs::write(dir.join("plan.md"), "# Plan\n").expect("plan");
+    store(&fx)
+        .update_job("001", |j| {
+            j.task_index = 0;
+            j.builder_id = None;
+            Ok(())
+        })
+        .expect("task");
+    std::fs::write(dir.join("setup-failure.md"), "## uv sync\nuv sync boom\n").expect("failure");
+    let out = fx.run(&["rework", "1", "pin uv"]).expect("rework");
+    assert_eq!(out, "job 001 back to build, round 2");
+    let findings = std::fs::read_to_string(dir.join("changes-r2.md")).expect("findings");
+    assert!(findings.contains("pin uv"), "{findings}");
+    assert!(findings.contains("uv sync boom"), "{findings}");
+}
+
+#[test]
 fn plain_rework_is_allowed_on_a_checks_failed_park() {
     let fx = parked_as("checks-failed", factory_core::ResumeAt::Rereview);
     fx.run(&["rework", "1", "fix x"]).expect("rework");

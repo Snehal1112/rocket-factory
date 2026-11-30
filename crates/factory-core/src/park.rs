@@ -85,6 +85,7 @@ pub enum ParkKind {
     ReviewFailed,
     SeriesWaiting,
     MachineWaiting,
+    SetupFailed,
     Other,
 }
 
@@ -107,6 +108,7 @@ impl ParkKind {
             ParkKind::ReviewFailed => "review-failed",
             ParkKind::SeriesWaiting => "series-waiting",
             ParkKind::MachineWaiting => "machine-waiting",
+            ParkKind::SetupFailed => "setup-failed",
             ParkKind::Other => "other",
         }
     }
@@ -130,6 +132,7 @@ impl ParkKind {
             "review-failed" => ParkKind::ReviewFailed,
             "series-waiting" => ParkKind::SeriesWaiting,
             "machine-waiting" => ParkKind::MachineWaiting,
+            "setup-failed" => ParkKind::SetupFailed,
             "other" => ParkKind::Other,
             _ => return None,
         })
@@ -140,7 +143,10 @@ impl ParkKind {
     pub fn keeps_rework(self) -> bool {
         matches!(
             self,
-            ParkKind::MachineWaiting | ParkKind::BuilderStopped | ParkKind::ChecksFailed
+            ParkKind::MachineWaiting
+                | ParkKind::BuilderStopped
+                | ParkKind::ChecksFailed
+                | ParkKind::SetupFailed
         )
     }
 
@@ -148,7 +154,9 @@ impl ParkKind {
     pub fn resume(self) -> Option<ResumeAt> {
         match self {
             ParkKind::ReviewFailed | ParkKind::NoChecks => Some(ResumeAt::Review),
-            ParkKind::SeriesWaiting | ParkKind::MachineWaiting => Some(ResumeAt::Build),
+            ParkKind::SeriesWaiting | ParkKind::MachineWaiting | ParkKind::SetupFailed => {
+                Some(ResumeAt::Build)
+            }
             _ => None,
         }
     }
@@ -210,7 +218,9 @@ impl ParkKind {
             ParkKind::ReviewFailed | ParkKind::SeriesWaiting => {
                 vec![format!("factory retry {id}"), cancel]
             }
-            ParkKind::MachineWaiting => vec![format!("factory retry {id}"), rework, cancel],
+            ParkKind::MachineWaiting | ParkKind::SetupFailed => {
+                vec![format!("factory retry {id}"), rework, cancel]
+            }
             ParkKind::NothingChanged | ParkKind::BuilderTampered => vec![rework, cancel],
             ParkKind::Other => vec![approve, rework, cancel],
         }
@@ -745,6 +755,26 @@ mod tests {
     }
 
     #[test]
+    fn setup_failed_has_a_stable_name_and_offers_retry_and_rework() {
+        let kind = ParkKind::SetupFailed;
+        assert_eq!(kind.as_str(), "setup-failed");
+        assert_eq!(kind.resume(), Some(ResumeAt::Build));
+        assert!(kind.keeps_rework());
+        let want = vec![
+            "factory retry 001",
+            "factory rework 001 <note>",
+            "factory cancel 001",
+        ];
+        assert_eq!(kind.next("001"), want);
+        assert_eq!(
+            next_with_resume(kind, "001", false, None, Some(ResumeAt::Build)),
+            want
+        );
+        let text = serde_json::to_string(&kind).expect("serialize");
+        assert_eq!(text, "\"setup-failed\"");
+    }
+
+    #[test]
     fn from_name_reads_every_as_str_name() {
         let all = [
             ParkKind::ChecksFailed,
@@ -763,6 +793,7 @@ mod tests {
             ParkKind::ReviewFailed,
             ParkKind::SeriesWaiting,
             ParkKind::MachineWaiting,
+            ParkKind::SetupFailed,
             ParkKind::Other,
         ];
         for kind in all {

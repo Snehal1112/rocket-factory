@@ -43,6 +43,7 @@ mod runloop;
 mod scope;
 mod series;
 mod series_guard;
+mod setup;
 mod spec_check;
 mod specs;
 mod store;

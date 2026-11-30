@@ -47,12 +47,14 @@ pub(crate) fn no_checks_reason(
 fn code_path_list(code: &[String]) -> String {
     let n = code.len();
     let noun = if n == 1 { "path" } else { "paths" };
-    let mut text = format!(
-        "{n} changed code {noun}: {}",
-        code.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
-    );
-    if n > 5 {
-        text.push_str(&format!(" (+{} more)", n - 5));
+    format!("{n} changed code {noun}: {}", capped_list(code))
+}
+
+/// At most five names, comma separated, then `(+K more)` for the rest.
+pub(crate) fn capped_list(names: &[String]) -> String {
+    let mut text = names[..names.len().min(5)].join(", ");
+    if names.len() > 5 {
+        text.push_str(&format!(" (+{} more)", names.len() - 5));
     }
     text
 }
@@ -66,6 +68,7 @@ pub(crate) fn no_tests_added(paths: &[String], diff_text: Option<&str>, config: 
     !diff_text.is_some_and(|t| has_test_marker(t, config))
 }
 use crate::ports::{git_err, io_err, now};
+use crate::setup::setup_skipped_gates;
 use crate::{Engine, EngineError, StageOutcome};
 
 /// Logs one `check.run` event per command. The command goes through `redact_command`, the output tail is never logged.
@@ -125,11 +128,34 @@ pub(crate) fn save_check_files(
 
 impl Engine<'_> {
     /// Runs the mapped checks over the whole job diff and writes `checks.md`. A write error is logged
-    /// and the report is still returned, so the decision does not depend on the file.
+    /// and the report is still returned, so the decision does not depend on the file. `setup` runs
+    /// first when a check command is planned, and its failure takes the place of the checks.
     pub(crate) fn run_checks_now(&self) -> Result<ChecksReport, EngineError> {
-        let (head, workdir, plan) = self.planned_checks()?;
-        let report = run_checks(&workdir, &plan);
-        log_check_results(&report);
+        let (head, workdir, mut plan) = self.planned_checks()?;
+        let runs_setup = !plan.commands.is_empty() && !self.config.setup.is_empty();
+        let setup_failure = if runs_setup {
+            let job = self.job()?;
+            let base = job.base.as_deref().unwrap_or_default();
+            let wt = self.job_worktree(&job, &self.worktree()?, base, &job.branch);
+            self.run_setup(&wt, &workdir)?
+        } else {
+            None
+        };
+        let setup_failed = setup_failure.is_some();
+        let report = match setup_failure {
+            Some(failed) => ChecksReport {
+                results: vec![failed],
+            },
+            None => {
+                if runs_setup {
+                    plan.notes
+                        .push(format!("setup passed: {}", self.config.setup.join("; ")));
+                }
+                let report = run_checks(&workdir, &plan);
+                log_check_results(&report);
+                report
+            }
+        };
         for e in save_check_files(&self.job_dir, &report, &plan.notes) {
             let msg = format!("checks.md could not be written: {e}");
             tracing::error!(event = "step.error", step = "checks_md", msg = %msg);
@@ -146,12 +172,21 @@ impl Engine<'_> {
             j.checks_pass = pass;
             Ok(())
         })?;
-        self.gate_checks_run(&plan, &report);
+        self.gate_checks_run(&plan, &report, setup_failed);
         Ok(report)
     }
 
     /// Records `format`, `lint` and `checks` for one checks run. It runs outside every board closure.
-    fn gate_checks_run(&self, plan: &CheckPlan, report: &ChecksReport) {
+    /// With `setup_failed` the report holds only the failed setup command, so no check command ran.
+    fn gate_checks_run(&self, plan: &CheckPlan, report: &ChecksReport, setup_failed: bool) {
+        if setup_failed {
+            // `run_setup` returns redacted commands.
+            let commands: Vec<&str> = report.results.iter().map(|r| r.command.as_str()).collect();
+            let detail = format!("setup failed: {}", commands.join(", "));
+            let [format, lint] = setup_skipped_gates();
+            self.gate_lines(&[format, lint, (GateKey::Checks, GateResult::Fail, &detail)]);
+            return;
+        }
         // `format` and `lint` come first, so a checks park stops at `checks`, the last fail line.
         let mut lines = Vec::new();
         for (name, key) in [("format", GateKey::Format), ("lint", GateKey::Lint)] {

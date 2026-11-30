@@ -4,7 +4,7 @@ use crate::worktree::Worktree;
 use git2::{ErrorCode, IndexAddOption, Repository, Status, StatusOptions};
 
 /// Options that see untracked files (but not ignored ones), like `git status`.
-fn status_options() -> StatusOptions {
+pub(crate) fn status_options() -> StatusOptions {
     let mut opts = StatusOptions::new();
     opts.include_untracked(true)
         .recurse_untracked_dirs(true)
@@ -69,6 +69,18 @@ impl Repo {
         let inside = Repository::open(&wt.path)?;
         let clean = inside.statuses(Some(&mut status_options()))?.is_empty();
         Ok(clean)
+    }
+
+    /// The sorted paths with staged, unstaged or untracked (not ignored) changes.
+    pub fn dirty_paths(&self, wt: &Worktree) -> Result<Vec<String>> {
+        let inside = Repository::open(&wt.path)?;
+        let mut paths: Vec<String> = inside
+            .statuses(Some(&mut status_options()))?
+            .iter()
+            .map(|entry| String::from_utf8_lossy(entry.path_bytes()).into_owned())
+            .collect();
+        paths.sort();
+        Ok(paths)
     }
 
     /// True when HEAD of the job worktree is on the job branch. A detached HEAD, another

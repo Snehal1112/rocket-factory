@@ -1234,6 +1234,15 @@ test("machine-waiting and builder-stopped cards offer rework, series-waiting doe
   assert.doesNotMatch(series, /factory rework/);
 });
 
+test("a setup-failed park shows its label and offers retry and rework", () => {
+  assert.equal(board.parkKindLabel("setup-failed"), "Setup failed");
+  assert.equal(board.parkKindClass("setup-failed"), "chip-changes");
+  const html = board.renderCard(makeJob({ stage: "needs-human", park_kind: "setup-failed", park_resume: "build" }));
+  assert.match(html, /factory retry 001/);
+  assert.match(html, /factory rework 001/);
+  assert.doesNotMatch(html, /factory approve/);
+});
+
 test("a card at build shows the machine wait text", () => {
   const html = board.renderCard(makeJob({ stage: "build", machine_wait: "network" }));
   assert.match(html, /waiting: network/);

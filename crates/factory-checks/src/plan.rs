@@ -66,8 +66,11 @@ pub fn validate_command(cmd: &str) -> Result<(), CheckError> {
     }
 }
 
-/// Validates every command of every `[[checks]]` rule. The engine calls this at start up.
+/// Validates every setup command and every command of every `[[checks]]` rule. The engine calls this at start up.
 pub fn validate_config(cfg: &Config) -> Result<(), CheckError> {
+    for cmd in &cfg.setup {
+        validate_command(cmd)?;
+    }
     for rule in &cfg.checks {
         for cmd in rule.all_commands() {
             if cmd.contains("{crate}") && cmd.contains("{dependents}") {
@@ -288,6 +291,18 @@ mod tests {
     fn config_with_a_bad_command_is_rejected() {
         let c = cfg(vec![(&["**"], &["cargo test --workspace -j4"])]);
         assert!(validate_config(&c).is_err());
+    }
+
+    #[test]
+    fn a_bad_setup_command_is_rejected() {
+        let c = Config {
+            setup: vec!["cargo fetch".to_string()],
+            ..Config::default()
+        };
+        assert!(matches!(
+            validate_config(&c),
+            Err(crate::CheckError::MissingJobs(_))
+        ));
     }
 
     #[test]
