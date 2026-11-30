@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use factory_core::project::{self, ProjectFile};
 use factory_core::{resolve, Board, Config, Home};
 use factory_core::{BOARD_FILE, PROJECT_LEASE_FILE, PROJECT_STATE_DIR, PROJECT_WORKTREES_DIR};
-use factory_engine::{now_secs, project_lease_status, ProjectLeaseStatus, RepoTip};
+use factory_engine::{
+    builder_allowed_tools, now_secs, project_lease_status, ProjectLeaseStatus, RepoTip,
+};
 use factory_git::{GitError, Repo};
 
 use crate::cli::ProjectCmd;
@@ -331,6 +333,7 @@ fn show(home: &Home, name: &str) -> Result<String, CliError> {
             &preset,
         )?;
         out.extend(lines.into_iter().map(|l| format!("  {l}")));
+        out.extend(builder_command_lines(&resolved.config));
     }
     for n in &resolved.notes {
         out.push(format!("note: {n}"));
@@ -342,6 +345,26 @@ fn show(home: &Home, name: &str) -> Result<String, CliError> {
         out.extend(problems.iter().map(|p| format!("  - {p}")));
     }
     Ok(out.join("\n"))
+}
+
+/// The `builder commands:` block: the rules the project adds to the base list of a builder.
+fn builder_command_lines(cfg: &Config) -> Vec<String> {
+    let mut out = vec!["builder commands:".to_string()];
+    if cfg.agent_cli() == "codex" {
+        out.push("not used by codex".to_string());
+    } else if !cfg.builder_permissions {
+        out.push("not set by the factory (builder_permissions = false)".to_string());
+    } else {
+        let base = builder_allowed_tools(&Config::default());
+        out.extend(
+            builder_allowed_tools(cfg)
+                .into_iter()
+                .filter(|tool| !base.contains(tool))
+                .map(|tool| format!("- {tool}")),
+        );
+        out.push("plus the base read commands".to_string());
+    }
+    out
 }
 
 /// Model names that belong to Claude, not Codex.

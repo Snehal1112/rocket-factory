@@ -279,19 +279,21 @@ fn defaults_needs_a_name_or_all() {
     );
 }
 
-fn set_plan_rules(e: &Env, line: &str) {
-    // The `[settings]` table is the last table of the file, so a line appended here is a setting.
-    let path = e.home.project_dir("demo").join("project.toml");
-    let mut text = std::fs::read_to_string(&path).expect("read");
-    text.push_str(line);
-    std::fs::write(&path, text).expect("write");
+fn add_setting(e: &Env, line: &str) {
+    let file = e.home.project_dir("demo").join("project.toml");
+    let text = std::fs::read_to_string(&file).expect("read").replacen(
+        "[settings]\n",
+        &format!("[settings]\n{line}\n"),
+        1,
+    );
+    std::fs::write(file, text).expect("write");
 }
 
 #[test]
 fn show_prints_the_plan_rules_block_after_the_agent_files_line() {
     let e = env();
     add_demo(&e);
-    set_plan_rules(&e, "plan_rules = [\"first rule\", \"second rule\"]\n");
+    add_setting(&e, "plan_rules = [\"first rule\", \"second rule\"]");
     let out = run(&e, &["show", "demo"]).expect("show");
     assert!(
         out.contains("\nplan rules:\n- first rule\n- second rule\n"),
@@ -310,7 +312,7 @@ fn show_prints_the_plan_rules_block_after_the_agent_files_line() {
 fn show_without_security_agent(reviewers: &str) -> String {
     let e = env();
     add_demo(&e);
-    set_plan_rules(&e, &format!("reviewers = {reviewers}\n"));
+    add_setting(&e, &format!("reviewers = {reviewers}"));
     let agent = e
         .home
         .presets_dir()
@@ -340,7 +342,7 @@ fn show_without_drafter_agent(intake: Option<bool>) -> String {
     let e = env();
     add_demo(&e);
     if let Some(on) = intake {
-        set_plan_rules(&e, &format!("intake = {on}\n"));
+        add_setting(&e, &format!("intake = {on}"));
     }
     let agent = e
         .home
@@ -387,6 +389,59 @@ fn show_reports_a_missing_base_branch_as_degraded() {
     let out = run(&e, &["show", "demo"]).expect("show");
     assert!(out.contains("degraded"), "{out}");
     assert!(out.contains("gone"), "{out}");
+    assert!(!out.contains("builder commands"), "{out}");
+}
+
+#[test]
+fn project_show_lists_the_builder_commands() {
+    let e = env();
+    add_demo(&e);
+    let out = run(&e, &["show", "demo"]).expect("show");
+    for want in [
+        "builder commands:",
+        "- Bash(cargo test:*)",
+        "- Bash(cargo add:*)",
+        "plus the base read commands",
+    ] {
+        assert!(out.contains(want), "missing {want:?} in\n{out}");
+    }
+    assert!(!out.contains("- Bash(cd:*)"), "{out}");
+    assert!(!out.contains("Bash(cargo:*)"), "{out}");
+}
+
+#[test]
+fn project_show_lists_a_project_builder_allow_in_place_of_the_preset() {
+    let e = env();
+    add_demo(&e);
+    add_setting(&e, "builder_allow = [\"Bash(make lint:*)\"]");
+    let out = run(&e, &["show", "demo"]).expect("show");
+    assert!(out.contains("- Bash(make lint:*)"), "{out}");
+    assert!(!out.contains("- Bash(cargo add:*)"), "{out}");
+}
+
+#[test]
+fn project_show_says_when_builder_permissions_are_off() {
+    let e = env();
+    add_demo(&e);
+    add_setting(&e, "builder_permissions = false");
+    let out = run(&e, &["show", "demo"]).expect("show");
+    assert!(
+        out.contains("builder commands:\nnot set by the factory (builder_permissions = false)"),
+        "{out}"
+    );
+    assert!(!out.contains("plus the base read commands"), "{out}");
+}
+
+#[test]
+fn project_show_says_codex_does_not_use_builder_commands() {
+    let e = env();
+    add_demo(&e);
+    add_setting(&e, "agent_cli = \"codex\"");
+    let out = run(&e, &["show", "demo"]).expect("show");
+    assert!(
+        out.contains("builder commands:\nnot used by codex"),
+        "{out}"
+    );
 }
 
 #[test]

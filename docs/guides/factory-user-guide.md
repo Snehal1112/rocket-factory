@@ -822,6 +822,23 @@ Prints the resolved settings, one `key: value` per line, and ends with `problems
 factory project show my-app
 ```
 
+After the settings it prints the commands a builder may run, for example for the `rust` preset:
+
+```
+builder commands:
+- Bash(cargo check:*)
+- Bash(cargo test:*)
+- Bash(cargo fmt:*)
+- Bash(cargo clippy:*)
+- Bash(cargo add:*)
+plus the base read commands
+```
+
+- A rule ending in `:*` lets the builder add any arguments. A rule without it allows exactly that command.
+- With `builder_permissions = false` the block reads `not set by the factory (builder_permissions = false)`. A Codex project reads `not used by codex`. A degraded project prints no block.
+- If a builder's command is refused, add a `builder_allow` entry such as `Bash(make lint:*)` to `project.toml`. Your list replaces the preset's list, so copy the preset entries you still need.
+- The rules are not a sandbox. An allowed test command runs code from your repository.
+
 #### `factory project remove`
 
 ```
@@ -944,6 +961,8 @@ In order, it:
 4. Refreshes the presets you have not edited (the same as `presets refresh` without `--force`).
 5. Reports `shadowed:` lines for project or repository files that hide the new preset text.
 6. Writes the version marker in the factory home.
+
+An upgrade can change what builders may run. Check commands now give narrower rules: only approved prefixes take extra arguments. After you upgrade, run `factory presets refresh` so unedited presets get their new `builder_allow` entries, then check `factory project show <name>` for each project. A preset you edited is refused and keeps its old list until you add the entries by hand or use `--force`.
 
 ### 6.19 `factory probe`: check what each agent sees
 
