@@ -41,7 +41,7 @@
 
 **Files:**
 - Create: `crates/factory-core/presets/python/config.toml`, `crates/factory-core/presets/python/agents/factory-{builder,code-reviewer,intake-drafter,kb-refresher,security-reviewer,spec-reviewer}.md`
-- Modify: `crates/factory-engine/src/permissions.rs` (test only), `crates/factory-core/src/preset.rs`, `crates/factory-cli/tests/presets_refresh.rs`, `crates/factory-cli/tests/agent_lint.rs`
+- Modify: `crates/factory-engine/src/permissions.rs` (tests only), `crates/factory-cli/tests/tool_map.rs`, `crates/factory-core/src/preset.rs`, `crates/factory-cli/tests/presets_refresh.rs`, `crates/factory-cli/tests/agent_lint.rs`
 
 **Interfaces:**
 - Consumes: the `setup` config key, and that `uv` is never derived into the builder allowlist.
@@ -139,6 +139,8 @@ fn the_python_preset_grants_only_narrow_uv_rules() {
     );
 }
 ```
+
+In the same module, in `allowlist_never_contains_commit_add_push_rm_curl`, replace the entry `"add"` of the banned words with `"git add"` and keep every other word. In `tool_map.rs`, change the agent file count from 30 to 36 and its message to six presets.
 
 In `presets_refresh.rs`: `refresh_adds_the_python_preset_to_an_older_home`, built as the existing refresh tests: seed a home, delete `presets/python`, run `factory presets refresh`, assert the 7 `python/` files are reported as written and no file is updated or refused. Add `python` to every preset name and path list in that file.
 

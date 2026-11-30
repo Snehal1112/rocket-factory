@@ -63,7 +63,8 @@ setup = ["uv sync --locked"]
 - A fail-closed config has no setup commands.
 - Setup commands add nothing to the builder allowlist, because the driver runs them itself.
 - `uv` and `uvx` are never derived into the builder allowlist from check commands or hints, because
-  `uv run` starts any program. A `builder_allow` entry may still name them.
+  `uv run` starts any program. A `builder_allow` entry may still name them. Other launchers, such
+  as `poetry`, `npx` or `make`, are still derived as today. The allowlist is not a sandbox.
 - The key is listed in the commented settings block of `project.toml`.
 
 ### Before the build
@@ -136,6 +137,9 @@ files, parks as `no-checks` unless the project maps them.
 | `check_hints` | the three check commands |
 | `builder_allow` | `Bash(uv run --locked pytest:*)`, `Bash(uv run --locked ruff:*)`, `Bash(uv add:*)`, `Bash(uv sync:*)` |
 
+The existing allowlist test that rejects any preset rule containing `add` changes to reject
+`git add`, so that `uv add` is allowed. It still rejects every other word it rejects today.
+
 Builder rules: use `uv` for every Python command and add dependencies with `uv add`, which keeps
 `uv.lock` current; run tests and ruff only as `uv run --locked ...`, because other `uv run`
 commands are refused; type-hint new code; never
@@ -184,6 +188,11 @@ the getting-started and user guides (including the `uv` prerequisite) and
 - How may the Python builder use uv, given that `uv run` starts any program and so passes the ban
   on `git` and `rm`? Options: narrow `uv` rules, allow bare `uv`. Chosen: narrow rules. This is not
   a sandbox, since tests still run any code, as with `cargo test`. Decided by: user
+- May the python preset allow `uv add`, which the current allowlist test refuses? Options: narrow
+  the test to `git add`, drop `uv add`. Chosen: narrow the test. Decided by: user
+- Should derivation become default-deny, since other launchers also start any program? Options:
+  stop deriving `uv` only and file an issue, default-deny for all presets now. Chosen: `uv` only.
+  Other launchers stay as today and a GitHub issue tracks the rest. Decided by: user
 
 ## Delivery
 
