@@ -16,17 +16,34 @@ const BASE_PROGRAMS: [&str; 9] = [
     "cd", "ls", "cat", "head", "tail", "wc", "grep", "find", "pwd",
 ];
 const BASE_GIT: [&str; 4] = ["status", "diff", "log", "show"];
-/// Launchers that start any program, so only `builder_allow` may grant them.
-const NEVER_DERIVED_PROGRAMS: [&str; 2] = ["uv", "uvx"];
+/// The command prefixes a builder may extend with any words. A project cannot add to them.
+const APPROVED_PREFIXES: [&str; 18] = [
+    "cargo check",
+    "cargo test",
+    "cargo fmt",
+    "cargo clippy",
+    "go test",
+    "go vet",
+    "go build",
+    "dotnet build",
+    "dotnet test",
+    "dotnet format",
+    "bun test",
+    "bun run typecheck",
+    "bun run lint",
+    "bundle exec rspec",
+    "bundle exec rubocop",
+    "uv run --locked pytest",
+    "uv run --locked ruff format",
+    "uv run --locked ruff check",
+];
 
-/// The tools a builder may use: the fixed base, the check programs, then `builder_allow`.
+/// The tools a builder may use: the fixed base, the check rules, then `builder_allow`.
 pub fn builder_allowed_tools(config: &Config) -> Vec<String> {
     let mut tools: Vec<String> = BASE_TOOLS.iter().map(|t| t.to_string()).collect();
     tools.extend(BASE_PROGRAMS.iter().map(|p| format!("Bash({p}:*)")));
     tools.extend(BASE_GIT.iter().map(|s| format!("Bash(git {s}:*)")));
-    for program in derived_programs(config) {
-        tools.push(format!("Bash({program}:*)"));
-    }
+    tools.extend(derived_rules(config));
     tools.extend(config.builder_allow.iter().cloned());
     let mut seen = std::collections::HashSet::new();
     tools.retain(|t| seen.insert(t.clone()));
@@ -112,32 +129,50 @@ pub fn builder_denied_tools(job_dir: &Path, read_only_dirs: &[PathBuf]) -> Vec<S
     rules
 }
 
-/// The programs of the check commands and hints, in order of first use, without duplicates.
-fn derived_programs(config: &Config) -> Vec<String> {
+/// The rules of the check commands and hints, in order of first use, without duplicates.
+fn derived_rules(config: &Config) -> Vec<String> {
     let commands = config
         .checks
         .iter()
         .flat_map(|rule| rule.all_commands())
         .chain(config.check_hints.iter());
     let mut out: Vec<String> = Vec::new();
-    for command in commands {
-        if let Some(program) = program_of(command) {
-            if !out.contains(&program) {
-                out.push(program);
-            }
+    for rule in commands.filter_map(|command| rule_of(command)) {
+        if !out.contains(&rule) {
+            out.push(rule);
         }
     }
     out
 }
 
-/// The program of a command line, or None when it is unsafe to allow.
-fn program_of(command: &str) -> Option<String> {
-    let word = command.split_whitespace().find(|w| !is_env_assignment(w))?;
-    let base = word.rsplit('/').next().unwrap_or(word).to_lowercase();
-    if !builder_program_ok(word) || NEVER_DERIVED_PROGRAMS.contains(&base.as_str()) {
+/// The rule for a command line, or None when no safe rule can name it.
+///
+/// An approved prefix gives an open rule. Any other command is allowed only as written.
+fn rule_of(command: &str) -> Option<String> {
+    let words: Vec<&str> = command
+        .split_whitespace()
+        .skip_while(|w| is_env_assignment(w))
+        .collect();
+    let program = *words.first()?;
+    let approved = APPROVED_PREFIXES.iter().find(|prefix| {
+        let mut rest = words.iter().copied();
+        prefix.split(' ').all(|word| rest.next() == Some(word))
+    });
+    if let Some(prefix) = approved {
+        return Some(format!("Bash({prefix}:*)"));
+    }
+    if !builder_program_ok(program)
+        || BASE_PROGRAMS.contains(&program)
+        || !words.iter().all(|w| w.chars().all(is_exact_rule_char))
+    {
         return None;
     }
-    Some(word.to_string())
+    Some(format!("Bash({})", words.join(" ")))
+}
+
+/// Whether a character may reach `--allowedTools` as part of an exact rule.
+fn is_exact_rule_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "_-./=@:+%".contains(c)
 }
 
 #[cfg(test)]
@@ -195,7 +230,7 @@ mod tests {
         };
         let tools = builder_allowed_tools(&cfg);
         assert!(
-            tools.contains(&"Bash(golangci-lint:*)".to_string()),
+            tools.contains(&"Bash(golangci-lint run)".to_string()),
             "{tools:?}"
         );
     }
@@ -215,20 +250,26 @@ mod tests {
     fn rust_preset_derives_cargo() {
         let cfg = with_commands(&["cargo test -j4 -p {crate}"]);
         let tools = builder_allowed_tools(&cfg);
-        assert_eq!(tools.last().map(String::as_str), Some("Bash(cargo:*)"));
-        assert_eq!(tools.iter().filter(|t| *t == "Bash(cargo:*)").count(), 1);
+        assert_eq!(tools.last().map(String::as_str), Some("Bash(cargo test:*)"));
+        assert_eq!(
+            tools.iter().filter(|t| *t == "Bash(cargo test:*)").count(),
+            1
+        );
     }
 
     #[test]
     fn go_style_commands_derive_go() {
         let cfg = with_commands(&["go vet ./...", "go test ./..."]);
-        assert_eq!(builder_allowed_tools(&cfg), plus(&["Bash(go:*)"]));
+        assert_eq!(
+            builder_allowed_tools(&cfg),
+            plus(&["Bash(go vet:*)", "Bash(go test:*)"])
+        );
     }
 
     #[test]
     fn leading_env_assignment_is_skipped() {
         let cfg = with_commands(&["FOO=1 BAR=2 cargo test"]);
-        assert_eq!(builder_allowed_tools(&cfg), plus(&["Bash(cargo:*)"]));
+        assert_eq!(builder_allowed_tools(&cfg), plus(&["Bash(cargo test:*)"]));
     }
 
     #[test]
@@ -254,7 +295,7 @@ mod tests {
             check_hints: vec!["run the tests".into()],
             ..Config::default()
         };
-        assert_eq!(builder_allowed_tools(&cfg), plus(&["Bash(run:*)"]));
+        assert_eq!(builder_allowed_tools(&cfg), plus(&["Bash(run the tests)"]));
     }
 
     #[test]
@@ -269,7 +310,12 @@ mod tests {
         cfg.check_hints = vec!["make d".into()];
         assert_eq!(
             builder_allowed_tools(&cfg),
-            plus(&["Bash(cargo:*)", "Bash(make:*)"])
+            plus(&[
+                "Bash(cargo a)",
+                "Bash(make b)",
+                "Bash(cargo c)",
+                "Bash(make d)"
+            ])
         );
     }
 
@@ -279,22 +325,93 @@ mod tests {
         cfg.builder_allow = vec!["Bash(make:*)".into()];
         assert_eq!(
             builder_allowed_tools(&cfg),
-            plus(&["Bash(cargo:*)", "Bash(make:*)"])
+            plus(&["Bash(cargo t)", "Bash(make:*)"])
         );
     }
 
     #[test]
-    fn uv_is_never_derived_and_setup_grants_nothing() {
-        let mut cfg = with_commands(&["uv run --locked pytest", "/usr/bin/uvx ruff", "make test"]);
-        cfg.check_hints = vec!["UV_X=1 uv run x".into()];
-        cfg.setup = vec!["poetry install".into()];
-        cfg.builder_allow = vec!["Bash(uv add:*)".into()];
-        let tools = builder_allowed_tools(&cfg);
-        for bare in ["Bash(uv:*)", "Bash(/usr/bin/uvx:*)", "Bash(poetry:*)"] {
-            assert!(!tools.contains(&bare.to_string()), "{bare}: {tools:?}");
+    fn setup_commands_grant_nothing() {
+        let cfg = Config {
+            setup: vec!["poetry install".into()],
+            ..Config::default()
+        };
+        assert_eq!(builder_allowed_tools(&cfg), base());
+    }
+
+    #[test]
+    fn rules_follow_the_table() {
+        let table: [(&str, Option<&str>); 17] = [
+            ("cargo test -j4 -p {crate}", Some("Bash(cargo test:*)")),
+            (
+                "cargo clippy -j4 --all-targets -- -D warnings",
+                Some("Bash(cargo clippy:*)"),
+            ),
+            (
+                "uv run --locked ruff format --check",
+                Some("Bash(uv run --locked ruff format:*)"),
+            ),
+            ("cargo run -p x", Some("Bash(cargo run -p x)")),
+            ("node --test", Some("Bash(node --test)")),
+            ("gofmt -d .", Some("Bash(gofmt -d .)")),
+            ("pdm run -v", Some("Bash(pdm run -v)")),
+            ("uv", Some("Bash(uv)")),
+            ("poetry run git status", Some("Bash(poetry run git status)")),
+            ("cargo +nightly test", Some("Bash(cargo +nightly test)")),
+            ("FOO=1 BAR=2 cargo test", Some("Bash(cargo test:*)")),
+            ("make {target}", None),
+            ("cd web && bun test", None),
+            ("timeout 600 cargo test", None),
+            ("tool run a,b", None),
+            ("prettier --check **/*.ts", None),
+            ("grep -r x", None),
+        ];
+        for (command, want) in table {
+            assert_eq!(rule_of(command).as_deref(), want, "{command}");
         }
-        for rule in ["Bash(make:*)", "Bash(uv add:*)"] {
-            assert!(tools.contains(&rule.to_string()), "{rule}: {tools:?}");
+    }
+
+    #[test]
+    fn every_approved_prefix_derives_an_open_rule() {
+        for prefix in APPROVED_PREFIXES {
+            assert_eq!(
+                rule_of(&format!("{prefix} x")),
+                Some(format!("Bash({prefix}:*)")),
+                "{prefix}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_lookalike_word_gets_no_open_rule() {
+        for command in ["cargo testx", "go tests", "bun run lint:fix"] {
+            assert_eq!(
+                rule_of(command),
+                Some(format!("Bash({command})")),
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn extra_whitespace_collapses() {
+        assert_eq!(
+            rule_of("  cargo   test  ").as_deref(),
+            Some("Bash(cargo test:*)")
+        );
+    }
+
+    #[test]
+    fn an_odd_word_after_an_approved_prefix_is_left_out() {
+        assert_eq!(
+            rule_of("go test -coverpkg=a,b ./...").as_deref(),
+            Some("Bash(go test:*)")
+        );
+    }
+
+    #[test]
+    fn a_command_without_a_program_derives_nothing() {
+        for command in ["", "   ", "FOO=1"] {
+            assert_eq!(rule_of(command), None, "{command:?}");
         }
     }
 
@@ -313,6 +430,8 @@ mod tests {
             uv,
             [
                 "Bash(uv run --locked pytest:*)",
+                "Bash(uv run --locked ruff format:*)",
+                "Bash(uv run --locked ruff check:*)",
                 "Bash(uv run --locked ruff:*)",
                 "Bash(uv add:*)",
                 "Bash(uv sync:*)"
@@ -325,29 +444,30 @@ mod tests {
         let cfg = with_commands(&["./scripts/test.sh x"]);
         assert_eq!(
             builder_allowed_tools(&cfg),
-            plus(&["Bash(./scripts/test.sh:*)"])
+            plus(&["Bash(./scripts/test.sh x)"])
         );
     }
 
     #[test]
-    fn allowlist_never_contains_commit_add_push_rm_curl() {
+    fn no_rule_allows_a_banned_word() {
         for name in factory_core::preset::PRESET_NAMES {
             let p = factory_core::preset::embedded(name).expect("preset");
             let cfg = Config::parse(p.config).expect("preset parses");
             for tool in builder_allowed_tools(&cfg) {
+                let Some(inner) = tool.strip_prefix("Bash(") else {
+                    continue;
+                };
+                let command = inner.trim_end_matches(')').trim_end_matches(":*");
+                let words: Vec<&str> = command.split_whitespace().collect();
                 for bad in [
-                    "commit",
-                    "git add",
-                    "push",
-                    "reset",
-                    "rm",
-                    "curl",
-                    "sudo",
-                    "Bash(sh",
-                    "Bash(bash",
+                    "commit", "push", "reset", "rm", "curl", "sudo", "sh", "bash",
                 ] {
-                    assert!(!tool.contains(bad), "{name}: {tool} contains {bad}");
+                    assert!(!words.contains(&bad), "{name}: {tool} holds {bad}");
                 }
+                assert!(
+                    !words.windows(2).any(|w| w == ["git", "add"]),
+                    "{name}: {tool}"
+                );
             }
         }
     }
