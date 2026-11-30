@@ -63,6 +63,40 @@ fn setup_that_dirties_a_clean_worktree_fails_and_is_restored() {
 }
 
 #[test]
+fn setup_that_fails_and_dirties_keeps_the_command_and_output_and_is_restored() {
+    let fx = Fixture::new();
+    commit_file(&fx.main, "setup.sh", "echo boom\ntouch stray.txt\nexit 3\n");
+    let (fx, runner) = built(fx, &["sh setup.sh"]);
+    let report = fx.engine(&runner).final_checks().expect("checks");
+    assert_eq!(report.results.len(), 1, "{report:?}");
+    let failed = &report.results[0];
+    assert_eq!(failed.command, "sh setup.sh");
+    assert_eq!(failed.tail, "boom");
+    assert_eq!(failed.summary, "setup changed the worktree: stray.txt");
+    assert!(!worktree(&fx).join("stray.txt").exists());
+}
+
+#[test]
+fn a_dirty_setup_names_five_paths_and_a_count() {
+    let (fx, runner) = built(Fixture::new(), &["touch s1 s2 s3 s4 s5 s6 s7"]);
+    let report = fx.engine(&runner).final_checks().expect("checks");
+    assert_eq!(
+        report.results[0].summary,
+        "setup changed the worktree: s1, s2, s3, s4, s5 (+2 more)"
+    );
+}
+
+#[test]
+fn a_dirty_setup_replaces_control_characters_in_paths() {
+    let (fx, runner) = built(Fixture::new(), &["touch bad\u{1}name"]);
+    let report = fx.engine(&runner).final_checks().expect("checks");
+    assert_eq!(
+        report.results[0].summary,
+        "setup changed the worktree: bad?name"
+    );
+}
+
+#[test]
 fn a_passing_setup_adds_a_note_and_no_pass_line() {
     let (fx, runner) = built(Fixture::new(), &["true"]);
     let out = fx.engine(&runner).checks_stage().expect("checks");
@@ -161,6 +195,38 @@ fn a_failed_setup_parks_the_first_build_before_any_agent_runs() {
 }
 
 #[test]
+fn a_pre_build_setup_failure_records_the_checks_gate() {
+    let mut fx = Fixture::new();
+    fx.config.gate_record = true;
+    fx.config.setup = cmds(&["false"]);
+    fx.engine(&scripted(vec![])).build_stage().expect("build");
+    assert_setup_gates(&fx, "setup failed: false: exit 1");
+}
+
+#[test]
+fn a_pre_build_setup_failure_stores_no_secret() {
+    let mut fx = Fixture::new();
+    fx.config.gate_record = true;
+    fx.config.setup = cmds(&["false --token hunter2"]);
+    let out = fx.engine(&scripted(vec![])).build_stage().expect("build");
+    assert!(
+        matches!(out, StageOutcome::NeedsHuman(ref r) if r.contains("--token [redacted]")),
+        "{out:?}"
+    );
+    let mut files = vec![fx.board_path.clone()];
+    for entry in std::fs::read_dir(&fx.job_dir).expect("job dir") {
+        files.push(entry.expect("entry").path());
+    }
+    for name in ["park.json", "setup-failure.md"] {
+        assert!(files.contains(&fx.job_dir.join(name)), "{files:?}");
+    }
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("read");
+        assert!(!text.contains("hunter2"), "{}: {text}", file.display());
+    }
+}
+
+#[test]
 fn a_retry_runs_setup_again_before_the_build() {
     let mut fx = parked_on_setup();
     fx.resume_to_build();
@@ -228,9 +294,14 @@ fn a_setup_failure_records_the_checks_gate() {
     fx.config.gate_record = true;
     let (fx, runner) = built(fx, &["false"]);
     fx.engine(&runner).checks_stage().expect("checks");
+    assert_setup_gates(&fx, "setup failed: false");
+}
+
+/// Asserts one failed `checks` line with `checks` as its detail, and `format` and `lint` skipped.
+fn assert_setup_gates(fx: &Fixture, checks: &str) {
     let lines = read(&fx.job_dir);
     for (gate, result, detail) in [
-        (GateKey::Checks, GateResult::Fail, "setup failed: false"),
+        (GateKey::Checks, GateResult::Fail, checks),
         (GateKey::Format, GateResult::Skipped, "setup failed"),
         (GateKey::Lint, GateResult::Skipped, "setup failed"),
     ] {

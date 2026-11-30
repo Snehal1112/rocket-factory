@@ -82,6 +82,21 @@ fn restore_tree_removes_staged_files_that_the_target_tree_lacks() {
 }
 
 #[test]
+fn restore_to_head_removes_new_folders_and_nested_repositories() {
+    let fx = Fixture::new();
+    let (repo, wt) = job_worktree(&fx);
+    std::fs::create_dir_all(wt.path.join("new/deep")).expect("mkdir");
+    std::fs::write(wt.path.join("new/deep/stray.txt"), "x").expect("stray");
+    let nested = wt.path.join("vendor/clone");
+    git2::Repository::init(&nested).expect("nested repo");
+    std::fs::write(nested.join("lib.txt"), "x").expect("nested file");
+    repo.restore_to_head(&wt).expect("restore");
+    assert!(!wt.path.join("new").exists());
+    assert!(!wt.path.join("vendor").exists());
+    assert!(repo.worktree_is_clean(&wt).expect("clean"));
+}
+
+#[test]
 fn restore_to_head_removes_new_files_and_keeps_ignored_ones() {
     let fx = Fixture::new();
     let (repo, wt) = job_worktree(&fx);

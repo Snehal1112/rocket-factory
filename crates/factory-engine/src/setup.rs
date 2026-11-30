@@ -3,14 +3,33 @@
 use std::path::Path;
 
 use factory_checks::{CheckResult, ChecksReport, DEFAULT_TIMEOUT};
+use factory_core::gate_record::{GateKey, GateResult};
 use factory_core::{write_atomic, ParkKind, ParkPart};
 use factory_git::Worktree;
 
+use crate::checks_stage::capped_list;
 use crate::ports::git_err;
 use crate::{Engine, EngineError, StageOutcome};
 
 /// The file in the job folder that holds the output of a failed setup before the first build.
 pub(crate) const SETUP_FAILURE_FILE: &str = "setup-failure.md";
+
+/// The gate lines for the check commands that a failed setup kept from running.
+pub(crate) fn setup_skipped_gates() -> [(GateKey, GateResult, &'static str); 2] {
+    [
+        (GateKey::Format, GateResult::Skipped, "setup failed"),
+        (GateKey::Lint, GateResult::Skipped, "setup failed"),
+    ]
+}
+
+/// A short list of paths on one line. Control characters become `?`, because setup chose the names.
+fn printable_list(paths: &[String]) -> String {
+    let names: Vec<String> = paths
+        .iter()
+        .map(|p| p.replace(char::is_control, "?"))
+        .collect();
+    capped_list(&names)
+}
 
 impl Engine<'_> {
     /// Runs setup before the first build of a job and parks the job when it fails. A rework, and a
@@ -47,13 +66,16 @@ impl Engine<'_> {
         );
         write_atomic(&self.job_dir.join(SETUP_FAILURE_FILE), text.as_bytes())?;
         let part = ParkPart::new("Setup output", SETUP_FAILURE_FILE, &text);
+        // The park writes the `checks` fail line.
+        self.gate_lines(&setup_skipped_gates());
         self.park_with(ParkKind::SetupFailed, reason, vec![part])
             .map(Some)
     }
 
     /// Runs the `setup` commands in `workdir` and returns the failure, or `None` on success and for an
     /// empty `setup`. Setup that dirties a clean worktree fails and the worktree is restored. A worktree
-    /// that was dirty before is never restored, so its uncommitted work survives.
+    /// that was dirty before is never restored, so its uncommitted work survives. The returned command
+    /// is redacted, because it reaches the board, the ledger and the job files.
     pub(crate) fn run_setup(
         &self,
         wt: &Worktree,
@@ -76,15 +98,18 @@ impl Engine<'_> {
                 failed = Some(CheckResult {
                     command,
                     passed: false,
-                    summary: format!("setup changed the worktree: {}", dirty.join(", ")),
+                    summary: format!("setup changed the worktree: {}", printable_list(&dirty)),
                     tail,
                 });
             }
         }
+        if let Some(f) = &mut failed {
+            f.command = factory_telemetry::redact_command(&f.command);
+        }
         match &failed {
             Some(f) => tracing::info!(
                 event = "setup.run",
-                command = %factory_telemetry::redact_command(&f.command),
+                command = %f.command,
                 passed = false,
                 summary = f.summary.as_str()
             ),

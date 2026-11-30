@@ -47,12 +47,14 @@ pub(crate) fn no_checks_reason(
 fn code_path_list(code: &[String]) -> String {
     let n = code.len();
     let noun = if n == 1 { "path" } else { "paths" };
-    let mut text = format!(
-        "{n} changed code {noun}: {}",
-        code.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
-    );
-    if n > 5 {
-        text.push_str(&format!(" (+{} more)", n - 5));
+    format!("{n} changed code {noun}: {}", capped_list(code))
+}
+
+/// At most five names, comma separated, then `(+K more)` for the rest.
+pub(crate) fn capped_list(names: &[String]) -> String {
+    let mut text = names[..names.len().min(5)].join(", ");
+    if names.len() > 5 {
+        text.push_str(&format!(" (+{} more)", names.len() - 5));
     }
     text
 }
@@ -66,6 +68,7 @@ pub(crate) fn no_tests_added(paths: &[String], diff_text: Option<&str>, config: 
     !diff_text.is_some_and(|t| has_test_marker(t, config))
 }
 use crate::ports::{git_err, io_err, now};
+use crate::setup::setup_skipped_gates;
 use crate::{Engine, EngineError, StageOutcome};
 
 /// Logs one `check.run` event per command. The command goes through `redact_command`, the output tail is never logged.
@@ -177,17 +180,11 @@ impl Engine<'_> {
     /// With `setup_failed` the report holds only the failed setup command, so no check command ran.
     fn gate_checks_run(&self, plan: &CheckPlan, report: &ChecksReport, setup_failed: bool) {
         if setup_failed {
-            let commands: Vec<String> = report
-                .results
-                .iter()
-                .map(|r| factory_telemetry::redact_command(&r.command))
-                .collect();
+            // `run_setup` returns redacted commands.
+            let commands: Vec<&str> = report.results.iter().map(|r| r.command.as_str()).collect();
             let detail = format!("setup failed: {}", commands.join(", "));
-            self.gate_lines(&[
-                (GateKey::Format, GateResult::Skipped, "setup failed"),
-                (GateKey::Lint, GateResult::Skipped, "setup failed"),
-                (GateKey::Checks, GateResult::Fail, &detail),
-            ]);
+            let [format, lint] = setup_skipped_gates();
+            self.gate_lines(&[format, lint, (GateKey::Checks, GateResult::Fail, &detail)]);
             return;
         }
         // `format` and `lint` come first, so a checks park stops at `checks`, the last fail line.
