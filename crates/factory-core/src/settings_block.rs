@@ -102,6 +102,7 @@ const GROUPS: &[(&str, &[Key])] = &[
     (
         "Checks and gates.",
         &[
+            ("setup", None),
             ("checks", None),
             ("code_paths", None),
             ("test_paths", None),

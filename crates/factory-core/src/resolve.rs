@@ -596,6 +596,16 @@ mod tests {
     }
 
     #[test]
+    fn the_override_file_refuses_setup() {
+        let e = env_with(Some("v-4.0.0"), "rust");
+        let r =
+            resolve(&e.home, "p", &Tip::with_override("setup = [\"true\"]\n")).expect("resolve");
+        assert_fail_closed(&r);
+        assert_eq!(r.config.base_branch, "v-4.0.0");
+        assert!(r.config.setup.is_empty());
+    }
+
+    #[test]
     fn an_override_with_good_and_bad_keys_still_fails_closed() {
         let e = env();
         let r = resolve(

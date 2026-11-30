@@ -206,6 +206,8 @@ pub struct Config {
     pub builder_rules: Vec<String>,
     /// Example check commands named to the builder, one command each.
     pub check_hints: Vec<String>,
+    /// Commands that prepare a job worktree, run in order before the first build and before checks.
+    pub setup: Vec<String>,
     /// Rules added to the reviewer prompt, one sentence each.
     pub reviewer_rules: Vec<String>,
     /// The review roles a new job gets, from `code` and `security`. Must include `code`.
@@ -311,6 +313,7 @@ impl Default for Config {
             read_first: Vec::new(),
             builder_rules: Vec::new(),
             check_hints: Vec::new(),
+            setup: Vec::new(),
             reviewer_rules: Vec::new(),
             reviewers: vec!["code".to_string()],
             security_rules: Vec::new(),
@@ -588,6 +591,7 @@ impl Config {
             ("reviewer_rules", &cfg.reviewer_rules),
             ("security_rules", &cfg.security_rules),
             ("plan_rules", &cfg.plan_rules),
+            ("setup", &cfg.setup),
         ] {
             if lines
                 .iter()
@@ -1636,6 +1640,22 @@ mod tests {
                 Config::parse(&format!("{body}\n")).is_err(),
                 "{body} must be refused"
             );
+        }
+    }
+
+    #[test]
+    fn setup_defaults_to_empty_and_reads_a_list() {
+        assert!(Config::parse("").expect("empty").setup.is_empty());
+        let cfg = Config::parse("setup = [\"uv sync --locked\"]\n").expect("parse");
+        assert_eq!(cfg.setup, vec!["uv sync --locked".to_string()]);
+        assert!(Config::fail_closed().setup.is_empty());
+    }
+
+    #[test]
+    fn a_blank_or_multiline_setup_line_is_refused() {
+        for body in ["setup = [\" \"]", "setup = [\"a\\nb\"]"] {
+            let err = Config::parse(body).expect_err(body);
+            assert!(err.to_string().contains("setup:"), "{err}");
         }
     }
 

@@ -222,6 +222,14 @@ pub fn run_checks(worktree: &Path, plan: &CheckPlan) -> ChecksReport {
     }
 }
 
+/// Runs the setup commands in order and stops at the first failure, which it returns.
+pub fn run_setup(workdir: &Path, commands: &[String], timeout: Duration) -> Option<CheckResult> {
+    commands
+        .iter()
+        .map(|c| run_one(workdir, c, timeout))
+        .find(|r| !r.passed)
+}
+
 /// Writes `checks.md`. This is the evidence format that `can-auto-merge` reads.
 pub fn write_checks_md(path: &Path, report: &ChecksReport) -> Result<(), CheckError> {
     let mut body = String::from("# Checks\n\n");
@@ -324,6 +332,42 @@ mod tests {
         let r = run_checks(dir.path(), &plan(&["sleep 5"], 1));
         assert!(!r.results[0].passed);
         assert!(r.results[0].summary.contains("timed out"));
+    }
+
+    fn owned(cmds: &[&str]) -> Vec<String> {
+        cmds.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn run_setup_stops_at_the_first_failure() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cmds = owned(&["touch first", "false", "touch third"]);
+        let failed = run_setup(dir.path(), &cmds, Duration::from_secs(10)).expect("a failure");
+        assert_eq!(failed.command, "false");
+        assert!(!failed.passed);
+        assert!(dir.path().join("first").exists());
+        assert!(!dir.path().join("third").exists());
+    }
+
+    #[test]
+    fn run_setup_passes_with_none() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cmds = owned(&["true", "true"]);
+        assert_eq!(run_setup(dir.path(), &cmds, Duration::from_secs(10)), None);
+    }
+
+    #[test]
+    fn run_setup_of_an_empty_list_is_none() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert_eq!(run_setup(dir.path(), &[], Duration::from_secs(10)), None);
+    }
+
+    #[test]
+    fn run_setup_times_out() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cmds = owned(&["sleep 5"]);
+        let failed = run_setup(dir.path(), &cmds, Duration::from_secs(1)).expect("a failure");
+        assert!(failed.summary.starts_with("timed out"), "{failed:?}");
     }
 
     #[test]

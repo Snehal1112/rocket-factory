@@ -16,6 +16,8 @@ const BASE_PROGRAMS: [&str; 9] = [
     "cd", "ls", "cat", "head", "tail", "wc", "grep", "find", "pwd",
 ];
 const BASE_GIT: [&str; 4] = ["status", "diff", "log", "show"];
+/// Launchers that start any program, so only `builder_allow` may grant them.
+const NEVER_DERIVED_PROGRAMS: [&str; 2] = ["uv", "uvx"];
 
 /// The tools a builder may use: the fixed base, the check programs, then `builder_allow`.
 pub fn builder_allowed_tools(config: &Config) -> Vec<String> {
@@ -131,7 +133,8 @@ fn derived_programs(config: &Config) -> Vec<String> {
 /// The program of a command line, or None when it is unsafe to allow.
 fn program_of(command: &str) -> Option<String> {
     let word = command.split_whitespace().find(|w| !is_env_assignment(w))?;
-    if !builder_program_ok(word) {
+    let base = word.rsplit('/').next().unwrap_or(word).to_lowercase();
+    if !builder_program_ok(word) || NEVER_DERIVED_PROGRAMS.contains(&base.as_str()) {
         return None;
     }
     Some(word.to_string())
@@ -278,6 +281,21 @@ mod tests {
             builder_allowed_tools(&cfg),
             plus(&["Bash(cargo:*)", "Bash(make:*)"])
         );
+    }
+
+    #[test]
+    fn uv_is_never_derived_and_setup_grants_nothing() {
+        let mut cfg = with_commands(&["uv run --locked pytest", "/usr/bin/uvx ruff", "make test"]);
+        cfg.check_hints = vec!["UV_X=1 uv run x".into()];
+        cfg.setup = vec!["poetry install".into()];
+        cfg.builder_allow = vec!["Bash(uv add:*)".into()];
+        let tools = builder_allowed_tools(&cfg);
+        for bare in ["Bash(uv:*)", "Bash(/usr/bin/uvx:*)", "Bash(poetry:*)"] {
+            assert!(!tools.contains(&bare.to_string()), "{bare}: {tools:?}");
+        }
+        for rule in ["Bash(make:*)", "Bash(uv add:*)"] {
+            assert!(tools.contains(&rule.to_string()), "{rule}: {tools:?}");
+        }
     }
 
     #[test]

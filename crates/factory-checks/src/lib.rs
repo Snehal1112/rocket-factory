@@ -7,7 +7,9 @@ mod workspace;
 pub use plan::{
     plan_checks, plan_checks_in, validate_command, validate_config, CheckPlan, DEFAULT_TIMEOUT,
 };
-pub use run::{append_notes, run_checks, trim_tail, write_checks_md, CheckResult, ChecksReport};
+pub use run::{
+    append_notes, run_checks, run_setup, trim_tail, write_checks_md, CheckResult, ChecksReport,
+};
 
 pub use workspace::{
     locked_path_packages, path_packages_from_metadata, workspace_root, Package, Workspace,

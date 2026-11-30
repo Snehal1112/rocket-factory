@@ -111,7 +111,7 @@ For all five string lists, every entry must be one non-empty line, with no newli
 With `builder_permissions = true`, the builder's allowlist is built in this order:
 
 - A fixed base: the tools `Read`, `Grep`, `Glob`, `Skill` and `Agent`, the programs `cd`, `ls`, `cat`, `head`, `tail`, `wc`, `grep`, `find` and `pwd`, and `git status`, `git diff`, `git log` and `git show`.
-- The programs of the `[[checks]]` commands and of `check_hints`, each as `Bash(<program>:*)`. The `rust` preset gives `Bash(cargo:*)`. Programs on the never list below (`git`, `rm`, `rmdir`, `curl`, `sudo`, the shells and wrappers such as `env`, `xargs` and `timeout`) are never derived.
+- The programs of the `[[checks]]` commands and of `check_hints`, each as `Bash(<program>:*)`. The `rust` preset gives `Bash(cargo:*)`. Programs on the never list below (`git`, `rm`, `rmdir`, `curl`, `sudo`, the shells and wrappers such as `env`, `xargs` and `timeout`) are never derived. `uv` and `uvx` are never derived either, though `builder_allow` may grant them. `setup` commands grant nothing.
 - The `builder_allow` entries, last.
 
 Each `builder_allow` entry is `Bash(<command>:*)` or `Bash(<command>)`, where the command may hold arguments, such as `Bash(git log:*)`. It is one line, at most 200 characters, with no shell operators (`&&`, `||`, `;`, `|`, `&`, `>`, `<`, a backtick or `$(`), no quotes, no backslashes and no wildcards (`*` or `?`). `git` is accepted only before `status`, `diff`, `log`, `show` or `rev-parse`.
@@ -152,6 +152,7 @@ The builder also gets deny rules for `Edit` and `Write` on the job folder, so it
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
+| `setup` | string list | `[]` | Commands that prepare a job worktree, such as `uv sync --locked`. The driver runs them before the first build and before every checks run. They run like check commands: split on whitespace, no shell, in the job workdir, in their own process group, with a 900 s time limit each, in list order, stopping at the first failure. The cargo rules of "Checks" apply. A project value replaces the preset's list. The repo override file cannot set it. |
 | `checks` | list of tables | `[]` | Maps changed paths to check commands. See "Checks". |
 | `code_paths` | string list | `[]` | What counts as code. Empty means every path that is not a doc path. A non-empty list replaces the default. |
 | `test_paths` | string list | `[]` | Paths that count as tests. Empty means the built-in list. |
