@@ -299,6 +299,28 @@ mod tests {
     }
 
     #[test]
+    fn the_python_preset_grants_only_narrow_uv_rules() {
+        let text = factory_core::preset::embedded("python")
+            .expect("python")
+            .config;
+        let tools = builder_allowed_tools(&Config::parse(text).expect("parse"));
+        let uv: Vec<&str> = tools
+            .iter()
+            .map(String::as_str)
+            .filter(|t| t.contains("uv"))
+            .collect();
+        assert_eq!(
+            uv,
+            [
+                "Bash(uv run --locked pytest:*)",
+                "Bash(uv run --locked ruff:*)",
+                "Bash(uv add:*)",
+                "Bash(uv sync:*)"
+            ]
+        );
+    }
+
+    #[test]
     fn script_path_program_keeps_its_path() {
         let cfg = with_commands(&["./scripts/test.sh x"]);
         assert_eq!(
@@ -315,7 +337,7 @@ mod tests {
             for tool in builder_allowed_tools(&cfg) {
                 for bad in [
                     "commit",
-                    "add",
+                    "git add",
                     "push",
                     "reset",
                     "rm",

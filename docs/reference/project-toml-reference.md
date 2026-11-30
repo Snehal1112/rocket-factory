@@ -12,7 +12,7 @@ A project is a registration, not a copy. The repo stays where it is. The state f
 
 ```toml
 repo   = "/abs/path/to/checkout"   # required, absolute
-preset = "rust"                    # required, "rust", "go", "ruby", "csharp" or "node"
+preset = "rust"                    # required, "rust", "go", "ruby", "csharp", "node" or "python"
 
 subpath = "apps/web"               # optional, only for a project in a subfolder of the repo
 
@@ -175,6 +175,7 @@ Gates the presets ship in their check rules:
 | csharp | `dotnet format --verify-no-changes --nologo` | none |
 | node | none | `bun run lint` |
 | ruby | `bundle exec rubocop --only Layout` | `bundle exec rubocop --except Layout` |
+| python | `uv run --locked ruff format --check` | `uv run --locked ruff check` |
 
 - A project's own `[[settings.checks]]` replaces the preset's checks, so such a project keeps its gates unchanged.
 - `factory presets refresh` updates only a preset `config.toml` the user has not edited. An edited one needs `factory presets refresh --force`.

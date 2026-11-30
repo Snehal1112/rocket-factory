@@ -10,7 +10,7 @@ mod manifest;
 pub use manifest::MANIFEST_FILE;
 use manifest::{sha256_hex, Manifest};
 
-pub const PRESET_NAMES: [&str; 5] = ["rust", "go", "ruby", "csharp", "node"];
+pub const PRESET_NAMES: [&str; 6] = ["rust", "go", "ruby", "csharp", "node", "python"];
 
 /// One preset, embedded in the binary.
 pub struct Preset {
@@ -174,6 +174,37 @@ static NODE: Preset = Preset {
     ],
 };
 
+static PYTHON: Preset = Preset {
+    name: "python",
+    config: include_str!("../presets/python/config.toml"),
+    agents: &[
+        (
+            "factory-builder.md",
+            include_str!("../presets/python/agents/factory-builder.md"),
+        ),
+        (
+            "factory-code-reviewer.md",
+            include_str!("../presets/python/agents/factory-code-reviewer.md"),
+        ),
+        (
+            "factory-intake-drafter.md",
+            include_str!("../presets/python/agents/factory-intake-drafter.md"),
+        ),
+        (
+            "factory-kb-refresher.md",
+            include_str!("../presets/python/agents/factory-kb-refresher.md"),
+        ),
+        (
+            "factory-security-reviewer.md",
+            include_str!("../presets/python/agents/factory-security-reviewer.md"),
+        ),
+        (
+            "factory-spec-reviewer.md",
+            include_str!("../presets/python/agents/factory-spec-reviewer.md"),
+        ),
+    ],
+};
+
 pub fn embedded(name: &str) -> Option<&'static Preset> {
     match name {
         "rust" => Some(&RUST),
@@ -181,6 +212,7 @@ pub fn embedded(name: &str) -> Option<&'static Preset> {
         "ruby" => Some(&RUBY),
         "csharp" => Some(&CSHARP),
         "node" => Some(&NODE),
+        "python" => Some(&PYTHON),
         _ => None,
     }
 }
@@ -572,6 +604,98 @@ mod tests {
         }
     }
 
+    fn python_config() -> Config {
+        Config::parse(embedded("python").expect("python").config).expect("parse")
+    }
+
+    #[test]
+    fn the_python_preset_ships_its_setup_and_gates() {
+        let cfg = python_config();
+        assert!(!cfg.degraded);
+        assert_eq!(cfg.setup, ["uv sync --locked"]);
+        assert_eq!(cfg.checks.len(), 1);
+        assert_eq!(cfg.checks[0].commands, ["uv run --locked pytest"]);
+        assert_eq!(
+            cfg.checks[0].format,
+            ["uv run --locked ruff format --check"]
+        );
+        assert_eq!(cfg.checks[0].lint, ["uv run --locked ruff check"]);
+    }
+
+    #[test]
+    fn the_python_preset_recognises_pytest_tests() {
+        let cfg = python_config();
+        for path in [
+            "tests/a.py",
+            "pkg/tests/b.py",
+            "src/pkg/test_x.py",
+            "src/x_test.py",
+        ] {
+            assert!(crate::gate::has_test_path(&[path], &cfg), "{path}");
+        }
+        assert!(!crate::gate::has_test_path(&["src/contest_utils.py"], &cfg));
+        for line in ["+def test_x():", "+async def test_x():", "+class TestX:"] {
+            assert!(crate::gate::has_test_marker(line, &cfg), "{line}");
+        }
+        assert!(!crate::gate::has_test_marker("+def contest():", &cfg));
+    }
+
+    #[test]
+    fn the_python_preset_marks_risky_paths() {
+        let cfg = python_config();
+        let class = |p: &str| crate::risk::classify_paths(&[p], &cfg);
+        for path in [
+            "pyproject.toml",
+            "services/api/uv.lock",
+            "services/api/pyproject.toml",
+            "uv.lock",
+            "uv.toml",
+            "services/api/uv.toml",
+            "setup.py",
+            "services/api/setup.py",
+            ".python-version",
+            "app/migrations/0001.py",
+            "alembic/env.py",
+            "app/settings_prod.py",
+            ".env.local",
+            "services/api/.env",
+            "app/auth.py",
+            "app/secrets.py",
+            "app/credentials.py",
+            "docker/Dockerfile",
+            ".github/workflows/ci.yml",
+        ] {
+            assert_eq!(class(path), crate::risk::DiffClass::Risky, "{path}");
+        }
+        assert_eq!(class("app/views.py"), crate::risk::DiffClass::Normal);
+    }
+
+    #[test]
+    fn the_python_preset_covers_its_config_files() {
+        let paths: Vec<String> = [
+            "a.py",
+            "pkg/a.pyi",
+            "pyproject.toml",
+            "uv.lock",
+            "uv.toml",
+            ".python-version",
+            "ruff.toml",
+            ".ruff.toml",
+            "pytest.ini",
+            "setup.cfg",
+            "tox.ini",
+            "requirements-dev.txt",
+            "src/pkg/py.typed",
+            "MANIFEST.in",
+            "LICENSE",
+            ".gitignore",
+        ]
+        .iter()
+        .map(|p| p.to_string())
+        .collect();
+        assert!(crate::gate::uncovered_code_paths(&paths, &python_config()).is_empty());
+    }
+
     #[test]
     fn rust_preset_marks_cargo_config_and_toolchain_risky() {
         let p = embedded("rust").expect("rust preset");
@@ -783,7 +907,7 @@ mod tests {
 
     #[test]
     fn only_the_rust_preset_plans_a_fmt_check() {
-        for name in ["go", "ruby", "csharp", "node"] {
+        for name in ["go", "ruby", "csharp", "node", "python"] {
             let text = embedded(name).expect("preset").config;
             assert!(!text.contains("cargo fmt"), "{name}");
         }
@@ -791,7 +915,7 @@ mod tests {
 
     #[test]
     fn only_the_rust_preset_plans_clippy() {
-        for name in ["go", "ruby", "csharp", "node"] {
+        for name in ["go", "ruby", "csharp", "node", "python"] {
             let text = embedded(name).expect("preset").config;
             assert!(!text.contains("clippy"), "{name}");
         }
@@ -839,7 +963,7 @@ mod tests {
     fn refresh_writes_absent_files() {
         let dir = tempfile::tempdir().expect("tmp");
         let r = refresh(dir.path(), false).expect("refresh");
-        assert_eq!(r.written.len(), 35);
+        assert_eq!(r.written.len(), 42);
         assert!(r.updated.is_empty() && r.skipped.is_empty() && r.refused.is_empty());
         assert!(dir.path().join("go/agents/factory-builder.md").exists());
     }
@@ -849,7 +973,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tmp");
         seed(dir.path()).expect("seed");
         let r = refresh(dir.path(), false).expect("refresh");
-        assert_eq!(r.skipped.len(), 35);
+        assert_eq!(r.skipped.len(), 42);
         assert!(r.written.is_empty() && r.updated.is_empty() && r.refused.is_empty());
     }
 
@@ -912,7 +1036,7 @@ mod tests {
                 r.refused.is_empty() && r.written.is_empty(),
                 "{name}/{file}"
             );
-            assert_eq!(r.skipped.len(), 34, "{name}/{file}");
+            assert_eq!(r.skipped.len(), 41, "{name}/{file}");
             assert_eq!(
                 std::fs::read_to_string(&path).expect("read"),
                 shipped(name, file),
@@ -1022,7 +1146,7 @@ mod tests {
         let r = refresh(dir.path(), false).expect("refresh");
         assert_eq!(r.updated, vec![path.clone()]);
         assert!(r.refused.is_empty() && r.written.is_empty());
-        assert_eq!(r.skipped.len(), 34);
+        assert_eq!(r.skipped.len(), 41);
         let shipped_text = shipped("go", "factory-spec-reviewer.md");
         assert_eq!(std::fs::read_to_string(&path).expect("read"), shipped_text);
         let after = Manifest::read(dir.path()).expect("read again");
@@ -1076,14 +1200,14 @@ mod tests {
     fn seed_records_a_hash_for_every_file_it_writes() {
         let dir = tempfile::tempdir().expect("tmp");
         let wrote = seed(dir.path()).expect("seed");
-        assert_eq!(wrote.len(), 35);
+        assert_eq!(wrote.len(), 42);
         assert!(wrote.iter().all(|p| !p.ends_with(MANIFEST_FILE)));
         let m = Manifest::read(dir.path()).expect("read");
         for rel in all_rels() {
             let bytes = std::fs::read(dir.path().join(&rel)).expect("file");
             assert_eq!(m.get(&rel), Some(sha256_hex(&bytes).as_str()), "{rel}");
         }
-        assert_eq!(m.render().lines().count(), 35);
+        assert_eq!(m.render().lines().count(), 42);
     }
 
     #[test]
@@ -1106,7 +1230,7 @@ mod tests {
         std::fs::write(dir.path().join("rust/config.toml"), "# mine\n").expect("edit");
         seed(dir.path()).expect("seed again");
         let m = Manifest::read(dir.path()).expect("read");
-        assert_eq!(m.render().lines().count(), 34);
+        assert_eq!(m.render().lines().count(), 41);
         assert!(m.get("rust/config.toml").is_none());
     }
 
@@ -1154,7 +1278,7 @@ mod tests {
         let r = refresh(dir.path(), false).expect("refresh");
         assert_eq!(r.updated, vec![path]);
         let m = Manifest::read(dir.path()).expect("read");
-        assert_eq!(m.render().lines().count(), 35);
+        assert_eq!(m.render().lines().count(), 42);
         for rel in all_rels() {
             let want = sha256_hex(embedded_text(&rel).as_bytes());
             assert_eq!(m.get(&rel), Some(want.as_str()), "{rel}");
@@ -1315,7 +1439,7 @@ mod tests {
             vec![dir.path().join("rust/agents/factory-builder.md")]
         );
         assert_eq!(plan.refused, vec![dir.path().join("rust/config.toml")]);
-        assert_eq!(plan.skipped.len(), 32);
+        assert_eq!(plan.skipped.len(), 39);
     }
 
     #[test]
@@ -1339,7 +1463,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tmp");
         let presets = dir.path().join("presets");
         let plan = plan_refresh(&presets).expect("plan");
-        assert_eq!(plan.written.len(), 35);
+        assert_eq!(plan.written.len(), 42);
         assert!(plan.updated.is_empty() && plan.skipped.is_empty() && plan.refused.is_empty());
         assert!(!presets.exists());
     }
