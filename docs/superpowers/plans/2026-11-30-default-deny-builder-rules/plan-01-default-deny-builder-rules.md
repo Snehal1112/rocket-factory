@@ -6,18 +6,18 @@
 
 > **Executor:** the factory driver runs this plan with one fresh factory-builder implementer per task and no per-task review. The driver keeps the ledger, makes the commits and runs the final review.
 
-**Goal:** Derive builder allow rules as command prefixes instead of whole programs, give presets the extra rules they need and show the result in `factory project show`.
+**Goal:** Derive builder allow rules from approved prefixes or exact commands instead of whole programs, give presets the extra rules they need and show the result in `factory project show`.
 
-**Commit:** feat(permissions): derive command prefix rules
+**Commit:** feat(permissions): derive default-deny rules
 
-**Architecture:** A pure function in `factory-engine/src/permissions.rs` turns one check command into a prefix or nothing; `builder_allowed_tools` keeps its signature and order. The presets gain `builder_allow` lists, and `factory project show` prints the rules by calling `builder_allowed_tools`. The logic is pure string work, so it needs no port.
+**Architecture:** A pure function in `factory-engine/src/permissions.rs` turns one check command into an approved prefix rule, an exact rule or nothing; `builder_allowed_tools` keeps its signature and order. The presets gain `builder_allow` lists, and `factory project show` prints the rules by calling `builder_allowed_tools`. The logic is pure string work, so it needs no port.
 
 **Tech Stack:** Rust, TOML presets, Markdown docs.
 
 ## Global Constraints
 
 - A missing or broken config stays fail-closed: the base list only.
-- Config text reaches `--allowedTools` only after the word and character checks. Allowed characters: ASCII letters, digits and `_ - . / = @ : + %`.
+- Only the approved prefixes give a derived rule ending in `:*`. Config text reaches `--allowedTools` only as an exact rule whose characters are ASCII letters, digits and `_ - . / = @ : + %`.
 - The base list, the deny rules, the file guard, reviewer, KB and Codex runs do not change.
 - No preset allows a `run` command such as `cargo run` or `go run` beyond what its checks name.
 - No new crate dependency. `factory-core` keeps no I/O dependencies.
@@ -27,63 +27,59 @@
 
 ## Review Focus
 
-1. A command with a flag after a whole-tree target, such as `go test ./... -race`: the user expects `go test`. Pinned by `trailing_flags_and_trees_trim_together`.
-2. A command with extra spaces, such as `  cargo   test  `: the user expects the rule `cargo test`. Pinned by `extra_whitespace_collapses`.
-3. A banned program given by path later in a command, such as `poetry run /bin/rm x`: the user expects no rule. Pinned by `a_later_banned_word_derives_nothing`.
-4. A script path with arguments, such as `./scripts/test.sh x`: the user expects the whole command, not the bare script. Pinned by `script_path_program_keeps_its_path`.
+1. A command that only looks like an approved prefix, such as `cargo testx` or `bun run lint:fix`: the user expects an exact rule. Pinned by `a_lookalike_word_gets_no_open_rule`.
+2. A command with extra spaces, such as `  cargo   test  `: the user expects `Bash(cargo test:*)`. Pinned by `extra_whitespace_collapses`.
+3. An odd character after an approved prefix, such as `go test -coverpkg=a,b ./...`: the user expects the open rule with no comma in it. Pinned by `an_odd_word_after_an_approved_prefix_is_left_out`.
+4. A script path with arguments, such as `./scripts/test.sh x`: the user expects exactly that command. Pinned by `script_path_program_keeps_its_path`.
 5. A project that sets its own `builder_allow`: the user expects `project show` to list that list and none of the preset extras. Pinned by `project_show_lists_a_project_builder_allow_in_place_of_the_preset`.
 
 ## File Structure
 
 | File | Responsibility |
 |---|---|
-| `crates/factory-engine/src/permissions.rs` | the prefix rule and its tests |
+| `crates/factory-engine/src/permissions.rs` | the rule, the approved prefixes, tests |
 | `crates/factory-core/presets/{rust,go,ruby,csharp,node}/config.toml` | preset `builder_allow` |
 | `crates/factory-cli/src/project.rs`, `tests/project_cmd.rs` | the `builder commands:` block |
 | `docs/reference/software-factory.md`, `project-toml-reference.md`, `docs/guides/factory-user-guide.md` | docs |
 | `crates/factory-cli/tests/agent_lint.rs` | pinned doc phrases |
 
-### Task 1: The prefix rule
+### Task 1: The default-deny rule
 
 **Files:**
 - Modify: `crates/factory-engine/src/permissions.rs`
 - Test: its tests module
 
 **Interfaces:**
-- Consumes: `factory_core::{builder_program_ok, is_env_assignment, NEVER_ALLOWED_PROGRAMS}`, `BASE_PROGRAMS`.
-- Produces: `fn rule_of(command: &str) -> Option<String>`, the prefix words joined by one space; `fn derived_rules(config: &Config) -> Vec<String>`, in order of first use without duplicates. They replace `program_of` and `derived_programs`. `NEVER_DERIVED_PROGRAMS` is removed. `builder_allowed_tools` keeps its signature and wraps each rule as `Bash(<rule>:*)`.
+- Consumes: `factory_core::{builder_program_ok, is_env_assignment}`, `BASE_PROGRAMS`.
+- Produces: `const APPROVED_PREFIXES: [&str; 18]`; `fn rule_of(command: &str) -> Option<String>`, the whole `Bash(...)` rule; `fn derived_rules(config: &Config) -> Vec<String>`, in order of first use without duplicates. They replace `program_of` and `derived_programs`. `NEVER_DERIVED_PROGRAMS` is removed. `builder_allowed_tools` keeps its signature.
 
-- [ ] **Step 1: Read** the spec sections "The prefix rule" and "Testing", and the whole of `permissions.rs`.
+- [ ] **Step 1: Read** the spec sections "The rule" and "Testing", and the whole of `permissions.rs`.
 
 - [ ] **Step 2: Write the failing tests**
 
 ```rust
 #[test]
-fn rules_follow_the_prefix_table() {
-    let table: [(&str, Option<&str>); 18] = [
-        ("cargo test -j4 -p {crate}", Some("cargo test")),
-        ("cargo fmt -p {crate} -- --check", Some("cargo fmt")),
+fn rules_follow_the_table() {
+    let table: [(&str, Option<&str>); 17] = [
+        ("cargo test -j4 -p {crate}", Some("Bash(cargo test:*)")),
+        ("cargo clippy -j4 --all-targets -- -D warnings", Some("Bash(cargo clippy:*)")),
         (
-            "cargo clippy -j4 --all-targets -- -D warnings",
-            Some("cargo clippy -j4 --all-targets -- -D warnings"),
+            "uv run --locked ruff format --check",
+            Some("Bash(uv run --locked ruff format:*)"),
         ),
-        ("go vet ./...", Some("go vet")),
-        ("gofmt -d .", Some("gofmt -d .")),
-        ("node --test", Some("node --test")),
-        ("uv run --locked ruff format --check", Some("uv run --locked ruff format")),
-        ("python -m pytest", Some("python -m pytest")),
-        ("poetry run scripts/check.py", Some("poetry run scripts/check.py")),
-        ("bun run test --run --maxWorkers=50%", Some("bun run test")),
-        (
-            "cargo test -j4 --manifest-path dashboard/Cargo.toml",
-            Some("cargo test -j4 --manifest-path dashboard/Cargo.toml"),
-        ),
-        ("./scripts/test.sh", Some("./scripts/test.sh")),
-        ("FOO=1 BAR=2 cargo test", Some("cargo test")),
-        ("uv", Some("uv")),
-        ("make <target>", None),
+        ("cargo run -p x", Some("Bash(cargo run -p x)")),
+        ("node --test", Some("Bash(node --test)")),
+        ("gofmt -d .", Some("Bash(gofmt -d .)")),
+        ("pdm run -v", Some("Bash(pdm run -v)")),
+        ("uv", Some("Bash(uv)")),
+        ("poetry run git status", Some("Bash(poetry run git status)")),
+        ("cargo +nightly test", Some("Bash(cargo +nightly test)")),
+        ("FOO=1 BAR=2 cargo test", Some("Bash(cargo test:*)")),
+        ("make {target}", None),
         ("cd web && bun test", None),
         ("timeout 600 cargo test", None),
+        ("tool run a,b", None),
+        ("prettier --check **/*.ts", None),
         ("grep -r x", None),
     ];
     for (command, want) in table {
@@ -92,28 +88,34 @@ fn rules_follow_the_prefix_table() {
 }
 
 #[test]
-fn trailing_flags_and_trees_trim_together() {
-    assert_eq!(rule_of("go test ./... -race").as_deref(), Some("go test"));
+fn every_approved_prefix_derives_an_open_rule() {
+    for prefix in APPROVED_PREFIXES {
+        assert_eq!(
+            rule_of(&format!("{prefix} x")),
+            Some(format!("Bash({prefix}:*)")),
+            "{prefix}"
+        );
+    }
+}
+
+#[test]
+fn a_lookalike_word_gets_no_open_rule() {
+    for command in ["cargo testx", "go tests", "bun run lint:fix"] {
+        assert_eq!(rule_of(command), Some(format!("Bash({command})")), "{command}");
+    }
 }
 
 #[test]
 fn extra_whitespace_collapses() {
-    assert_eq!(rule_of("  cargo   test  ").as_deref(), Some("cargo test"));
+    assert_eq!(rule_of("  cargo   test  ").as_deref(), Some("Bash(cargo test:*)"));
 }
 
 #[test]
-fn a_later_banned_word_derives_nothing() {
-    for command in ["poetry run git status", "bundle exec sh x", "poetry run /bin/rm x"] {
-        assert_eq!(rule_of(command), None, "{command}");
-    }
-}
-
-#[test]
-fn a_word_with_a_comma_or_wildcard_derives_nothing() {
-    for command in ["tool run a,b", "prettier --check **/*.ts", "tool run \"x\""] {
-        assert_eq!(rule_of(command), None, "{command}");
-    }
-    assert_eq!(rule_of("go test -coverpkg=a,b ./...").as_deref(), Some("go test"));
+fn an_odd_word_after_an_approved_prefix_is_left_out() {
+    assert_eq!(
+        rule_of("go test -coverpkg=a,b ./...").as_deref(),
+        Some("Bash(go test:*)")
+    );
 }
 
 #[test]
@@ -145,33 +147,32 @@ Update the existing tests to the new rules:
 | `rust_preset_derives_cargo` | last tool is `Bash(cargo test:*)`, found once |
 | `go_style_commands_derive_go` | base plus `Bash(go vet:*)`, `Bash(go test:*)` |
 | `leading_env_assignment_is_skipped` | base plus `Bash(cargo test:*)` |
-| `prose_check_hint_adds_only_a_harmless_rule` | base plus `Bash(run the tests:*)` |
-| `script_path_program_keeps_its_path` | base plus `Bash(./scripts/test.sh x:*)` |
-| `a_lint_only_program_is_allowed_for_the_builder` | holds `Bash(golangci-lint run:*)` |
-| `duplicates_collapse_to_first_position` | base plus `Bash(cargo a:*)`, `Bash(make b:*)`, `Bash(cargo c:*)`, `Bash(make d:*)` |
-| `builder_allow_comes_last` | base plus `Bash(cargo t:*)`, `Bash(make:*)` |
-| `the_python_preset_grants_only_narrow_uv_rules` | the `uv` rules in order: `uv run --locked pytest`, `uv run --locked ruff format`, `uv run --locked ruff check`, `uv run --locked ruff`, `uv add`, `uv sync` |
+| `prose_check_hint_adds_only_a_harmless_rule` | base plus `Bash(run the tests)` |
+| `script_path_program_keeps_its_path` | base plus `Bash(./scripts/test.sh x)` |
+| `a_lint_only_program_is_allowed_for_the_builder` | holds `Bash(golangci-lint run)` |
+| `duplicates_collapse_to_first_position` | base plus `Bash(cargo a)`, `Bash(make b)`, `Bash(cargo c)`, `Bash(make d)` |
+| `builder_allow_comes_last` | base plus `Bash(cargo t)`, `Bash(make:*)` |
+| `the_python_preset_grants_only_narrow_uv_rules` | the `uv` rules in order, each ending `:*`: `uv run --locked pytest`, `uv run --locked ruff format`, `uv run --locked ruff check`, `uv run --locked ruff`, `uv add`, `uv sync` |
 
 Replace `uv_is_never_derived_and_setup_grants_nothing` with `setup_commands_grant_nothing`: with `setup = ["poetry install"]` and no checks, `builder_allowed_tools` equals `base()`.
 
 - [ ] **Step 3: Run them to see the failure**
 
 Run: `cargo test -j4 -p factory-engine permissions`
-Expected: compile error `cannot find function 'rule_of' in this scope`.
+Expected: compile errors `cannot find function 'rule_of'` and `cannot find value 'APPROVED_PREFIXES'`.
 
-- [ ] **Step 4: Implement `rule_of` and `derived_rules`**
+- [ ] **Step 4: Implement `APPROVED_PREFIXES`, `rule_of` and `derived_rules`**
 
-The order of the checks in `rule_of` is fixed:
+The 18 prefixes: `cargo check`, `cargo test`, `cargo fmt`, `cargo clippy`, `go test`, `go vet`, `go build`, `dotnet build`, `dotnet test`, `dotnet format`, `bun test`, `bun run typecheck`, `bun run lint`, `bundle exec rspec`, `bundle exec rubocop`, `uv run --locked pytest`, `uv run --locked ruff format`, `uv run --locked ruff check`.
+
+The order in `rule_of` is fixed:
 
 1. Split on whitespace and skip the leading `NAME=value` words. Nothing left gives `None`.
-2. Cut before the first word that holds `{` or `<`.
-3. Pop from the end every word that starts with `-` or equals `.`, `./`, `...` or `./...`.
-4. When fewer than two words remain and step 1 left two or more, use the words of step 2. When those are fewer than two, give `None`.
-5. Give `None` when the first word fails `builder_program_ok` or is in `BASE_PROGRAMS`.
-6. Give `None` when a later word other than exactly `.` has a lowercased basename in `NEVER_ALLOWED_PROGRAMS`.
-7. Give `None` when any word holds a disallowed character.
+2. When the leading words equal a prefix, compared word by word, give `Bash(<prefix>:*)`.
+3. Give `None` when a word holds `{` or `<`, the first word fails `builder_program_ok` or is in `BASE_PROGRAMS`, or any word holds a disallowed character.
+4. Else give `Bash(<words joined by one space>)`.
 
-`derived_rules` reads the same commands as today: every rule's `all_commands()`, then `check_hints`. The `NEVER_ALLOWED_PROGRAMS` import is no longer test only.
+`derived_rules` reads the same commands as today: every rule's `all_commands()`, then `check_hints`. The test-only import of `NEVER_ALLOWED_PROGRAMS` stays as it is.
 
 - [ ] **Step 5: Run the tests**
 
@@ -187,7 +188,7 @@ Expected: all pass, including the new tests.
 - Test: the tests module of `crates/factory-engine/src/permissions.rs`
 
 **Interfaces:**
-- Consumes: `builder_allowed_tools` with prefix rules.
+- Consumes: `builder_allowed_tools` and `rule_of`, which returns the whole `Bash(...)` rule.
 - Produces: the preset rule lists below. The `python` preset does not change.
 
 - [ ] **Step 1: Read** the spec section "Preset `builder_allow`" and the six preset `config.toml` files.
@@ -197,40 +198,36 @@ Expected: all pass, including the new tests.
 ```rust
 #[test]
 fn every_preset_derives_its_exact_rules() {
-    let table: [(&str, &[&str]); 6] = [
+    // A rule listed here without `:*` is added as an exact rule.
+    let table: [(&str, &[&str], &[&str]); 6] = [
         (
             "rust",
-            &[
-                "cargo check",
-                "cargo test",
-                "cargo fmt",
-                "cargo clippy",
-                "cargo clippy -j4 --all-targets -- -D warnings",
-                "cargo add",
-            ],
+            &["cargo check", "cargo test", "cargo fmt", "cargo clippy", "cargo add"],
+            &[],
         ),
         (
             "go",
             &[
-                "go test", "gofmt -d .", "go vet", "go build", "go get", "go mod tidy",
-                "go mod download", "gofmt",
+                "go test", "go vet", "go build", "go get", "go mod tidy", "go mod download",
+                "gofmt",
             ],
+            &["gofmt -d ."],
         ),
         (
             "ruby",
             &[
                 "bundle exec rspec",
-                "bundle exec rubocop --only Layout",
-                "bundle exec rubocop --except Layout",
                 "bundle exec rubocop",
                 "bundle exec rake test",
                 "bundle install",
                 "bundle add",
             ],
+            &[],
         ),
         (
             "csharp",
             &["dotnet build", "dotnet test", "dotnet format", "dotnet restore", "dotnet add"],
+            &[],
         ),
         (
             "node",
@@ -238,6 +235,7 @@ fn every_preset_derives_its_exact_rules() {
                 "bun run typecheck", "bun test", "bun run lint", "bun install", "bun add",
                 "bun run test", "bun run format:check",
             ],
+            &[],
         ),
         (
             "python",
@@ -249,17 +247,19 @@ fn every_preset_derives_its_exact_rules() {
                 "uv add",
                 "uv sync",
             ],
+            &[],
         ),
     ];
     assert_eq!(table.len(), factory_core::preset::PRESET_NAMES.len());
-    for (name, rules) in table {
+    for (name, open, exact) in table {
         let p = factory_core::preset::embedded(name).expect("preset");
         let cfg = Config::parse(p.config).expect("preset parses");
         let mut got: Vec<String> = builder_allowed_tools(&cfg)
             .into_iter()
             .filter(|t| !base().contains(t))
             .collect();
-        let mut want: Vec<String> = rules.iter().map(|r| format!("Bash({r}:*)")).collect();
+        let mut want: Vec<String> = open.iter().map(|r| format!("Bash({r}:*)")).collect();
+        want.extend(exact.iter().map(|r| format!("Bash({r})")));
         got.sort();
         want.sort();
         assert_eq!(got, want, "{name}");
@@ -269,12 +269,18 @@ fn every_preset_derives_its_exact_rules() {
 #[test]
 fn real_project_check_shapes_derive_exact_rules() {
     let table = [
-        ("bun run --cwd web typecheck", "bun run --cwd web typecheck"),
-        ("bun install --cwd web --frozen-lockfile", "bun install --cwd web"),
-        ("go test ./...", "go test"),
-        ("bun run tsc --noEmit", "bun run tsc"),
-        ("bun run check", "bun run check"),
-        ("node --test", "node --test"),
+        ("bun run --cwd web typecheck", "Bash(bun run --cwd web typecheck)"),
+        (
+            "bun install --cwd web --frozen-lockfile",
+            "Bash(bun install --cwd web --frozen-lockfile)",
+        ),
+        ("go test ./...", "Bash(go test:*)"),
+        ("bun run tsc --noEmit", "Bash(bun run tsc --noEmit)"),
+        (
+            "bun run test --run --maxWorkers=50%",
+            "Bash(bun run test --run --maxWorkers=50%)",
+        ),
+        ("node --test", "Bash(node --test)"),
     ];
     for (command, want) in table {
         assert_eq!(rule_of(command).as_deref(), Some(want), "{command}");
@@ -392,8 +398,8 @@ The first line is `builder commands:`. Codex is checked first and gives `not use
 
 - [ ] **Step 5: Update the docs and the pinned phrases**
 
-- Software factory doc, "Builder permissions": replace the "Derived programs" line with the seven rule steps, a short example table from the spec, that `uv` has no special case, that setup commands grant nothing, and that it is not a sandbox. Keep the phrases `cd web && bun test` and `duplicates are removed`. Add no probe results, because the owner runs the real-claude probe after the merge.
-- `project-toml-reference.md`: describe derived rules as `Bash(<prefix>:*)`, list each preset's `builder_allow`, and say a project value replaces the preset list.
+- Software factory doc, "Builder permissions": replace the "Derived programs" line with the five rule steps, the approved prefix table and a short example table from the spec, the effect on existing checks, that `uv` has no special case, that setup commands grant nothing, and that it is not a sandbox. Keep the phrases `cd web && bun test` and `duplicates are removed`. Add no probe results, because the owner runs the real-claude probe after the merge.
+- `project-toml-reference.md`: describe derived rules as `Bash(<prefix>:*)` for approved prefixes and exact `Bash(<command>)` otherwise, list each preset's `builder_allow`, and say a project value replaces the preset list.
 - User guide: show the `builder commands:` block under `factory project show`, say what to do when a command is refused (add a `builder_allow` entry), and that upgrading changes what builders may run, so run `factory presets refresh` and check `factory project show`.
 - `agent_lint.rs`: change the required phrase `Bash(<program>:*)` to `Bash(<prefix>:*)`.
 
