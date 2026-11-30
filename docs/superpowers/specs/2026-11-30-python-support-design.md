@@ -13,7 +13,9 @@ Today a job gets a fresh worktree and the engine installs nothing. Node projects
 rule that asks for `bun install`. When an agent skips it, the checks fail for a reason unrelated to
 the code and a fix round is spent.
 
-## Goals
+## Goal
+
+Python repositories run the whole factory pipeline through a uv-based preset and a general worktree setup step.
 
 1. A `setup` setting: commands the driver runs in the job worktree to prepare it.
 2. A `python` preset built on uv.
@@ -164,6 +166,15 @@ the getting-started and user guides (including the `uv` prerequisite) and
   no planned command, the dirty worktree failure, and an unchanged flow with empty `setup`.
 - Preset: parses, ships its gates, classifies the risk paths, recognises pytest tests.
 - Manual: one small uv project goes through a real job to merge.
+
+## Acceptance criteria
+
+- `setup` commands run in order before the first build, before a retried first build and before every checks run with a planned command.
+- A failed setup before the build parks the job as `setup-failed` with no agent run, and a rework of it gives the builder the output.
+- A failed setup at checks time is a failed check, and a passing one never counts as check evidence.
+- Setup that dirties a clean worktree fails and the worktree is restored.
+- A project without `setup` behaves as before.
+- `factory project add <repo> --preset python` gives uv setup, pytest and ruff gates, Python risk paths and pytest test detection.
 
 ## Delivery
 
