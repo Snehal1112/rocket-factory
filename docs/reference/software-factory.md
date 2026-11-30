@@ -191,7 +191,7 @@ The driver and `factoryd` write one JSON line per event, next to `events.jsonl`,
 | `scope` | `cli` or `factoryd` |
 | `project` | omitted when the checkout is not registered |
 | `job_id`, `stage` | omitted outside a job |
-| `event` | dotted name: `job.created`, `stage.change`, `agent.start`, `agent.end`, `check.run`, `git.op` (debug), `task.start`, `task.end`, `commit.done`, `operator.approve`, `operator.retry`, `operator.rework`, `operator.cancel`, `decide`, `merge.done`, `park`, `step.error`, `sup.start`, `sup.finish`, `sup.reject`, `sup.notice`, `sup.warn`, `sup.error`; also `builder.wait`, `builder.probe`, `builder.wait_end`, `builder.rerun`, `builder.restore_failed`, `builder.session_save_failed` (builder recovery), `cargo_check.store`, `cargo_check.ledger`, `cargo_check.cleanup` (the Cargo lock check), `intake.card`, `intake.fail`, `intake.skip`, `job.rollback`, `children.reap`, `park.error` and `park.record_error`; also `cleanup.done` and `cleanup.kept` (the cleanup after a merge) |
+| `event` | dotted name: `job.created`, `stage.change`, `agent.start`, `agent.end`, `check.run`, `setup.run`, `git.op` (debug), `task.start`, `task.end`, `commit.done`, `operator.approve`, `operator.retry`, `operator.rework`, `operator.cancel`, `decide`, `merge.done`, `park`, `step.error`, `sup.start`, `sup.finish`, `sup.reject`, `sup.notice`, `sup.warn`, `sup.error`; also `builder.wait`, `builder.probe`, `builder.wait_end`, `builder.rerun`, `builder.restore_failed`, `builder.session_save_failed` (builder recovery), `cargo_check.store`, `cargo_check.ledger`, `cargo_check.cleanup` (the Cargo lock check), `intake.card`, `intake.fail`, `intake.skip`, `job.rollback`, `children.reap`, `park.error` and `park.record_error`; also `cleanup.done` and `cleanup.kept` (the cleanup after a merge) |
 | `msg` | at most 300 characters |
 | other | event fields, such as `from`, `to`, `sha`, `role` |
 
@@ -247,6 +247,15 @@ A `[[checks]]` rule can also list `format` and `lint` commands, planned after `c
 - Where they run: both gates run in the checks stage. The no-checks gate runs again in the final re-run of the checks on the merge head (before an auto-merge, and before a risky-diff park), so a fix round that leaves a path with no mapped check still parks `no-checks`. The no-tests gate does not run again. The final run of the commands is skipped when the checks stage passed on the same head, the worktree is clean and the planned commands are the same as in that run; the no-checks gate still runs. Both park through `park_with`. A `no-checks` park offers `retry` (after the check mapping is fixed; it resumes at review), `approve` (as `approve --without-review` when the review has not run) and `rework`. A `no-tests` park offers `approve` and `rework` only.
 - The settings are `code_paths`, `test_paths`, `test_markers` and `require_tests`, see `project-toml-reference.md`.
 - The ledger has one line `checks ran: <commands>` or `checks ran: none` before the `auto-merge approved` line. When the passing run of the checks stage is reused it reads `checks ran: <commands> (reused from the checks stage)`. After a sync park the checks always run again.
+
+## Setup step
+
+The `setup` setting lists commands that prepare a job worktree, such as `uv sync --locked`. See `project-toml-reference.md` for how they run.
+
+- At checks time: the driver runs `setup` before every checks run that has a planned check command, including the final re-run. A diff with no planned command runs no setup, so the `no-checks` gate behaves as before. A reused passing run starts neither setup nor checks.
+- A failed setup command is a failed check. The check commands are skipped, `checks.md` holds one `FAIL` line for that command, and a fix round starts with its output, or the job parks as `checks-failed` when the rounds are used up. In the gate record `checks` fails with `setup failed: <command>`, and `format` and `lint` are `skipped` with `setup failed`.
+- A passing setup is no check evidence. It adds the note `setup passed: <commands>` to `checks.md`, and no `PASS` line or check result.
+- Clean worktree: setup that leaves a clean worktree with staged, unstaged or untracked changes fails with `setup changed the worktree: <paths>`, even when every command passed. The driver then restores the worktree to HEAD. Ignored files, such as `.venv`, are allowed and kept. A worktree that was already dirty before setup is never restored, so its uncommitted work survives.
 
 ## Budget
 

@@ -125,11 +125,34 @@ pub(crate) fn save_check_files(
 
 impl Engine<'_> {
     /// Runs the mapped checks over the whole job diff and writes `checks.md`. A write error is logged
-    /// and the report is still returned, so the decision does not depend on the file.
+    /// and the report is still returned, so the decision does not depend on the file. `setup` runs
+    /// first when a check command is planned, and its failure takes the place of the checks.
     pub(crate) fn run_checks_now(&self) -> Result<ChecksReport, EngineError> {
-        let (head, workdir, plan) = self.planned_checks()?;
-        let report = run_checks(&workdir, &plan);
-        log_check_results(&report);
+        let (head, workdir, mut plan) = self.planned_checks()?;
+        let runs_setup = !plan.commands.is_empty() && !self.config.setup.is_empty();
+        let setup_failure = if runs_setup {
+            let job = self.job()?;
+            let base = job.base.as_deref().unwrap_or_default();
+            let wt = self.job_worktree(&job, &self.worktree()?, base, &job.branch);
+            self.run_setup(&wt, &workdir)?
+        } else {
+            None
+        };
+        let setup_failed = setup_failure.is_some();
+        let report = match setup_failure {
+            Some(failed) => ChecksReport {
+                results: vec![failed],
+            },
+            None => {
+                if runs_setup {
+                    plan.notes
+                        .push(format!("setup passed: {}", self.config.setup.join("; ")));
+                }
+                let report = run_checks(&workdir, &plan);
+                log_check_results(&report);
+                report
+            }
+        };
         for e in save_check_files(&self.job_dir, &report, &plan.notes) {
             let msg = format!("checks.md could not be written: {e}");
             tracing::error!(event = "step.error", step = "checks_md", msg = %msg);
@@ -146,12 +169,27 @@ impl Engine<'_> {
             j.checks_pass = pass;
             Ok(())
         })?;
-        self.gate_checks_run(&plan, &report);
+        self.gate_checks_run(&plan, &report, setup_failed);
         Ok(report)
     }
 
     /// Records `format`, `lint` and `checks` for one checks run. It runs outside every board closure.
-    fn gate_checks_run(&self, plan: &CheckPlan, report: &ChecksReport) {
+    /// With `setup_failed` the report holds only the failed setup command, so no check command ran.
+    fn gate_checks_run(&self, plan: &CheckPlan, report: &ChecksReport, setup_failed: bool) {
+        if setup_failed {
+            let commands: Vec<String> = report
+                .results
+                .iter()
+                .map(|r| factory_telemetry::redact_command(&r.command))
+                .collect();
+            let detail = format!("setup failed: {}", commands.join(", "));
+            self.gate_lines(&[
+                (GateKey::Format, GateResult::Skipped, "setup failed"),
+                (GateKey::Lint, GateResult::Skipped, "setup failed"),
+                (GateKey::Checks, GateResult::Fail, &detail),
+            ]);
+            return;
+        }
         // `format` and `lint` come first, so a checks park stops at `checks`, the last fail line.
         let mut lines = Vec::new();
         for (name, key) in [("format", GateKey::Format), ("lint", GateKey::Lint)] {
