@@ -14,6 +14,7 @@ builder_rules = [
   "Do not ignore returned errors.",
 ]
 check_hints = ["go build ./...", "go test ./..."]
+builder_allow = ["Bash(go get:*)", "Bash(go mod tidy:*)", "Bash(go mod download:*)", "Bash(gofmt:*)"]
 reviewer_rules = [
   "Judge correctness, error handling (no ignored errors), test quality and the project's own rules in CLAUDE.md.",
 ]

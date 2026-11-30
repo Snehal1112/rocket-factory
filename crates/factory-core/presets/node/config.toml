@@ -23,6 +23,7 @@ builder_rules = [
   "To get a format gate, add a `format:check` script and list `bun run format:check` under `format` in the project's check rules.",
 ]
 check_hints = ["bun run typecheck", "bun run lint", "bun test"]
+builder_allow = ["Bash(bun install:*)", "Bash(bun add:*)", "Bash(bun run test:*)", "Bash(bun run format:check:*)"]
 reviewer_rules = [
   "Judge correctness, error handling (no unhandled promise rejections), type safety (no `any`), the rules of hooks, accessible markup, test quality and the project's own rules in CLAUDE.md.",
 ]

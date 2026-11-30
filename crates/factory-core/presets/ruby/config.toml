@@ -18,6 +18,7 @@ builder_rules = [
   "Do not rescue errors you cannot handle, and never leave a bare `rescue`.",
 ]
 check_hints = ["bundle exec rubocop", "bundle exec rspec"]
+builder_allow = ["Bash(bundle exec rake test:*)", "Bash(bundle install:*)", "Bash(bundle add:*)"]
 reviewer_rules = [
   "Judge correctness, error handling (no swallowed exceptions), test quality and the project's own rules in CLAUDE.md.",
 ]

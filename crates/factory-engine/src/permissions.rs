@@ -543,6 +543,122 @@ mod tests {
     }
 
     #[test]
+    fn every_preset_derives_its_exact_rules() {
+        // A rule listed here without `:*` is added as an exact rule.
+        let table: [(&str, &[&str], &[&str]); 6] = [
+            (
+                "rust",
+                &[
+                    "cargo check",
+                    "cargo test",
+                    "cargo fmt",
+                    "cargo clippy",
+                    "cargo add",
+                ],
+                &[],
+            ),
+            (
+                "go",
+                &[
+                    "go test",
+                    "go vet",
+                    "go build",
+                    "go get",
+                    "go mod tidy",
+                    "go mod download",
+                    "gofmt",
+                ],
+                &["gofmt -d ."],
+            ),
+            (
+                "ruby",
+                &[
+                    "bundle exec rspec",
+                    "bundle exec rubocop",
+                    "bundle exec rake test",
+                    "bundle install",
+                    "bundle add",
+                ],
+                &[],
+            ),
+            (
+                "csharp",
+                &[
+                    "dotnet build",
+                    "dotnet test",
+                    "dotnet format",
+                    "dotnet restore",
+                    "dotnet add",
+                ],
+                &[],
+            ),
+            (
+                "node",
+                &[
+                    "bun run typecheck",
+                    "bun test",
+                    "bun run lint",
+                    "bun install",
+                    "bun add",
+                    "bun run test",
+                    "bun run format:check",
+                ],
+                &[],
+            ),
+            (
+                "python",
+                &[
+                    "uv run --locked pytest",
+                    "uv run --locked ruff format",
+                    "uv run --locked ruff check",
+                    "uv run --locked ruff",
+                    "uv add",
+                    "uv sync",
+                ],
+                &[],
+            ),
+        ];
+        assert_eq!(table.len(), factory_core::preset::PRESET_NAMES.len());
+        for (name, open, exact) in table {
+            let p = factory_core::preset::embedded(name).expect("preset");
+            let cfg = Config::parse(p.config).expect("preset parses");
+            let mut got: Vec<String> = builder_allowed_tools(&cfg)
+                .into_iter()
+                .filter(|t| !base().contains(t))
+                .collect();
+            let mut want: Vec<String> = open.iter().map(|r| format!("Bash({r}:*)")).collect();
+            want.extend(exact.iter().map(|r| format!("Bash({r})")));
+            got.sort();
+            want.sort();
+            assert_eq!(got, want, "{name}");
+        }
+    }
+
+    #[test]
+    fn real_project_check_shapes_derive_exact_rules() {
+        let table = [
+            (
+                "bun run --cwd web typecheck",
+                "Bash(bun run --cwd web typecheck)",
+            ),
+            (
+                "bun install --cwd web --frozen-lockfile",
+                "Bash(bun install --cwd web --frozen-lockfile)",
+            ),
+            ("go test ./...", "Bash(go test:*)"),
+            ("bun run tsc --noEmit", "Bash(bun run tsc --noEmit)"),
+            (
+                "bun run test --run --maxWorkers=50%",
+                "Bash(bun run test --run --maxWorkers=50%)",
+            ),
+            ("node --test", "Bash(node --test)"),
+        ];
+        for (command, want) in table {
+            assert_eq!(rule_of(command).as_deref(), Some(want), "{command}");
+        }
+    }
+
+    #[test]
     fn denied_tools_cover_the_job_folder() {
         let dir = tempfile::tempdir().expect("tempdir");
         let real = dir.path().canonicalize().expect("canonical");
