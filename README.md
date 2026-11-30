@@ -45,7 +45,7 @@ The same five diagrams as one page: [Rocket Factory Workflow](https://claude.ai/
 ## What you get
 
 - **Safe merges.** A job merges only when its checks ran and passed and every reviewer approved. A diff on a risk path, a diff with no checks, or one outside its project folder waits for you. A missing or broken config makes every diff risky.
-- **Many projects, one home.** Register any git repo, or a subfolder of a monorepo, with a preset (`rust`, `go`, `ruby`, `csharp`, `node`). Settings layer preset, `project.toml`, then the repo's `.factory/override.toml`.
+- **Many projects, one home.** Register any git repo, or a subfolder of a monorepo, with a preset (`rust`, `go`, `ruby`, `csharp`, `node`, `python`). Settings layer preset, `project.toml`, then the repo's `.factory/override.toml`.
 - **A supervisor and a dashboard.** `factoryd` queues runs, runs projects in parallel, enforces a daily token budget and serves a local API. The dashboard shows every project on one page and can create, approve, retry, rework and cancel jobs.
 - **Token control.** A per-job budget, prompt cache lifetime, builder session carry, a stronger reviewer model only for large or risky diffs, and `factory tokens` / `factory costs` reports to check the effect.
 - **Ticket hygiene.** After a merge the driver files the spec's follow-ups as GitHub issues, comments on the parent tickets and closes them.

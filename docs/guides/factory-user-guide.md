@@ -70,7 +70,7 @@ There is also a `/factory` slash command for Claude Code. It runs the interview 
 | Stage | Where a job is: `spec`, `build`, `review`, `approve`, `merged` or `needs-human`. |
 | needs-human | The job stopped and wants you. The reason is printed, along with what you can do next. Also called "parked". |
 | Risky diff | A change touching a sensitive path such as `Cargo.toml`, authentication or secrets. It always needs your approval. A Cargo-only change that adds no outside crate is not risky; the ledger shows a `cargo lock check:` line with the reason. |
-| Preset | A starter rule set for a language: `rust`, `go`, `ruby`, `csharp` or `node`. |
+| Preset | A starter rule set for a language: `rust`, `go`, `ruby`, `csharp`, `node` or `python`. |
 | Project | A repository (or a folder inside one) registered with the factory. |
 | Factory home | The folder where the factory keeps its data: `$FACTORY_HOME`, else `~/.factory`. |
 | Board | The list of jobs and their stages, kept in `board.json` and shown by the dashboard. |
@@ -91,7 +91,7 @@ You need:
 - **Claude Code**, logged in. Check with `claude -p "say ok"`.
 - The **superpowers** plugin (any recent version; the factory uses its `brainstorming`, `writing-plans` and `subagent-driven-development` skills) and the **dev-workflow-skills** plugin.
 - **gh** (GitHub CLI), optional. Only `factory tickets` needs it.
-- The build tool of your own project: `cargo` for Rust, `bundle` for Ruby, `dotnet` for C#, `go` for Go, `bun` for Node.js and React.
+- The build tool of your own project: `cargo` for Rust, `bundle` for Ruby, `dotnet` for C#, `go` for Go, `bun` for Node.js and React, `uv` for Python.
 
 ## 4. Install and set up
 
@@ -758,7 +758,7 @@ factory project add --preset <PRESET> [options] <PATH>
 | Option | Meaning |
 |---|---|
 | `<PATH>` | The repository top folder, or a subfolder of it for a monorepo project. |
-| `--preset <PRESET>` | Required. `rust`, `go`, `ruby`, `csharp` or `node`. |
+| `--preset <PRESET>` | Required. `rust`, `go`, `ruby`, `csharp`, `node` or `python`. |
 | `--name <NAME>` | The project name. Default: the lowercased folder name. 1 to 40 characters of `a-z`, `0-9` and `-`. |
 | `--base <BRANCH>` | The branch jobs start from and merge into. Default: the branch the repository is on now. It must exist locally. |
 | `--agent-cli <claude\|codex>` | Which agent program to use. `codex` seeds Codex model names. |
@@ -774,7 +774,7 @@ factory project add ~/code/my-app --preset rust --agent-cli codex
 - Prints `added project <name> (<preset>, base <branch>) at <folder>`.
 - A repository in a detached HEAD state needs `--base`.
 - Two projects on the same repository may not overlap.
-- Errors: `project <name> already exists`, `not a git repository: ...`, `unknown preset "x", choose one of rust, go, ruby, csharp, node`, `base branch X does not exist in the repository`.
+- Errors: `project <name> already exists`, `not a git repository: ...`, `unknown preset "x", choose one of rust, go, ruby, csharp, node, python`, `base branch X does not exist in the repository`.
 
 What each preset sets up:
 
@@ -785,6 +785,7 @@ What each preset sets up:
 | `ruby` | `Gemfile`, lock, gemspec, credentials, `master.key`, `db/migrate` | `bundle exec rubocop` and `bundle exec rspec` |
 | `csharp` | project and solution files, `Directory.*.props`, `nuget.config`, `appsettings`, migrations | `dotnet build --nologo` and `dotnet test --nologo` |
 | `node` | `package.json`, `tsconfig*.json`, `vite.config.*`, `next.config.*`, `.env*`, auth, secret, credential files, `Dockerfile`, `.github/` | `bun run typecheck`, `bun run lint` and `bun test`, for changed `.ts`, `.tsx`, `.js` and `.jsx` files |
+| `python` | `pyproject.toml`, `uv.lock`, `setup.py`, `.python-version`, migrations, `alembic`, `settings*.py`, `.env*`, auth, secret, credential files, `Dockerfile`, `.github/` | `uv run --locked pytest`, `uv run --locked ruff format --check` and `uv run --locked ruff check`, for changed Python files and tool config |
 
 The `node` preset covers Node.js and React projects and uses Bun only. It runs your project's own `typecheck`, `lint` and `test` scripts from `package.json`, so the project needs all three. Lockfiles (`bun.lock`, `bun.lockb`) are not sensitive paths.
 
@@ -1445,7 +1446,7 @@ factoryd enqueue --help
 # Setup (once)
 claude plugin marketplace add Snehal1112/rocket-factory   # or: factory install
 claude plugin install factory@rocket-factory
-factory project add <repo> --preset rust|go|ruby|csharp|node [--name N] [--base B] [--agent-cli claude|codex]
+factory project add <repo> --preset rust|go|ruby|csharp|node|python [--name N] [--base B] [--agent-cli claude|codex]
 factory project show <name>
 
 # Draft a feature
