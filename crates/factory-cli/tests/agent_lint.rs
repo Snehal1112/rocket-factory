@@ -673,7 +673,7 @@ fn reference_documents_the_builder_permission_keys() -> TestResult {
             "`builder_permissions`",
             "`builder_allow`",
             "acceptEdits",
-            "Bash(<program>:*)",
+            "Bash(<prefix>:*)",
             "shell operators",
             "rmdir",
             "xargs",

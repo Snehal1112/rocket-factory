@@ -19,6 +19,7 @@ builder_rules = [
   "Never swallow an exception, dispose `IDisposable` values and pass `CancellationToken` through async calls.",
 ]
 check_hints = ["dotnet build", "dotnet test"]
+builder_allow = ["Bash(dotnet restore:*)", "Bash(dotnet add:*)"]
 reviewer_rules = [
   "Judge correctness, error handling (no swallowed exceptions), async correctness, test quality and the project's own rules in CLAUDE.md.",
 ]

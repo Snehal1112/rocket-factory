@@ -467,12 +467,42 @@ Why: a headless `claude -p` run cannot answer a permission prompt, and Claude Co
 
 - Flags: each builder run gets `--permission-mode acceptEdits`, `--allowedTools` with the allowlist, `--disallowedTools` with the deny rules and `--add-dir <job folder>`. The flags are passed again on every resume, because a resumed session without them has its commands refused.
 - Base list: `Read`, `Grep`, `Glob`, `Skill`, `Agent`, then `Bash(cd:*)`, `Bash(ls:*)`, `Bash(cat:*)`, `Bash(head:*)`, `Bash(tail:*)`, `Bash(wc:*)`, `Bash(grep:*)`, `Bash(find:*)`, `Bash(pwd:*)`, and the read-only git commands `Bash(git status:*)`, `Bash(git diff:*)`, `Bash(git log:*)`, `Bash(git show:*)`.
-- Derived programs: the first word of each `[[checks]]` command and of each `check_hints` entry, after leading `NAME=value` words, becomes `Bash(<program>:*)`. The `rust` preset gives `cargo`, a Go config gives `go`. `git`, `rm`, `rmdir`, `curl`, `sudo`, the shells and the wrapper programs (`env`, `xargs`, `timeout`, `nice`, `nohup`, `time`, `stdbuf`, `setsid`, `eval`, `exec`, `command`) are never derived, because a wrapper runs any other command. `uv` and `uvx` are never derived either, because they start any program, and `setup` commands grant nothing. A compound check command such as `cd web && bun test` derives only `cd`, its first word, which the base list already has. Then come the `builder_allow` entries; duplicates are removed. A fail-closed config gives only the base list.
+- Derived rules: a builder may extend only approved command prefixes, and runs every other check command exactly as written. For each `commands`, `format` and `lint` entry of every `[[checks]]` rule, then each `check_hints` entry:
+  1. Split on whitespace and drop the leading `NAME=value` words. Nothing left derives nothing.
+  2. When the first words equal an approved prefix, compared word by word, the rule is `Bash(<prefix>:*)`. Any words may follow in the check command, placeholders included.
+  3. Otherwise the rule is the exact command, `Bash(<words joined by one space>)`, with no `:*`. The builder may run that command and nothing appended to it.
+  4. No exact rule is derived when a word holds `{` or `<`, when the first word is on the never list or is a base program (`cd`, `ls`, `cat`, `head`, `tail`, `wc`, `grep`, `find`, `pwd`), or when any word holds a character outside ASCII letters, digits and `_ - . / = @ : + %`. The check still runs, and `builder_allow` can add a rule for it.
+  5. Duplicates are removed, first use wins.
+- Never list: `git`, `rm`, `rmdir`, `curl`, `sudo`, the shells, `source`, `.` and the wrapper programs (`env`, `xargs`, `timeout`, `nice`, `nohup`, `time`, `stdbuf`, `setsid`, `eval`, `exec`, `command`) get no exact rule, because a wrapper runs any other command. `uv` has no special case: only its approved prefixes are open, and any other `uv` command gets an exact rule. `setup` commands grant nothing.
+- Then come the `builder_allow` entries; duplicates are removed. A fail-closed config gives only the base list.
+- Approved prefixes: a fixed list in the driver. A project cannot extend it and uses `builder_allow` for anything else.
+
+  | Tool | Approved prefixes |
+  |---|---|
+  | cargo | `cargo check`, `cargo test`, `cargo fmt`, `cargo clippy` |
+  | go | `go test`, `go vet`, `go build` |
+  | dotnet | `dotnet build`, `dotnet test`, `dotnet format` |
+  | bun | `bun test`, `bun run typecheck`, `bun run lint` |
+  | bundle | `bundle exec rspec`, `bundle exec rubocop` |
+  | uv | `uv run --locked pytest`, `uv run --locked ruff format`, `uv run --locked ruff check` |
+
+  | Check command | Rule |
+  |---|---|
+  | `cargo test -j4 -p {crate}` | `Bash(cargo test:*)` |
+  | `uv run --locked ruff format --check` | `Bash(uv run --locked ruff format:*)` |
+  | `cargo run -p x` | `Bash(cargo run -p x)` |
+  | `node --test` | `Bash(node --test)` |
+  | `cargo +nightly test` | `Bash(cargo +nightly test)` |
+  | `make {target}` | nothing |
+  | `cd web && bun test` | nothing |
+  | `timeout 600 cargo test` | nothing |
+
+- Effect on existing checks: a command outside the approved prefixes takes no extra arguments. `node --test` or `bun run test` allow only that exact line, and a project that needs arguments adds a `builder_allow` entry such as `Bash(node --test:*)`. A preset may already allow more in its own `builder_allow`. `factory project show <name>` prints the resulting rules.
 - `builder_allow`: extra entries as `Bash(<command>:*)` or `Bash(<command>)`, where the command may hold arguments, such as `git log`. No shell operators, quotes, backslashes or wildcards. A bad entry makes the whole config fail closed. See `docs/reference/project-toml-reference.md`.
 - Deny rules: `Edit(//<job folder>/**)` and `Write(//<job folder>/**)` with the canonical job folder path, and the same two rules for each knowledge base folder, so a builder cannot edit the knowledge base. A deny rule wins over any allow from a repository setting, and `Read` still works.
 - Guard: the builder must not change `plan.md`, `spec.md` or `progress.md` in the job folder. The driver checks them after each builder run, restores them and parks the job with the kind `builder-tampered` and the reason `builder changed <file>`. This catches writes the deny rules cannot, such as a shell command. A failed restore shows in the park reason. The kind accepts `rework` and `cancel` only, never `approve`.
 - Kill switch: `builder_permissions = false` gives the old builder arguments exactly. The reviewer and KB runs are not affected. The guard still runs.
-- Known limit: the allowlist is not a sandbox. `find` (with `-exec` or `-delete`) and `git diff`, `git log` and `git show` with `--output` can act outside the worktree. The deny rules and the file guard cover only the job folder files named above and the knowledge base folders. The probes for `find`, `git diff --output`, `Bash(*)` and `acceptEdits` with `rm` have not been run against the real claude, so this has not been probed. Do not rely on the worktree to protect a builder from them.
+- Known limit: the allowlist is not a sandbox. An approved prefix such as `cargo test` or `bun test` runs code from the repository, which the builder can edit. `find` (with `-exec` or `-delete`) and `git diff`, `git log` and `git show` with `--output` can act outside the worktree. The deny rules and the file guard cover only the job folder files named above and the knowledge base folders. The probes for `find`, `git diff --output`, `Bash(*)` and `acceptEdits` with `rm` have not been run against the real claude, so this has not been probed. Do not rely on the worktree to protect a builder from them.
 
 Probes with the real claude 2.1.303 on haiku in a scratch folder, 2026-10-19:
 

@@ -98,7 +98,7 @@ The driver writes the commit messages, so `commit_model`, `commit_subagents`, `c
 | `builder_rules` | string list | `[]` | Joined into one `Rules:` line in the first builder prompt, the per-task builder prompt and the fresh fix builder prompt. Not in the resume prompt. |
 | `check_hints` | string list | `[]` | Example check commands, shown only in the resumed fix-builder prompt, as `Run the relevant checks (for example ...)`. They do not run anything. |
 | `builder_permissions` | bool | true | Each builder run gets permission mode `acceptEdits`, an allowlist of tools and the job folder as an extra directory, so it never waits on a prompt. `false` restores the old builder arguments. |
-| `builder_allow` | string list | `[]` | Extra allow rules such as `Bash(make:*)`, added after the derived ones. Rules for the programs in `git`, `rm`, `rmdir`, `curl`, `sudo`, `sh`, `bash`, `env` and `xargs` are refused, as are shell operators; with a bad entry the whole config fails closed. |
+| `builder_allow` | string list | `[]` | Extra allow rules such as `Bash(make:*)`, added after the derived ones. A value in `project.toml` replaces the preset's list. Rules for the programs in `git`, `rm`, `rmdir`, `curl`, `sudo`, `sh`, `bash`, `env` and `xargs` are refused, as are shell operators; with a bad entry the whole config fails closed. |
 | `reviewer_rules` | string list | `[]` | Joined into one line in the reviewer prompt, before the review checks. The prompt only, nothing enforces them. |
 | `reviewers` | string list | `["code"]` | The review roles a new job gets. Allowed values are `code` and `security`. It must include `code` and hold no duplicate; anything else is a config error. |
 | `security_rules` | string list | `[]` | Joined into one line in the security reviewer prompt. The prompt only, nothing enforces them. |
@@ -111,14 +111,27 @@ For all five string lists, every entry must be one non-empty line, with no newli
 With `builder_permissions = true`, the builder's allowlist is built in this order:
 
 - A fixed base: the tools `Read`, `Grep`, `Glob`, `Skill` and `Agent`, the programs `cd`, `ls`, `cat`, `head`, `tail`, `wc`, `grep`, `find` and `pwd`, and `git status`, `git diff`, `git log` and `git show`.
-- The programs of the `[[checks]]` commands and of `check_hints`, each as `Bash(<program>:*)`. The `rust` preset gives `Bash(cargo:*)`. Programs on the never list below (`git`, `rm`, `rmdir`, `curl`, `sudo`, the shells and wrappers such as `env`, `xargs` and `timeout`) are never derived. `uv` and `uvx` are never derived either, though `builder_allow` may grant them. `setup` commands grant nothing.
+- One rule for each `[[checks]]` command (`commands`, `format` and `lint`) and each `check_hints` entry, after leading `NAME=value` words. A command that starts with an approved prefix gives `Bash(<prefix>:*)`, so `cargo test -j4 -p {crate}` gives `Bash(cargo test:*)`. Any other command gives the exact rule `Bash(<command>)`, so `cargo run -p x` allows only that line. No exact rule is derived for a command that holds `{`, `<` or any other character outside ASCII letters, digits and `_ - . / = @ : + %`, or that starts with a base program or a program on the never list below. `setup` commands grant nothing.
 - The `builder_allow` entries, last.
+
+The approved prefixes are fixed: `cargo check`, `cargo test`, `cargo fmt`, `cargo clippy`, `go test`, `go vet`, `go build`, `dotnet build`, `dotnet test`, `dotnet format`, `bun test`, `bun run typecheck`, `bun run lint`, `bundle exec rspec`, `bundle exec rubocop`, `uv run --locked pytest`, `uv run --locked ruff format` and `uv run --locked ruff check`. `builder_allow` covers anything else.
+
+Each preset sets its own `builder_allow`. Every entry below is written as `Bash(<entry>:*)`. A `builder_allow` in `project.toml` replaces the preset's list.
+
+| Preset | `builder_allow` entries |
+|---|---|
+| `rust` | `cargo add` |
+| `go` | `go get`, `go mod tidy`, `go mod download`, `gofmt` |
+| `ruby` | `bundle exec rake test`, `bundle install`, `bundle add` |
+| `csharp` | `dotnet restore`, `dotnet add` |
+| `node` | `bun install`, `bun add`, `bun run test`, `bun run format:check` |
+| `python` | `uv run --locked pytest`, `uv run --locked ruff`, `uv add`, `uv sync` |
 
 Each `builder_allow` entry is `Bash(<command>:*)` or `Bash(<command>)`, where the command may hold arguments, such as `Bash(git log:*)`. It is one line, at most 200 characters, with no shell operators (`&&`, `||`, `;`, `|`, `&`, `>`, `<`, a backtick or `$(`), no quotes, no backslashes and no wildcards (`*` or `?`). `git` is accepted only before `status`, `diff`, `log`, `show` or `rev-parse`.
 
 The never list is `git`, `rm`, `rmdir`, `curl`, `sudo`, the shells (`sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`, `busybox`), `source`, `.`, `eval`, `exec`, `command` and the wrappers `env`, `xargs`, `timeout`, `nice`, `nohup`, `time`, `stdbuf` and `setsid`. None of them is derived or accepted, because a wrapper can run any other command.
 
-Derived programs hold only letters, digits and `_ - . /`. Programs and entries that repeat are dropped, so duplicates keep only their first position. A compound check command such as `cd web && bun test` derives only its first word, `cd`.
+The program of a `builder_allow` entry holds only letters, digits and `_ - . /`. Rules that repeat are dropped, so duplicates keep only their first position. A compound check command such as `cd web && bun test` derives nothing.
 
 ```toml
 builder_allow = ["Bash(make:*)"]

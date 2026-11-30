@@ -21,6 +21,7 @@ builder_rules = [
   "Do not shell out to the git CLI from Rust code, use the git2 crate.",
 ]
 check_hints = ["cargo check -j4", "cargo test -j4 -p <crate> <test_name>"]
+builder_allow = ["Bash(cargo add:*)"]
 reviewer_rules = [
   "Judge correctness, error handling (no unwrap in production paths), test quality and the project's own rules in CLAUDE.md.",
 ]
