@@ -5,46 +5,82 @@
 [![License: MIT](https://img.shields.io/github/license/Snehal1112/rocket-factory)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platforms-linux%20%7C%20macOS-lightgrey)
 
-A standalone software factory. You describe a feature, and a Rust driver builds, checks, reviews and merges it one task at a time, each job in its own git worktree. Agents (`claude -p`, or Codex) write and review the code. The driver runs the checks, makes the commits, decides the merge and keeps the ledger, so no agent ever touches the board or the base branch. A local dashboard shows what it is doing across all your projects.
+A standalone software factory. You describe a feature, and a Rust driver builds it one task at a time, then checks, reviews and merges it, each job in its own git worktree. Agents (`claude -p`, or Codex) write and review the code. The driver runs the checks, makes the commits, decides the merge and keeps the ledger, so no agent ever touches the board or the base branch. A local dashboard shows what it is doing across all your projects.
 
 It was extracted from Rocket's `tools/factory` and now drives several projects at once.
 
 ## How it works
 
-You run `/factory` in Claude Code. It interviews you, writes a spec and plans (at most 3 tasks each) and creates a job. The driver then takes over:
+You run `/factory` in Claude Code. It interviews you, writes a spec and plans (at most 3 tasks each) and creates one job per plan. The driver then takes over:
 
-1. A fresh builder agent implements each task in the job worktree.
+1. A builder agent implements the tasks one by one in the job worktree. A task carries on in the previous session when that is recent and small, else it starts fresh.
 2. The driver maps the changed paths to check commands (build, test, format, lint) and runs them.
-3. A reviewer agent (and optionally a security reviewer) reads the diff. Changes requested start a fix round, 2 at most.
+3. A reviewer agent (and optionally a security reviewer) reads the diff. Failed checks or requested changes start a fix round, 2 by default.
 4. The driver merges into the base branch, or parks the job as `needs-human` with the reason and the next commands.
 
 ## Workflow
 
-How one job moves from the `/factory` command to a merge. Yellow steps spend LLM tokens, teal steps are the Rust driver, which spends none, and orange marks a stop for a human.
+In the diagrams, orange marks the driver, a path into the model, or a stop that waits for you. The driver itself spends no LLM tokens.
 
-![One job, start to merge](docs/assets/images/factory-lifecycle.svg)
+### Who talks to whom
 
-The order of the gates a job passes, and what each one does when it fails:
+You design with an agent. After that the Rust driver does the mechanical work and calls a model only where judgment is needed.
 
-![What can stop a merge, in order](docs/assets/images/factory-gates.svg)
+![The whole system: you, the CLI, factoryd, the driver, agents, checks, the worktree and the base branch](docs/assets/images/factory-system.svg)
 
-The processes behind a job:
+### From idea to queued job
 
-![Who talks to whom](docs/assets/images/factory-processes.svg)
+You approve the spec and then the plans. `factory new` checks them, and either refuses or creates one job per plan.
 
-How the driver starts one agent (`claude -p`), the five ways a run ends and the six roles it starts: builder, reviewer, spec reviewer, security reviewer, intake drafter and KB refresher. Only the builder and the KB refresher can start subagents, and the builder's limit of 2 helpers is a line in its prompt, not driver code:
+![Planning, from idea to queued job](docs/assets/images/factory-planning.svg)
 
-![How an agent is started](docs/assets/images/factory-agents.svg)
+### From approved plan to merge
 
-The agent runs of one job in order: a fresh builder per task, checks, review, and the fix round that resumes the builder (2 at most). It also shows the early stops and the `factory rework` turn. The driver makes the commits and writes the merge message itself, so no agent run is spent on them. The spec review at `factory new` adds 1 run. The job budget stops a run before that:
+The board holds one stage per job. A parked job waits in `needs-human` until you `retry`, `rework`, `approve` or `cancel` it.
 
-![Agent turns in one job](docs/assets/images/factory-turns.svg)
+![The life of one job, from spec to merged](docs/assets/images/factory-lifecycle.svg)
 
-More diagrams on one page: [How the Rocket Factory Works](https://claude.ai/code/artifact/5ce911a2-eaf6-44b7-9fb5-3f5f38aee114) (a private Claude artifact; its owner decides who can open it). The page source is `docs/assets/factory-explained.html`. The images above are in `docs/assets/images/`.
+### Plans run one at a time
+
+A feature with several plans makes one job per plan. A builder starts only after the plan ahead has merged.
+
+![States of one plan in a series](docs/assets/images/factory-series.svg)
+
+### Build, check and review
+
+Agents never talk to the other roles; every exchange goes through the driver. A failed check skips the review and goes back to the builder.
+
+![The build, check and review loop between the driver, builder, checks and reviewer](docs/assets/images/factory-build-loop.svg)
+
+### How an agent is started
+
+Every agent is a headless child process, and the driver chooses its tools, model and limits. There are six roles: builder, code reviewer, spec reviewer, security reviewer, intake drafter and KB refresher. On Claude, only the builder and the KB refresher can start subagents. The builder's limit of 2 helpers is a line in its prompt, not driver code.
+
+![How the driver starts an agent](docs/assets/images/factory-agents.svg)
+
+### Merge or park
+
+The first question that stops the job wins. In a normal round, the diff cap and failed checks already stop the job or start a fix round before the review.
+
+![The merge or park decision](docs/assets/images/factory-merge-decision.svg)
+
+### Queue, one driver per project
+
+`factoryd` queues run requests and starts at most one `factory` child per project. The project lease decides who may work.
+
+![How factoryd runs a queued job](docs/assets/images/factory-supervisor.svg)
+
+### Crate layers
+
+For contributors: the root workspace holds the driver, and the dashboard builds on its own.
+
+![The crate layers](docs/assets/images/factory-crates.svg)
+
+The diagrams come from `docs/assets/factory-explained.html`, which adds notes under each one. It is also published as [How the Rocket Factory Works](https://claude.ai/code/artifact/5ce911a2-eaf6-44b7-9fb5-3f5f38aee114) (a private Claude artifact; its owner decides who can open it).
 
 ## What you get
 
-- **Safe merges.** A job merges only when its checks ran and passed and every reviewer approved. A diff on a risk path, a diff with no checks, or one outside its project folder waits for you. A missing or broken config makes every diff risky.
+- **Safe merges.** The driver merges a job on its own only when its checks ran and passed and every reviewer approved. A diff on a risk path, a diff with no checks, or one outside its project folder waits for you. A missing or broken config makes every diff risky.
 - **Many projects, one home.** Register any git repo, or a subfolder of a monorepo, with a preset (`rust`, `go`, `ruby`, `csharp`, `node`, `python`). Settings layer preset, `project.toml`, then the repo's `.factory/override.toml`.
 - **A supervisor and a dashboard.** `factoryd` queues runs, runs projects in parallel, enforces a daily token budget and serves a local API. The dashboard shows every project on one page and can create, approve, retry, rework and cancel jobs.
 - **Token control.** A per-job budget, prompt cache lifetime, builder session carry, a stronger reviewer model only for large or risky diffs, and `factory tokens` / `factory costs` reports to check the effect.

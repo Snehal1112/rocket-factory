@@ -26,7 +26,7 @@ Start here. Find the question you have, open that one doc. Paths are relative to
 - `reference/`: look-ups. Verified against the code, so re-check them after a change to a command, a setting or a gate.
 - `operations/`: steps you run on a machine or at release time.
 - `roadmap/`: research and ordering for future work. Leads, not proof; re-verify against source.
-- `assets/`: `factory-explained.html` (how the factory works, in diagrams) and `images/` (the SVG diagrams used by the root `README.md`).
+- `assets/`: `factory-explained.html` (how the factory works, in diagrams) and `images/` (the page's diagrams as SVG files, used by the root `README.md`, and `factory-turns.svg`, which a test reads).
 - `superpowers/`: specs and plans written by the brainstorming and planning skills. The paths are fixed by those skills and by `factory new`. See `superpowers/README.md` for the list.
 
 ## For Claude
