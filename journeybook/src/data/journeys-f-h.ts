@@ -337,22 +337,6 @@ export const journeysFH: Suite[] = [
         source: "factory-user-guide.md § 7.5 factoryd enqueue; crates/factory-supervisor/src/admit.rs:172-177; crates/factory-supervisor/src/admit.rs:99-120",
       },
       {
-        id: "F28",
-        title: "Retry refused: approval is missing for a merge",
-        surface: "terminal",
-        phase: "operate",
-        precondition: "my-app is a scratch project. Job 028 is parked as `main busy` with resume stage merge, it was not parked from the approve stage, and its last review asked for changes with a verdict from every required review.",
-        command: "factoryd enqueue --project my-app --job 028 --retry",
-        expected: "factoryd: job 028 has B open review blockers from round R (FILE): use factory rework 028 --force <note>, cancel, or approve --waive \"<reason>\" to merge anyway",
-        assert: "Refused, naming the open blockers",
-        notes: "`B`, `R` and `FILE` are the blocker count, the review round and the review file. The exit code is 1.",
-        why: "A merge or sync retry carries over an approval given before the park. Without one, the approve rules apply before anything is queued.",
-        related: [
-          { id: "F18", rel: "contrasts" },
-        ],
-        source: "factory-user-guide.md § 7.5 factoryd enqueue; crates/factory-core/src/board.rs:331-343; crates/factory-core/src/board.rs:360-383; crates/factory-core/src/board.rs:393-431; crates/factory-supervisor/src/admit.rs:202-209",
-      },
-      {
         id: "F29",
         title: "Retry refused: a batch commit is pending",
         surface: "terminal",
