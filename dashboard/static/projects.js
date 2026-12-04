@@ -156,7 +156,7 @@
     if (typeof project !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(project) || project === "." || project === "..") return null;
     if (!isSafeId(id)) return null;
     if (action !== "approve" && action !== "retry" && action !== "rework" && action !== "cancel") return null;
-    return `/api/projects/${encodeURIComponent(project)}/jobs/${id}/${action}`;
+    return `api/projects/${encodeURIComponent(project)}/jobs/${id}/${action}`;
   }
 
   function count(value) {

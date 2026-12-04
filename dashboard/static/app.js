@@ -41,11 +41,11 @@
   }
 
   function stateUrl() {
-    return mode === "home" ? `/api/projects/${encodeURIComponent(selected)}/state` : "/api/state";
+    return mode === "home" ? `api/projects/${encodeURIComponent(selected)}/state` : "api/state";
   }
 
   function parkUrl(id) {
-    const base = mode === "home" ? `/api/projects/${encodeURIComponent(selected)}` : "/api";
+    const base = mode === "home" ? `api/projects/${encodeURIComponent(selected)}` : "api";
     return `${base}/jobs/${encodeURIComponent(id)}/park`;
   }
 
@@ -267,7 +267,7 @@
     if (mode === "root") return true;
     let response;
     try {
-      response = await fetch("/api/projects", { cache: "no-store" });
+      response = await fetch("api/projects", { cache: "no-store" });
     } catch (error) {
       return false;
     }
@@ -325,7 +325,7 @@
     const seq = ++budgetSeq;
     let usage = null;
     try {
-      const response = await fetch("/api/usage", { cache: "no-store" });
+      const response = await fetch("api/usage", { cache: "no-store" });
       if (response.ok) usage = await response.json();
     } catch (error) {
       usage = null;
@@ -341,7 +341,7 @@
   async function loadVersion() {
     let reply;
     try {
-      const response = await fetch("/api/version", { cache: "no-store" });
+      const response = await fetch("api/version", { cache: "no-store" });
       if (!response.ok) return;
       reply = await response.json();
     } catch (error) {
@@ -529,7 +529,7 @@
       showBanner(body.error);
       return;
     }
-    const path = `/api/projects/${encodeURIComponent(selected)}/jobs`;
+    const path = `api/projects/${encodeURIComponent(selected)}/jobs`;
     const ok = await runWrite(byId("nj-submit"), () => postApi(path, body), (data) => `Created job ${data && data.job ? data.job : ""}`.trim());
     if (ok) {
       byId("nj-spec").value = "";
