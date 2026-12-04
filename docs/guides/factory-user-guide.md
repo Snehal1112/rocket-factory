@@ -327,7 +327,7 @@ factory new login-fix "Fix login redirect" \
   --replaces 029
 ```
 
-The new job takes the old job's series id and position and starts at `build`. The old job is cancelled with `cancelled: replaced by job <new>`, and the command prints `job 029 replaced by job <new>`. The fixed plan's `Next plan:` line must point to the same file as before. Without `--spec`, the old job's `spec.md` is checked again and copied. It refuses a folder, a merged job, a job that is not in a series, a job with a live lease, a job already replaced, a wrong `Next plan:` line, and a job with no `spec.md` when you give no `--spec`.
+The new job takes the old job's series id and position and starts at `build`. The old job is cancelled with `cancelled: replaced by job <new>` (a job that was already cancelled keeps its old reason), and the command prints `job 029 replaced by job <new>`. The fixed plan's `Next plan:` line must point to the same file as before. Without `--spec`, the old job's `spec.md` is checked again and copied. It refuses a folder, a merged job, a job that is not in a series, a job with a live lease, a job already replaced, a wrong `Next plan:` line, and a job with no `spec.md` when you give no `--spec`.
 
 **With `--plans` and several plans**, plan 1 becomes a job at stage `build`. Every later plan gets its own job, waiting at stage `spec`. They start in order when you run with `--series`. The jobs share a series id such as `S1`. A later plan started before the plan ahead of it has merged parks as `series-waiting`; `run --series` continues it once the earlier plan merges, and `factory retry <id>` continues it by hand.
 
@@ -570,7 +570,7 @@ factory cleanup 031 --discard-commits   # a cancelled job whose work you do not 
 - It only works on a merged or cancelled job.
 - It removes the git worktree and the job branch. The job folder (ledger, logs, usage figures) always stays.
 - A merged job keeps its card on the board.
-- A cancelled job also loses its card, unless its series still has active jobs or queued `factoryd` requests, it holds a live lease, or the project lease is held by it. The output says `card kept on the board: <why>`.
+- A cancelled job also loses its card, unless its series still has active jobs, the job or its series has a queued `factoryd` request, it holds a live lease, or the project lease is held by it. The output says `card kept on the board: <why>`.
 - When you clean up a cancelled job of a finished series, the other cancelled jobs of that series are cleaned too, one line each.
 - **`--discard-commits` deletes real work for good.** Use it only on jobs you are throwing away.
 - Output is one of: `removed worktree and branch of job N`, `removed leftover folder for job N; ...`, or `nothing to remove for job N, ...`.
@@ -817,7 +817,7 @@ What each preset sets up:
 
 | Preset | Sensitive paths (always need you) | Checks it runs |
 |---|---|---|
-| `rust` | `Cargo.toml`, `Cargo.lock`, `build.rs`, `.cargo/`, `rust-toolchain*`, auth, secret, credential files, `.github/` | `cargo check -j4` and `cargo test -j4`, per crate and its direct dependents, plus `cargo fmt` and `cargo clippy` gates |
+| `rust` | `Cargo.toml`, `Cargo.lock`, `build.rs`, `.cargo/`, `rust-toolchain*`, auth, secret, credential files, `.github/` | `cargo check -j4` and `cargo test -j4`, per crate, tests also for its direct dependents, plus `cargo fmt` and `cargo clippy` gates |
 | `go` | `go.mod`, `go.sum`, auth, secret, credential files, `Dockerfile`, `.github/` | `go test ./...`, plus `gofmt -d .` (format) and `go vet ./...` (lint) |
 | `ruby` | `Gemfile`, lock, gemspec, credentials, `master.key`, `db/migrate`, auth, secret, credential files, `Dockerfile`, `.github/` | `bundle exec rspec`, plus `bundle exec rubocop` split into format and lint gates |
 | `csharp` | project and solution files, `Directory.*.props`, `nuget.config`, `appsettings`, migrations, auth, secret, credential files, `Dockerfile`, `.github/` | `dotnet build --nologo` and `dotnet test --nologo`, plus a `dotnet format` gate |
@@ -1255,7 +1255,18 @@ nohup factoryd run >> ~/.factory/factoryd.log 2>&1 &
 dashboard/target/debug/factory-server --home ~/.factory --port 8765
 ```
 
-Open http://127.0.0.1:8765/. You see a tab for each project. From the page you can create a job and approve, rework, retry or cancel one. A parked job that has a resume stage shows Retry first and no Rework button. Retry continues the job from the stage that parked it.
+Open http://127.0.0.1:8765/. You see a tab for each project. From the page you can create a job and approve, rework, retry or cancel one. A parked job that has a resume stage shows Retry first. Retry continues the job from the stage that parked it. The other buttons depend on the park:
+
+| Parked job | Buttons |
+|---|---|
+| `series-waiting` | Retry, Cancel |
+| Resumes at `build`, or `machine-waiting`, `builder-stopped`, `checks-failed` or `setup-failed` with a resume stage | Retry, Rework, Cancel |
+| Any other park with a resume stage | Retry, Approve, Cancel |
+| No resume stage | Approve, Rework, Cancel |
+
+When the last review asked for changes, Approve opens a dialog that asks why to merge with open blockers. When such a job also has a required review with no verdict, there is no Approve button.
+
+Issue intake also shows here. While a job is being drafted from an issue, a draft card reads `Drafting from issue` (or `Draft failed`) with an `issue #N` chip, and offers a copyable `factory cancel` command. The job made from an issue keeps the `issue #N` chip.
 
 The header shows the factory version next to the title (amber when the programs differ) and, when `daily_budget_weighted` is set, a daily budget strip. The cost panel fills after a merge or `factory costs`, with a trend table when you have cost markers. Cards show a strip of gate results when the project sets `gate_record = true`.
 
@@ -1275,7 +1286,7 @@ This mode is read-only and reads the old in-repository `.superpowers/` folder. *
 | `--port <N>` | The port for this page. Default 8765. |
 | `--draft-stale-hours <N>` | Hours before an idle draft shows as stale. Default 24. |
 
-Each job card shows: the job id, a `plan k of N` chip for a series, the feature, the branch, the builder round, review chips, time in the stage, tokens against the budget (amber at 80%, red at 100%), and ready-to-copy commands: retry, approve and cancel for a park with a resume stage (a series-waiting park, resume `build`, offers retry and cancel only), else approve, rework and cancel. A job waiting on you has a button that shows what went wrong.
+Each job card shows: the job id, a `plan k of N` chip for a series, the feature, the branch, the builder round, review chips, time in the stage, tokens against the budget (amber at 80%, red at 100%), and ready-to-copy commands that follow the button table above: for example retry and cancel for a `series-waiting` park, retry, rework and cancel for a park that resumes at `build`, and approve, rework and cancel for a park with no resume stage. The approve command carries `--waive` or `--without-review` when the review state needs it, and is left out when no approve can merge the job. A job waiting on you has a button that shows what went wrong.
 
 If you see `token_rejected`, `factoryd` refused the token. If you see `api_unreachable`, `factoryd` is not running.
 
