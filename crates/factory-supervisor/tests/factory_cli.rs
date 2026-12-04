@@ -4,8 +4,16 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use factory_supervisor::{CliSpawnError, FactoryCli, ProcessFactoryCli};
+
+// A child forked by a parallel test keeps a script's write handle open until it execs.
+// Running that script then fails with "Text file busy", so the tests take turns.
+fn serial() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn script(dir: &std::path::Path, body: &str) -> PathBuf {
     let path = dir.join("factory");
@@ -16,6 +24,7 @@ fn script(dir: &std::path::Path, body: &str) -> PathBuf {
 
 #[test]
 fn arguments_stay_separate_and_the_home_is_passed() {
+    let _serial = serial();
     let t = tempfile::tempdir().expect("tempdir");
     let bin = script(t.path(), "echo \"home=$FACTORY_HOME\"; for a in \"$@\"; do echo \"[$a]\"; done; echo oops >&2; exit 3");
     let cli = ProcessFactoryCli::new(bin, PathBuf::from("/some/home"));
@@ -38,6 +47,7 @@ fn arguments_stay_separate_and_the_home_is_passed() {
 
 #[test]
 fn a_missing_binary_is_a_start_error() {
+    let _serial = serial();
     let cli = ProcessFactoryCli::new(PathBuf::from("/nonexistent/factory"), PathBuf::from("/h"));
     assert!(matches!(
         cli.run("p", &[]),
@@ -47,6 +57,7 @@ fn a_missing_binary_is_a_start_error() {
 
 #[test]
 fn run_with_timeout_stops_the_child_at_its_own_limit() {
+    let _serial = serial();
     let t = tempfile::tempdir().expect("tempdir");
     let bin = script(t.path(), "sleep 5");
     let cli = ProcessFactoryCli::new(bin, PathBuf::from("/h"));
