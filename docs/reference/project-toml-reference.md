@@ -184,7 +184,7 @@ Gates the presets ship in their check rules:
 | Preset | `format` | `lint` |
 |---|---|---|
 | rust | `cargo fmt -- --check` | `cargo clippy -j4 --all-targets -- -D warnings` |
-| go | `gofmt -d .` | `go vet ./...` |
+| go | `gofmt -d .` with `format_fails_on_output` | `go vet ./...` |
 | csharp | `dotnet format --verify-no-changes --nologo` | none |
 | node | none | `bun run lint` |
 | ruby | `bundle exec rubocop --only Layout` | `bundle exec rubocop --except Layout` |
@@ -192,7 +192,7 @@ Gates the presets ship in their check rules:
 
 - A project's own `[[settings.checks]]` replaces the preset's checks, so such a project keeps its gates unchanged.
 - `factory presets refresh` updates only a preset `config.toml` the user has not edited. An edited one needs `factory presets refresh --force`.
-- The go `format` gate relies on `gofmt -d` exiting 1 on a difference, as current Go does.
+- `gofmt -d` exits 0 even when it prints a diff, so the go rule sets `format_fails_on_output = true` and any printed diff fails the gate. Copy the flag when you copy the go rule into `[[settings.checks]]`. A project with a committed `vendor/` folder needs its own format command, because `gofmt -d .` also reads `vendor/`.
 - Node has no format gate by default. Its builder rules tell the builder to add a `format:check` script and list `bun run format:check` under `format`.
 
 ### Knowledge base
@@ -266,6 +266,7 @@ lint     = ["cargo clippy -j4 -p {crate} --all-targets -- -D warnings"]
 How it works (`factory-checks/src/plan.rs`):
 
 - `format` lists commands planned after `commands`; their results show as the `format` gate.
+- `format_fails_on_output` (bool, default false) makes this rule's `format` commands also fail when they exit 0 but print to stdout, for a tool that lists or diffs unformatted files without a failing exit code. Stderr alone never fails a command. It does not apply to `commands` or `lint`.
 - `lint` lists commands planned after `format`; their results show as the `lint` gate.
 - Every rule whose `paths` match a changed file applies. It is not first-match.
 - `{crate}` is the cargo package that owns a matching path, read from `cargo metadata`, so `src-tauri` expands to its package name. If `cargo metadata` fails, it falls back to the folder after the first `crates` segment and `checks.md` says so. With several crates the command runs once per crate, in alphabetical order. A command that uses `{crate}` but has no matching crate runs nothing.

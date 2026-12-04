@@ -23,4 +23,6 @@ reviewer_rules = [
 paths = ["**/*.go"]
 commands = ["go test ./..."]
 format = ["gofmt -d ."]
+# gofmt exits 0 even when it prints a diff, so any printed diff fails the gate.
+format_fails_on_output = true
 lint = ["go vet ./..."]
