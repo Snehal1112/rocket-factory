@@ -20,12 +20,19 @@ pub struct CheckPlan {
     pub unplanned: Vec<String>,
     /// The gate of each planned `format` or `lint` command. Commands from `commands` have no entry.
     pub gates: BTreeMap<String, String>,
+    /// Planned `format` commands whose rule sets `format_fails_on_output`.
+    pub fail_on_output: BTreeSet<String>,
 }
 
 impl CheckPlan {
     /// `format` or `lint` for a command planned from those lists, `None` for any other command.
     pub fn gate_of(&self, command: &str) -> Option<&str> {
         self.gates.get(command).map(String::as_str)
+    }
+
+    /// True when the command also fails on a zero exit that printed to stdout.
+    pub fn fails_on_output(&self, command: &str) -> bool {
+        self.fail_on_output.contains(command)
     }
 }
 
@@ -106,6 +113,7 @@ pub fn plan_checks_in(changed_paths: &[String], cfg: &Config, ws: Option<&Worksp
     let mut seen = BTreeSet::new();
     let mut commands = Vec::new();
     let mut gates = BTreeMap::new();
+    let mut fail_on_output = BTreeSet::new();
     let mut notes: Vec<String> = Vec::new();
     let mut matched_any: BTreeSet<&str> = BTreeSet::new();
     let mut covered: BTreeSet<&str> = BTreeSet::new();
@@ -166,6 +174,10 @@ pub fn plan_checks_in(changed_paths: &[String], cfg: &Config, ws: Option<&Worksp
                 }
             }
             for cmd in valid {
+                // The flag only tightens a gate, so any rule may set it, not just the first.
+                if gate == Some("format") && rule.format_fails_on_output {
+                    fail_on_output.insert(cmd.clone());
+                }
                 if seen.insert(cmd.clone()) {
                     if let Some(gate) = gate {
                         gates.insert(cmd.clone(), gate.to_string());
@@ -192,6 +204,7 @@ pub fn plan_checks_in(changed_paths: &[String], cfg: &Config, ws: Option<&Worksp
         notes,
         unplanned,
         gates,
+        fail_on_output,
     }
 }
 
@@ -531,7 +544,77 @@ mod tests {
             commands: own(commands),
             format: own(format),
             lint: own(lint),
+            ..CheckRule::default()
         }
+    }
+
+    #[test]
+    fn only_format_commands_of_a_flagged_rule_fail_on_output() {
+        let mut flagged = gate_rule(&["go test ./..."], &["gofmt -d ."], &["go vet ./..."]);
+        flagged.format_fails_on_output = true;
+        let plain = gate_rule(&[], &["other fmt"], &[]);
+        let c = Config {
+            checks: vec![flagged, plain],
+            ..Config::default()
+        };
+        let plan = plan_checks_in(&paths(&["crates/a.go"]), &c, None);
+        assert!(plan.fails_on_output("gofmt -d ."));
+        assert!(!plan.fails_on_output("go test ./..."));
+        assert!(!plan.fails_on_output("go vet ./..."));
+        assert!(!plan.fails_on_output("other fmt"));
+    }
+
+    #[test]
+    fn a_flagged_format_rule_after_an_unflagged_one_still_fails_on_output() {
+        let first = gate_rule(&["gofmt -d ."], &[], &[]);
+        let mut flagged = gate_rule(&[], &["gofmt -d ."], &[]);
+        flagged.format_fails_on_output = true;
+        let c = Config {
+            checks: vec![first, flagged],
+            ..Config::default()
+        };
+        let plan = plan_checks_in(&paths(&["crates/a.go"]), &c, None);
+        assert_eq!(plan.commands, vec!["gofmt -d .".to_string()]);
+        assert!(plan.fails_on_output("gofmt -d ."));
+        assert_eq!(plan.gate_of("gofmt -d ."), None);
+    }
+
+    #[test]
+    fn a_flagged_format_rule_before_an_unflagged_one_still_fails_on_output() {
+        let mut flagged = gate_rule(&[], &["gofmt -d ."], &[]);
+        flagged.format_fails_on_output = true;
+        let plain = gate_rule(&[], &["gofmt -d ."], &[]);
+        let c = Config {
+            checks: vec![flagged, plain],
+            ..Config::default()
+        };
+        let plan = plan_checks_in(&paths(&["crates/a.go"]), &c, None);
+        assert!(plan.fails_on_output("gofmt -d ."));
+        assert_eq!(plan.gate_of("gofmt -d ."), Some("format"));
+    }
+
+    #[test]
+    fn the_flag_does_not_apply_to_commands_or_lint_lists() {
+        let mut flagged = gate_rule(&["gofmt -d ."], &[], &["go vet ./..."]);
+        flagged.format_fails_on_output = true;
+        let c = Config {
+            checks: vec![flagged],
+            ..Config::default()
+        };
+        let plan = plan_checks_in(&paths(&["crates/a.go"]), &c, None);
+        assert!(!plan.fails_on_output("gofmt -d ."));
+        assert!(!plan.fails_on_output("go vet ./..."));
+    }
+
+    #[test]
+    fn the_go_preset_format_gate_fails_on_output() {
+        let text = factory_core::preset::embedded("go")
+            .expect("go preset")
+            .config;
+        let cfg = Config::parse(text).expect("preset parses");
+        let plan = plan_checks(&paths(&["main.go"]), &cfg);
+        assert_eq!(plan.gate_of("gofmt -d ."), Some("format"));
+        assert!(plan.fails_on_output("gofmt -d ."));
     }
 
     fn cfg_of(rule: CheckRule) -> Config {
@@ -548,6 +631,7 @@ mod tests {
             commands: vec!["cargo check -j4 -p {crate}".into()],
             format: vec!["cargo fmt -p {crate} -- --check".into()],
             lint: vec!["cargo clippy -j4 -p {crate} --all-targets -- -D warnings".into()],
+            ..CheckRule::default()
         });
         let plan = plan_checks_in(&paths(&["crates/foo/src/lib.rs"]), &c, None);
         assert_eq!(

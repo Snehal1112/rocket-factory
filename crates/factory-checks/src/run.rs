@@ -140,7 +140,8 @@ fn failed(command: &str, summary: String, tail: String) -> CheckResult {
     }
 }
 
-fn run_one(worktree: &Path, command: &str, timeout: Duration) -> CheckResult {
+/// Runs one command. With `fail_on_output`, a zero exit that printed to stdout also fails.
+fn run_one(worktree: &Path, command: &str, timeout: Duration, fail_on_output: bool) -> CheckResult {
     let mut tokens = command.split_whitespace();
     let Some(program) = tokens.next() else {
         return failed(
@@ -183,9 +184,15 @@ fn run_one(worktree: &Path, command: &str, timeout: Duration) -> CheckResult {
     };
     let stdout: String = out_thread.join().unwrap_or_default();
     let stderr: String = err_thread.join().unwrap_or_default();
+    let printed = !stdout.trim().is_empty();
     // Stderr goes last because compilers print their errors there.
     let text = format!("{stdout}{stderr}");
     match status {
+        Some(s) if s.success() && fail_on_output && printed => failed(
+            command,
+            "exit 0 with output (fails on output)".into(),
+            trim_tail(&text, TAIL_LINES),
+        ),
         None => failed(
             command,
             format!("timed out after {}s", timeout.as_secs()),
@@ -217,7 +224,7 @@ pub fn run_checks(worktree: &Path, plan: &CheckPlan) -> ChecksReport {
         results: plan
             .commands
             .iter()
-            .map(|c| run_one(worktree, c, plan.timeout))
+            .map(|c| run_one(worktree, c, plan.timeout, plan.fails_on_output(c)))
             .collect(),
     }
 }
@@ -226,7 +233,7 @@ pub fn run_checks(worktree: &Path, plan: &CheckPlan) -> ChecksReport {
 pub fn run_setup(workdir: &Path, commands: &[String], timeout: Duration) -> Option<CheckResult> {
     commands
         .iter()
-        .map(|c| run_one(workdir, c, timeout))
+        .map(|c| run_one(workdir, c, timeout, false))
         .find(|r| !r.passed)
 }
 
@@ -276,7 +283,36 @@ mod tests {
             notes: Vec::new(),
             unplanned: Vec::new(),
             gates: Default::default(),
+            fail_on_output: Default::default(),
         }
+    }
+
+    #[test]
+    fn a_fail_on_output_command_fails_when_it_prints() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut p = plan(&["echo bad.go", "true", "echo fine"], 10);
+        p.fail_on_output = ["echo bad.go".to_string(), "true".to_string()].into();
+        let r = run_checks(dir.path(), &p);
+        assert!(!r.results[0].passed, "printed output must fail");
+        assert_eq!(r.results[0].summary, "exit 0 with output (fails on output)");
+        assert_eq!(r.results[0].tail, "bad.go");
+        assert!(r.results[1].passed, "silent command passes");
+        assert!(
+            r.results[2].passed,
+            "a command without the flag ignores output"
+        );
+    }
+
+    #[test]
+    fn a_fail_on_output_command_ignores_stderr() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let script = dir.path().join("warn.sh");
+        std::fs::write(&script, "#!/bin/sh\necho warning >&2\n").expect("write");
+        let cmd = format!("sh {}", script.display());
+        let mut p = plan(&[cmd.as_str()], 10);
+        p.fail_on_output = [cmd.clone()].into();
+        let r = run_checks(dir.path(), &p);
+        assert!(r.results[0].passed, "stderr alone does not fail");
     }
 
     #[test]

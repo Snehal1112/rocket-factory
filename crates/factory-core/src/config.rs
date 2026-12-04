@@ -61,6 +61,10 @@ pub struct CheckRule {
     /// Format commands, planned after `commands`. Their results show as the `format` gate.
     #[serde(default)]
     pub format: Vec<String>,
+    /// When true, a `format` command of this rule also fails when it exits 0 but prints to stdout.
+    /// For tools such as `gofmt -l`, which list unformatted files and still exit 0.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub format_fails_on_output: bool,
     /// Lint commands, planned after `format`. Their results show as the `lint` gate.
     #[serde(default)]
     pub lint: Vec<String>,

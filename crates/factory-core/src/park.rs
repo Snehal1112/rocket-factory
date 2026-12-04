@@ -57,11 +57,12 @@ pub fn next_with_resume(
     let drop_approve = resume == Some(ResumeAt::Sync);
     let keep_rework = kind.keeps_rework();
     let mut out = vec![retry.clone()];
-    out.extend(next.into_iter().filter(|n| {
-        (keep_rework || !n.starts_with(&rework))
-            && !n.starts_with(&retry)
-            && !(drop_approve && n.starts_with(&approve))
-    }));
+    let dropped = |n: &String| {
+        (!keep_rework && n.starts_with(&rework))
+            || n.starts_with(&retry)
+            || (drop_approve && n.starts_with(&approve))
+    };
+    out.extend(next.into_iter().filter(|n| !dropped(n)));
     out
 }
 

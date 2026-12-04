@@ -635,8 +635,10 @@ mod tests {
         assert_eq!(patch.content_type, "text/javascript; charset=utf-8");
         let app_js = route(&app, "GET", "/app.js", host, 1, 5.0);
         assert_eq!(app_js.status, 200);
-        let page = route(&app, "GET", "/", host, 1, 5.0);
-        assert!(String::from_utf8(page.body)?.contains("/board.js"));
+        let page = String::from_utf8(route(&app, "GET", "/", host, 1, 5.0).body)?;
+        assert!(page.contains(r#"src="board.js""#));
+        // Relative asset URLs let a proxy serve the page under a path prefix such as /dashboard/.
+        assert!(!page.contains(r#"src="/"#) && !page.contains(r#"href="/"#));
         Ok(())
     }
 
@@ -822,7 +824,7 @@ mod tests {
         let host = Some("127.0.0.1:1");
         let html = String::from_utf8(route(&app, "GET", "/", host, 1, 5.0).body)?;
         for part in [
-            "/projects.js",
+            r#"src="projects.js""#,
             r#"id="project-tabs""#,
             r#"id="banner""#,
             r#"id="newjob""#,

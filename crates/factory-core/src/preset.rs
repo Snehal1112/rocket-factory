@@ -541,6 +541,9 @@ mod tests {
                 s(&["go vet ./..."])
             )
         );
+        // gofmt exits 0 on a diff, so only the output flag makes the go format gate fail.
+        let go = Config::parse(embedded("go").expect("go").config).expect("parses");
+        assert!(go.checks.iter().all(|c| c.format_fails_on_output));
         assert_eq!(
             lists("csharp"),
             (
