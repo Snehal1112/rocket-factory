@@ -145,8 +145,7 @@ export function RunStrip({
  * activeKey change only re-renders the two groups whose active state
  * actually flipped. `groups` is a stable-identity array from the caller's
  * useMemo, so memo's shallow prop check holds for every group but those two
- * -- turning "recreate 245 ticks" into "recreate ~2 groups' worth" on the
- * other 21.
+ * -- turning "recreate every tick" into "recreate about two groups' worth".
  */
 const RunStripGroup = memo(function RunStripGroup({
   group,
@@ -162,8 +161,8 @@ const RunStripGroup = memo(function RunStripGroup({
       // accessibility fault. `inert` would fix that too, but it also kills
       // the click this exists for.
       tabIndex={-1}
-      // Grow by case count, so a 23-case journey takes 23/208 of the
-      // strip. Inline because the value is data, and Tailwind can only
+      // Grow by case count, so each journey takes its share of the strip.
+      // Inline because the value is data, and Tailwind can only
       // emit class names it literally sees in the source.
       style={{ flex: `${group.count} 1 0` }}
       // border-b-transparent is load-bearing: the base layer applies

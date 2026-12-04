@@ -111,7 +111,7 @@ export default function App() {
   }, [])
 
   // One pass over the run, keyed on the run itself -- so typing in the search
-  // box no longer re-tallies 208 cases, and the masthead's strip and figures
+  // box no longer re-tallies every case, and the masthead's strip and figures
   // come from a single derivation rather than agreeing by coincidence.
   const summary = React.useMemo(() => summarise(run), [run])
 
@@ -131,7 +131,7 @@ export default function App() {
   /**
    * The same list, cut into journeys. Each section takes its share from this
    * one filtered pass; it used to re-filter its own cases, so a keystroke ran
-   * the predicate over all 247 cases twenty-four times rather than once.
+   * the predicate over all cases once per section rather than once.
    */
   const visibleBySuite = React.useMemo(() => {
     const bySuite = new Map<string, FlatCase[]>()
@@ -167,7 +167,7 @@ export default function App() {
   }, [])
 
   // The two handlers every row gets. They take the id back from the row rather
-  // than closing over it, so all 245 rows share one pair and CaseRow's memo
+  // than closing over it, so all rows share one pair and CaseRow's memo
   // holds through a keystroke, a focus move, or a scroll into a new journey.
   const recordVerdict = React.useCallback(
     (id: string, v: Verdict) => {
@@ -189,7 +189,7 @@ export default function App() {
    * nextTodo reads the focus through a ref instead of the state it mirrors.
    * It is a prop of the memoised Rail, and taking `focusId` as a dependency
    * gave it a new identity on every j/k press -- which re-rendered the rail,
-   * and its 23 tick strips, on each one. The keydown handler below still reads
+   * and its tick strips, on each one. The keydown handler below still reads
    * `focusId` directly, because it genuinely has to re-subscribe.
    */
   const focusRef = React.useRef(focusId)

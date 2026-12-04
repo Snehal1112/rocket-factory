@@ -16,7 +16,7 @@ style: `/home/numericlabs/data/rocket/rocketvault/journeybook/src/data/` (read
 | `src/data/journeys-a-c.ts` | Journeys A, B, C |
 | `src/data/journeys-d-e.ts` | Journeys D, E |
 | `src/data/journeys-f-h.ts` | Journeys F, G, H |
-| `src/data/reference.ts` | Glossary, pipeline stages, park reasons, flag traps, quick card |
+| `src/data/reference.ts` | Setup script, glossary, pipeline stages, message table, program matrix, command groups, flag traps, corrections |
 | `src/data/index.ts` | Flattens the journeys and records which guide revision this was built from |
 | `scripts/check-links.mjs` | Fails on a dangling `related` id or a claim with no `source` |
 

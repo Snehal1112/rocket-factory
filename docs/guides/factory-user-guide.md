@@ -263,7 +263,7 @@ These work on every command.
 - `--project` and `--root` cannot be used together.
 - With neither, the factory uses the repository that contains your current folder.
 - `--root` does nothing useful for the commands that only use the factory home: `project`, `presets`, `install` and `upgrade`.
-- Errors print as `factory: <message>` and exit with code 1. A project that is busy exits with code 75.
+- Errors print as `factory: <message>` and exit with code 1. A project that is busy exits with code 75. The exception is the `needs consent:` refusal of `factory new`, which prints without the `factory: ` prefix.
 
 ```bash
 factory --project my-app status
@@ -1312,11 +1312,11 @@ It shows the reason, some evidence and the `next:` commands that are valid for t
 | `plan N (job M) is not merged yet` (park `series-waiting`) | A later plan of a series started too early. | Merge the earlier plan, then `retry`. `run --series` continues it by itself. |
 | `plan N (job M) was cancelled; ...` (park `series-waiting`) | The plan before this one was cancelled. | `cancel` this plan, or replace plan N with `factory new --replaces M`. |
 | `sync review passed, run factory approve <id>` | A `factory sync` review passed on a job that was waiting for you. | `approve`. |
-| `review asked for changes after N fix rounds` | The reviewer still wants changes. | `rework` with a note, or `approve --waive "<reason>"` if you disagree. A plain `approve` is refused (section 6.5). |
+| `changes remain after N fix rounds` | The reviewer still wants changes. | `rework` with a note, or `approve --waive "<reason>"` if you disagree. A plain `approve` is refused (section 6.5). |
 | `diff has N changed lines, the cap is C` | The change is too big to auto-merge. | `approve` after reading it, or `rework` to split it up. |
 | `budget is stopped` | The job used up its token budget. | `approve` or `cancel`. Raise `budget_weighted` if the job is legitimately large. |
 | `builder stopped: ...` | The builder ended early. `Failed: <error>` means it failed twice. | `retry` for `Failed`, else `rework`. |
-| `builder blocked/needs context ...` | The builder needs information. | `rework` and give it in the note. |
+| `builder blocked: <why>` or `builder needs context: <why>` (a task run adds ` in task N` before the colon) | The builder needs information. | `rework` and give it in the note. |
 | `<detail>, waited 25 min` (park `machine-waiting`) | The disk was short, the network was down or the API key was bad for 25 minutes. The card shows `machine_wait` while it waits. | Fix the machine, then `retry`. `rework` with a note also works. |
 | `setup failed: <command>: <summary>` (park `setup-failed`) | A `setup` command failed before the first build. No agent ran. | Fix the cause, then `retry`. Or `rework` so the builder fixes it, or `cancel`. |
 | `builder made no changes` or `task N changed nothing` | Nothing was produced, and the branch has no commits above the base. | `rework`, or `cancel`. |

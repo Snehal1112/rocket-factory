@@ -40,16 +40,15 @@ function ThemeToggle({
 }
 
 /**
- * Memoised because the strip below is 245 ticks in 23 groups, and App
+ * Memoised because the strip below draws one tick per check, and App
  * re-renders on every search keystroke, every j/k and every expand. `summary`
  * is itself memoised on the run map, so a verdict changing is one of only two
  * things that reaches this.
  *
  * The other is `activeSuite`, which the strip needs to mark where the reader
- * is. It changes when the section in view changes -- around 23 times over a
- * full read, not once per scroll event -- so it costs a couple of dozen
- * redraws across a whole run, and the memo still earns its place against the
- * hundreds of keystroke renders it turns away.
+ * is. It changes when the section in view changes, not once per scroll event,
+ * so it costs only a few redraws across a whole run, and the memo still
+ * earns its place against the hundreds of keystroke renders it turns away.
  */
 export const Masthead = React.memo(function Masthead({
   summary,
@@ -183,7 +182,7 @@ const PIN_FROM = "(min-width: 40rem)"
  * `document.documentElement` -- rather than routed through state, because
  * neither `top` nor `--pin-h` is read by JSX. Going through state would mean a
  * `setOffset` on every one of the many identical callbacks a resize drag
- * fires, and each of those re-renders `Masthead`'s 245-tick strip for a number
+ * fires, and each of those re-renders `Masthead`'s tick strip for a number
  * that did not change. The last written offset and pin height are cached so a
  * callback that recomputes an unchanged pair is a no-op rather than a style
  * write that can invalidate layout.

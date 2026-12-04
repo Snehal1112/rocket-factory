@@ -36,7 +36,7 @@ export interface RunSummary {
  * The counts used to be recomputed by whoever wanted them -- two filters in
  * App for the totals, two more per suite in the section renderer, another map
  * and two filters per suite in the rail. Memoise this on the run map instead
- * and the whole page stops re-tallying 208 cases on every search keystroke.
+ * and the whole page stops re-tallying every case on every search keystroke.
  */
 export function summarise(run: Record<string, Verdict>): RunSummary {
   let pass = 0

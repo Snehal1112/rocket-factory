@@ -203,7 +203,7 @@ export const messageTable: MessageRow[] = [
       "There is no verdict. Fix the cause, then `retry`, or `cancel`. The same park can read `factory-security-reviewer.md not found`: run `factory presets refresh` first.",
   },
   {
-    message: "review asked for changes after N fix rounds",
+    message: "changes remain after N fix rounds",
     action:
       '`rework` with a note, or `approve --waive "<reason>"` if you disagree with the reviewer. A plain `approve` is refused.',
   },
@@ -228,8 +228,9 @@ export const messageTable: MessageRow[] = [
       "`Failed: <error>` means the builder failed twice: `retry`. Else `rework`.",
   },
   {
-    message: "builder blocked/needs context ...",
-    action: "The builder needs information. `rework` and give it in the note.",
+    message: "builder blocked: <why> | builder needs context: <why>",
+    action:
+      "The builder needs information. `rework` and give it in the note. For a task run, ` in task N` comes before the colon.",
   },
   {
     message: "builder made no changes",

@@ -150,9 +150,9 @@ function RailButton({
  * The run controls, the journey list, and the two reference panels.
  *
  * Takes the tallies `summarise` already produced rather than a `verdictOf` it
- * would have to re-tally 245 cases through. Memoised on top of that: nothing
+ * would have to re-tally every case through. Memoised on top of that: nothing
  * here reads the search box, the filter, or which row holds focus, so App's
- * most frequent re-renders no longer redraw 23 tick strips.
+ * most frequent re-renders no longer redraw every tick strip.
  */
 export const Rail = React.memo(function Rail({
   groups,
@@ -225,9 +225,9 @@ export const Rail = React.memo(function Rail({
           <h2 className="label text-muted-foreground">Journeys</h2>
           {/* Density, not a filter: every journey stays in the list either
               way. Compact drops the per-journey tick strip, which the masthead
-              already draws for all 208 checks, and holds each title to one
-              line -- 21 rows go from ~1274px to ~597px, which is most of the
-              reason this rail needed its own scrollbar.
+              already draws for all checks, and holds each title to one
+              line. This roughly halves the height of the list, which is most
+              of the reason this rail needed its own scrollbar.
 
               A switch rather than an icon button because this is a setting
               that stays on, not an action you fire. The word carries the
@@ -282,7 +282,7 @@ export const Rail = React.memo(function Rail({
                   </span>
                 </span>
                 {/* Dropped in compact: the masthead's run strip already
-                    draws all 208 ticks grouped by journey, and the ✕n and
+                    draws every tick grouped by journey, and the ✕n and
                     ratio above state the same thing in figures. */}
                 {compact ? null : (
                   <TickStrip ticks={g.ticks} className="mt-1.5 ml-5" />

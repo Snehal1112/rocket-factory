@@ -670,7 +670,7 @@ Next plan: none`,
         expected: `needs consent: this job is estimated at E weighted tokens and the budget is B; raise budget_weighted in project.toml or pass --accept-over-budget`,
         assert: "Stopped with a needs consent message",
         notes:
-          "Here E is the estimate and B is the budget. No job is created. Either raise `budget_weighted` in `project.toml`, or go to C11. Printed as `factory: <message>` (guide § 6.0).",
+          "Here E is the estimate and B is the budget. No job is created. Either raise `budget_weighted` in `project.toml`, or go to C11. It prints without the `factory: ` prefix, so the line starts with `needs consent:` (guide § 6.0).",
         flag: "trap",
         why: "If the one-job estimate is over `budget_weighted` the command stops.",
         related: [
