@@ -15,7 +15,8 @@ ln -sf "$PWD/target/debug/factoryd" ~/.local/bin/factoryd
 which factory factoryd
 
 # 3. Install the /factory command, then register your project.
-factory install
+claude plugin marketplace add Snehal1112/rocket-factory   # or: factory install
+claude plugin install factory@rocket-factory
 factory project add ~/code/my-app --preset rust
 factory project show my-app     # must end with: problems: none`
 
@@ -30,55 +31,82 @@ export interface GlossaryRow {
 export const glossary: GlossaryRow[] = [
   {
     term: "job",
-    meaning: "One unit of work the factory builds and merges. It has an id like `028`. `1`, `01` and `001` all mean job `001`.",
+    meaning:
+      "One unit of work the factory builds and merges. It has an id like `028`. `1`, `01` and `001` all mean job `001`.",
   },
   {
     term: "spec",
-    meaning: "The approved design document. It needs a `## Goal` of at least 8 words and a `## Acceptance criteria` list.",
+    meaning:
+      "The approved design document. It needs a `## Goal` of at least 8 words and a `## Acceptance criteria` list.",
   },
   {
     term: "plan",
-    meaning: "A markdown file with 1 to 3 tasks. A feature can chain up to 6 plans with a `Next plan:` last line.",
+    meaning:
+      "A markdown file with 1 to 3 tasks. A feature can chain up to 6 plans with a `Next plan:` last line.",
   },
   {
     term: "series",
-    meaning: "The chain of jobs made from a multi-plan feature. Plan 2 starts only after plan 1 merges. Series ids look like `S1`.",
+    meaning:
+      "The chain of jobs made from a multi-plan feature. Plan 2 starts only after plan 1 merges. Series ids look like `S1`.",
+  },
+  {
+    term: "task",
+    meaning:
+      "One checkbox line in a plan, written `- [ ] Task N: ...`. The builder does one task at a time.",
   },
   {
     term: "worktree",
-    meaning: "A second working copy of your repository on the job's own branch, so your own checkout stays clean while a job builds.",
+    meaning:
+      "A second working copy of your repository on the job's own branch, so your own checkout stays clean while a job builds.",
   },
   {
     term: "stage",
-    meaning: "Where a job is: `spec`, `build`, `review`, `approve`, `merged` or `needs-human`.",
+    meaning:
+      "Where a job is: `spec`, `build`, `review`, `approve`, `merged` or `needs-human`.",
   },
   {
     term: "needs-human",
-    meaning: "The job stopped and wants you. The reason is printed with the commands you can run next. Also called parked.",
+    meaning:
+      "The job stopped and wants you. The reason is printed with the commands you can run next. Also called parked.",
   },
   {
     term: "risky diff",
-    meaning: "A change that touches a sensitive path such as `Cargo.toml`, authentication or secrets. It **always** needs your approval.",
+    meaning:
+      "A change that touches a sensitive path such as `Cargo.toml`, authentication or secrets. It **always** needs your approval. A Cargo-only change that adds no outside crate is not risky.",
   },
   {
     term: "preset",
-    meaning: "A starter rule set for a language: `rust`, `go`, `ruby`, `csharp`, `node` or `python`.",
+    meaning:
+      "A starter rule set for a language: `rust`, `go`, `ruby`, `csharp`, `node` or `python`.",
   },
   {
     term: "project",
-    meaning: "A repository, or a folder inside one, registered with the factory.",
+    meaning:
+      "A repository, or a folder inside one, registered with the factory.",
   },
   {
     term: "factory home",
-    meaning: "Where the factory keeps its data: `$FACTORY_HOME`, else `~/.factory`.",
+    meaning:
+      "Where the factory keeps its data: `$FACTORY_HOME`, else `~/.factory`.",
+  },
+  {
+    term: "board",
+    meaning:
+      "The list of jobs and their stages, kept in `board.json` and shown by the dashboard.",
+  },
+  {
+    term: "ledger",
+    meaning: "`progress.md` in the job folder: a log of what the driver did.",
   },
   {
     term: "lease",
-    meaning: "A lock saying which process owns a project or job, so two drivers never work on the same project at once.",
+    meaning:
+      "A lock saying which process owns a project or job, so two drivers never work on the same project at once.",
   },
   {
     term: "weighted tokens",
-    meaning: "The factory's cost unit. Cache reads count one tenth. Each job has a budget, 1,000,000 by default.",
+    meaning:
+      "The factory's cost unit. Cache reads count one tenth. Each job has a budget, 1,000,000 by default.",
   },
   {
     term: "draft",
@@ -104,7 +132,7 @@ export const pipeline: PipelineStage[] = [
     scope: "You and Claude agree what to build, and it is written down.",
     signature: `factory spec start login-fix "Fix the login redirect"`,
     detail:
-      "The spec needs a **Goal** and **Acceptance criteria**, and no `TBD`, `TODO`, `FIXME` or `???` outside code blocks. Commit the spec and the plans.",
+      "The spec needs a **Goal** and **Acceptance criteria**, and no `TBD`, `TODO`, `FIXME` or `???` outside code blocks. Each plan header has a `**Commit:**` line. Commit the spec and the plans.",
   },
   {
     key: "new",
@@ -128,10 +156,11 @@ export const pipeline: PipelineStage[] = [
     key: "review",
     n: 4,
     name: "Checks and review",
-    scope: "The checks for the changed files run, then a reviewer reads the change.",
+    scope:
+      "The checks for the changed files run, then a reviewer reads the change. A project can add a security reviewer.",
     signature: "reviewer verdict: APPROVE or CHANGES",
     detail:
-      "If the checks fail or the reviewer asks for changes, the builder gets up to **2 fix rounds**.",
+      "A failed format or lint command counts as a failed check. If the checks fail or the reviewer asks for changes, the builder gets up to **2 fix rounds**.",
   },
   {
     key: "decide",
@@ -149,7 +178,7 @@ export const pipeline: PipelineStage[] = [
     scope: "The last line tells you which.",
     signature: "merged | needs-human: <reason>",
     detail:
-      "A merge goes into your **local** base branch only. For a stopped job, run `factory status`, then `approve`, `rework` or `cancel`.",
+      "A merge goes into your **local** base branch only. For a stopped job, run `factory status`, then follow its `next:` commands: `retry`, `approve`, `rework` or `cancel`.",
   },
 ]
 
@@ -161,23 +190,42 @@ export interface MessageRow {
 export const messageTable: MessageRow[] = [
   {
     message: "risky diff: risky paths (K): ...",
-    action: "A sensitive file changed. Read the diff, then `approve`, or `rework` with a note.",
+    action:
+      "A sensitive file changed. Read the diff, then `approve`, or `rework` with a note.",
   },
   {
     message: "checks failed after N fix rounds",
     action: "The tests still fail. `rework` with a hint.",
   },
   {
+    message: "review failed: a reviewer run did not finish",
+    action:
+      "There is no verdict. Fix the cause, then `retry`, or `cancel`. The same park can read `factory-security-reviewer.md not found`: run `factory presets refresh` first.",
+  },
+  {
     message: "review asked for changes after N fix rounds",
-    action: "`rework` with a note, or `approve --waive \"<reason>\"` if you disagree with the reviewer. A plain `approve` is refused.",
+    action:
+      '`rework` with a note, or `approve --waive "<reason>"` if you disagree with the reviewer. A plain `approve` is refused.',
+  },
+  {
+    message: "sync review passed, run factory approve <id>",
+    action:
+      "A `factory sync` review passed on a job that was waiting for you. `approve`.",
   },
   {
     message: "diff has N changed lines, the cap is C",
-    action: "Too big to auto-merge. `approve` after reading it, or `rework` to split it up.",
+    action:
+      "Too big to auto-merge. `approve` after reading it, or `rework` to split it up.",
   },
   {
     message: "budget is stopped",
-    action: "The job used its token budget. `approve` or `cancel`. Raise `budget_weighted` if the job is legitimately large.",
+    action:
+      "The job used its token budget. `approve` or `cancel`. Raise `budget_weighted` if the job is legitimately large.",
+  },
+  {
+    message: "builder stopped: ...",
+    action:
+      "`Failed: <error>` means the builder failed twice: `retry`. Else `rework`.",
   },
   {
     message: "builder blocked/needs context ...",
@@ -185,35 +233,96 @@ export const messageTable: MessageRow[] = [
   },
   {
     message: "builder made no changes",
-    action: "Nothing was produced. `rework`, or `cancel`.",
+    action:
+      "Nothing was produced. `rework`, or `cancel`. The same goes for `task N changed nothing`.",
   },
   {
-    message: "no check covers N changed code path(s)",
-    action: "A changed code path matches no check rule. `approve` if you accept that, or `rework`.",
+    message: "builder committed on its own ...",
+    action: "The builder broke the no-commits rule. `rework`.",
+  },
+  {
+    message: "builder changed <file>",
+    action: "A protected file was touched. `rework`, or `cancel`.",
+  },
+  {
+    message: "<detail>, waited 25 min",
+    action:
+      "Disk short, network down or bad API key. Fix the machine, then `retry`. `rework` with a note also works.",
+  },
+  {
+    message: "setup failed: <command>: <summary>",
+    action:
+      "No agent ran. Fix the cause, then `retry`. Or `rework` so the builder fixes it, or `cancel`.",
+  },
+  {
+    message: "no check covers N changed code paths: <paths>",
+    action:
+      "Map the paths to a check, then `retry`. Or `approve` if you accept that, or `rework --force`.",
+  },
+  {
+    message: "no test was added in N changed code paths: <paths>",
+    action: "`require_tests` is on. `approve` or `rework`.",
+  },
+  {
+    message: "plan N (job M) is not merged yet",
+    action:
+      "Merge the earlier plan, then `retry`. `run --series` continues it by itself.",
+  },
+  {
+    message: "plan N (job M) was cancelled; ...",
+    action:
+      "`cancel` this plan, or replace plan N with `factory new --replaces M`.",
   },
   {
     message: "main busy: the main checkout has tracked changes",
-    action: "Your own checkout has uncommitted edits to tracked files. Commit or stash them, then `approve` again. Untracked files are fine.",
+    action:
+      "Your own checkout has uncommitted edits to tracked files. Commit or stash them, then `retry` (or `approve` again). Untracked files are fine.",
   },
   {
     message: "main busy: the main checkout is not on <base>",
-    action: "Switch your checkout to the base branch, then `approve` again.",
+    action:
+      "Switch your checkout to the base branch, then `retry` (or `approve`).",
+  },
+  {
+    message:
+      "another project is merging into this repository, run factory retry <id>",
+    action: "Two projects share one repository. Run `factory retry <id>`.",
+  },
+  {
+    message: "main moved again after 2 syncs",
+    action: "Run `retry`. It allows one more automatic sync.",
   },
   {
     message: "merge conflict in <paths>",
-    action: "The base branch moved and the change conflicts. Look at the job's worktree, or `rework` with a note.",
+    action:
+      "The base branch moved and the change conflicts. Look at the job's worktree, or `rework` with a note. The same goes for `sync conflict in <paths>`.",
+  },
+  {
+    message: "the job changed files outside <subfolder>",
+    action: "Monorepo only. `rework`, so the builder removes those changes.",
   },
   {
     message: "no plan.md in the job folder",
     action: "Put `plan.md` in the job folder, then `run` again.",
   },
   {
+    message: "run loop did not settle, see the ledger",
+    action: "Read `progress.md` in the job folder, then `rework` or `cancel`.",
+  },
+  {
     message: "project is busy: job N is running ...",
-    action: "Another run holds the project (exit code 75). Wait. If that process is gone, `factory cancel N --force`.",
+    action:
+      "Another run holds the project (exit code 75). Wait. If that process is gone, `factory cancel N --force`.",
+  },
+  {
+    message: "project is blocked: <reason>",
+    action:
+      "The settings are broken. Run `factory project show <name>` and read the `problems:` block.",
   },
   {
     message: "this home was last used by factory X, this binary is Y",
-    action: "Install a newer binary, or delete the `VERSION` file in the factory home to ignore the check.",
+    action:
+      "Install a newer binary, or delete the `VERSION` file in the factory home to ignore the check.",
   },
 ]
 
@@ -245,9 +354,15 @@ export const programMatrix: ProgramRow[] = [
     factoryd: "factoryd enqueue ... --approve",
   },
   {
+    want: "Continue a parked job",
+    factory: "factory retry <id>",
+    factoryd: "factoryd enqueue ... --retry",
+  },
+  {
     want: "Rework or cancel a job",
     factory: "factory rework / factory cancel",
-    factoryd: "none on the command line (the --home dashboard can rework and cancel)",
+    factoryd:
+      "none on the command line (the --home dashboard can rework and cancel)",
   },
   {
     want: "Run several projects at once",
@@ -277,24 +392,50 @@ export interface CommandGroup {
 }
 
 export const commandGroups: CommandGroup[] = [
-  { group: "factory new", subcommands: "<slug> <feature> --plans --spec --model --one-job --accept-spec --accept-over-budget" },
+  {
+    group: "factory new",
+    subcommands:
+      "<slug> <feature> --plans --spec --model --one-job --accept-spec --accept-over-budget --replaces",
+  },
   { group: "factory run", subcommands: "<id> --series" },
   { group: "factory status | show", subcommands: "status  |  show <id>" },
-  { group: "factory approve", subcommands: "<id> --without-review | --waive <reason>" },
-  { group: "factory rework", subcommands: "<id> <note>" },
-  { group: "factory cancel", subcommands: "<id|draft> --reason --force" },
+  {
+    group: "factory approve",
+    subcommands: "<id> --without-review | --waive <reason>",
+  },
+  { group: "factory retry", subcommands: "<id>" },
+  { group: "factory rework", subcommands: "<id> <note> --force" },
+  { group: "factory sync", subcommands: "<id>" },
+  {
+    group: "factory cancel",
+    subcommands: "<id|draft> --reason --force --only",
+  },
   { group: "factory cleanup", subcommands: "<id> --discard-commits" },
   { group: "factory spec", subcommands: "start | stage | resume" },
-  { group: "factory tokens | costs", subcommands: "tokens <id> | --cache --days  |  costs" },
+  {
+    group: "factory tokens | costs",
+    subcommands: "tokens <id> | --cache --days  |  costs --trend",
+  },
   { group: "factory log", subcommands: "--job --level --event --tail" },
   { group: "factory tickets", subcommands: "<id> --dry-run" },
+  { group: "factory intake", subcommands: "--once --dry-run" },
   { group: "factory kb-refresh", subcommands: "--job <id>" },
-  { group: "factory project", subcommands: "add | list | which | show | defaults | remove" },
+  {
+    group: "factory project",
+    subcommands: "add | list | which | show | defaults | remove",
+  },
   { group: "factory presets", subcommands: "refresh --force" },
-  { group: "factory install | upgrade", subcommands: "install --dir --force  |  upgrade --dry-run" },
+  {
+    group: "factory install | upgrade",
+    subcommands: "install --dir --force  |  upgrade --dry-run",
+  },
   { group: "factory probe", subcommands: "--role --harness --json --delivery" },
   { group: "factory plugin sync", subcommands: "--check --repo" },
-  { group: "factoryd", subcommands: "run | status | stop | is-running | enqueue" },
+  {
+    group: "factoryd",
+    subcommands:
+      "run | status | stop | is-running | enqueue --series | --approve | --retry",
+  },
 ]
 
 export interface FlagTrap {
@@ -325,12 +466,21 @@ export const flagTraps: FlagTrap[] = [
   {
     command: "factory cancel <id> --force",
     gotcha:
-      "Only for a job whose owning process is gone. It also clears the project lease held for that job.",
+      "Use it when the owning process is gone. It also clears the project lease held for that job. A driver that is still running is not stopped: it ends at its next stage move.",
+  },
+  {
+    command: "factory cancel <id>",
+    gotcha:
+      "On a series plan it also cancels every later plan that is not merged or cancelled. `--only` turns this off.",
+  },
+  {
+    command: "factory rework <id> <note>",
+    gotcha:
+      "Refused for a park that `retry` can resume, unless you add `--force`. `machine-waiting`, `builder-stopped`, `checks-failed` and `setup-failed` parks need no `--force`.",
   },
   {
     command: "factory log --job 28",
-    gotcha:
-      "Use the full `028`, not `28`.",
+    gotcha: "Use the full `028`, not `28`.",
   },
   {
     command: "factory --root <path> project ...",
@@ -340,7 +490,7 @@ export const flagTraps: FlagTrap[] = [
   {
     command: "factoryd enqueue --approve --series",
     gotcha:
-      "Refused: `series is only valid for a run request`. There is also no `--without-review` flag on `enqueue`.",
+      "Refused by the argument parser: `error: the argument '--series' cannot be used with '--approve'`. There is also no `--without-review` flag on `enqueue`.",
   },
   {
     command: "factoryd stop",
@@ -372,7 +522,8 @@ export const corrections: Correction[] = [
     n: 2,
     claimed:
       "Run the dashboard with `--manifest-path tools/factory-server/Cargo.toml`.",
-    actual: "The dashboard lives in `dashboard/`: `--manifest-path dashboard/Cargo.toml`.",
+    actual:
+      "The dashboard lives in `dashboard/`: `--manifest-path dashboard/Cargo.toml`.",
   },
   {
     n: 3,
@@ -388,19 +539,22 @@ export const corrections: Correction[] = [
   },
   {
     n: 5,
-    claimed: "`factory cleanup` removes the worktree and branch after a merge or a cancel.",
+    claimed:
+      "`factory cleanup` removes the worktree and branch after a merge or a cancel.",
     actual:
       "It removes the branch only if its commits are in the base branch, unless you pass `--discard-commits`. A cancelled job's card can stay on the board.",
   },
   {
     n: 6,
     claimed: "Only the builder, reviewer and committer spend tokens.",
-    actual: "The driver writes commits and merge messages with no agent. The spec reviewer and the knowledge-base refresher spend tokens too.",
+    actual:
+      "The driver writes commits and merge messages with no agent. The spec reviewer and the knowledge-base refresher spend tokens too.",
   },
   {
     n: 7,
     claimed: "`factory-server --root <repo>` shows a registered project.",
-    actual: "`--root` reads the old layout. Use `--home ~/.factory` with `factoryd` running.",
+    actual:
+      "`--root` reads the old layout. Use `--home ~/.factory` with `factoryd` running.",
   },
   {
     n: 8,
@@ -411,6 +565,7 @@ export const corrections: Correction[] = [
   {
     n: 9,
     claimed: "`factory log` takes `--job`, `--level` and `--tail`.",
-    actual: "It also takes `--event`, which matches a name or a dotted prefix such as `task`.",
+    actual:
+      "It also takes `--event`, which matches a name or a dotted prefix such as `task`.",
   },
 ]
