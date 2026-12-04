@@ -9,8 +9,8 @@ export const journeysAC: Suite[] = [
       "You build the factory programs, put them on your PATH, install the /factory command and register one project. You do this once per machine and once per project.",
     context: [
       "The factory is two programs. `factory` is the command you use for everything and works on one project at a time. `factoryd` is an optional background supervisor that you only need for several projects at once, queued runs or a daily token limit.",
-      "Setup has two halves. The first half (A1 to A5 and A10) is per machine: build, link the programs onto your PATH, and install the Claude command. The second half (A6 to A9) registers your repository as a project. Registering writes only into the factory home (`$FACTORY_HOME`, else `~/.factory`); it does not change your repository.",
-      "You need Rust 1.82 or newer, a C compiler, git, a logged-in Claude Code, and the superpowers (7.0.0) and dev-workflow-skills plugins. Run the build steps from the rocket-factory repository root. The guide uses `my-app` as the project name throughout.",
+      "Setup has two halves. The first half (A1 to A5 and A10) is per machine: build, link the programs onto your PATH, and install the Claude command. The second half (A6 to A9 and A11 to A13) registers your repository as a project. Registering writes only into the factory home (`$FACTORY_HOME`, else `~/.factory`); it does not change your repository.",
+      "You need Rust 1.82 or newer, a C compiler, git, a logged-in Claude Code, the superpowers (any recent version) and dev-workflow-skills plugins, and the build tool of your own project (for example `cargo` for Rust or `uv` for Python). The `gh` program is optional; ticket filing and issue intake need it. Run the build steps from the rocket-factory repository root. The guide uses `my-app` as the project name throughout.",
     ],
     cases: [
       {
@@ -161,6 +161,27 @@ problems: none`,
         source: "factory-user-guide.md § 4.4 Register your project; factory-user-guide.md § 6.15 factory project show",
       },
       {
+        id: "A11",
+        title: "See which commands a builder may run",
+        surface: "terminal",
+        phase: "observe",
+        precondition: "A6 done with the rust preset.",
+        command: `factory project show my-app`,
+        expected: `builder commands:
+- Bash(cargo check:*)
+- Bash(cargo test:*)
+- Bash(cargo fmt:*)
+- Bash(cargo clippy:*)
+- Bash(cargo add:*)
+plus the base read commands`,
+        assert: "A builder commands block lists the cargo rules",
+        notes:
+          "A rule ending in `:*` lets the builder add any arguments; a rule without it allows exactly that command. With `builder_permissions = false` the block reads `not set by the factory (builder_permissions = false)`, a Codex project reads `not used by codex`, and a degraded project prints no block. The rules are **not a sandbox**: an allowed test command runs code from your repository.",
+        why: "After the settings, `project show` prints the commands a builder may run.",
+        related: [{ id: "A7", rel: "depends" }],
+        source: "factory-user-guide.md § 6.15 factory project show",
+      },
+      {
         id: "A8",
         title: "Ask which project a folder belongs to",
         surface: "terminal",
@@ -188,6 +209,40 @@ problems: none`,
         related: [{ id: "A6", rel: "depends" }],
         source: "factory-user-guide.md § 6.15 factory project list",
       },
+      {
+        id: "A12",
+        title: "Register a Python project instead",
+        surface: "terminal",
+        phase: "setup",
+        precondition:
+          "~/code/my-app is a scratch Python repository, the branch it is on exists locally, and no project named my-app is registered. This is the Python form of A6; skip it for a Rust project.",
+        command: `factory project add ~/code/my-app --preset python`,
+        expected: `added project my-app (python, base <branch>) at <folder>`,
+        assert: "The added project line says python",
+        notes:
+          "You need `uv`. The preset runs `uv run --locked pytest`, `uv run --locked ruff format --check` and `uv run --locked ruff check` for changed Python files and tool config. Files such as `pyproject.toml` and `uv.lock` are sensitive paths and always need you.",
+        after:
+          "Leaves a project folder under `~/.factory/projects/my-app/`. `factory project remove my-app` deletes it.",
+        related: [{ id: "A6", rel: "contrasts" }],
+        source:
+          "factory-user-guide.md § 3 Before you start; factory-user-guide.md § 6.15 factory project add; factory-user-guide.md § 6.15 factory project remove",
+      },
+      {
+        id: "A13",
+        title: "A Python project comes with a setup command",
+        surface: "terminal",
+        phase: "observe",
+        precondition: "A12 done.",
+        command: `factory project show my-app`,
+        expected: `(among the settings, the setup command from the python preset: uv sync --locked)`,
+        assert: "The setup setting holds uv sync --locked",
+        notes:
+          "The guide does not print how the setting line looks. Other presets have no setup command by default. If a setup command fails before the first build, the job stops with `setup failed: <command>: <summary>` and no agent runs.",
+        why: "`setup` commands prepare a job worktree before the first build and before checks run.",
+        related: [{ id: "A12", rel: "depends" }],
+        source:
+          "factory-user-guide.md § 11 Settings that matter most; factory-user-guide.md § 9 When a job stops",
+      },
     ],
   },
   {
@@ -197,7 +252,7 @@ problems: none`,
     premise:
       "You take one small feature from an empty board to a merged job: write the spec and plans, create the job, run it, and push the result yourself.",
     context: [
-      "The whole path is: check the board, write the spec and plans, create the job with `factory new`, run it with `factory run`, clean up, and push. The easy way to write the spec and plans is the `/factory` command in Claude Code, which interviews you. You can also write them by hand.",
+      "The whole path is: check the board, write the spec and plans, create the job with `factory new`, run it with `factory run`, clean up if the factory did not do it itself, and push. The easy way to write the spec and plans is the `/factory` command in Claude Code, which interviews you. You can also write them by hand.",
       "While you are still specifying, you can keep a draft card on the board with `factory spec start`, `spec stage` and `spec resume`. These three commands only keep records. They run no agent and write no spec file.",
       "The factory merges only into your local base branch and never pushes. Your own checkout is not touched while a job builds, because the work happens in a separate worktree. This journey uses `my-app`, `login-fix` and job `028`.",
     ],
@@ -272,7 +327,7 @@ docs/superpowers/plans/2026-10-25-login-fix/plan-01-login-fix.md
 docs/superpowers/plans/2026-10-25-login-fix/plan-02-login-fix.md`,
         assert: "The spec and plan files exist at these paths",
         notes:
-          "Commit the spec and the plans before the next step. You can write these files by hand instead of using `/factory`.",
+          "Commit the spec and the plans before the next step. You can write these files by hand instead of using `/factory`; each plan header then needs a `**Commit:**` line (C15).",
         why: "The `/factory` command runs the interview and planning, then drives `factory` for you.",
         source: "factory-user-guide.md § 1 What the factory is; factory-user-guide.md § 5 Step 2",
       },
@@ -327,24 +382,45 @@ docs/superpowers/plans/2026-10-25-login-fix/plan-02-login-fix.md`,
         expected: `028 needs a human: <reason>`,
         assert: "A needs a human block gives the reason and next commands",
         notes:
-          "Under that line you also see a short piece of evidence and the `next:` commands you can run. The choices are `approve 028`, `rework 028 \"<note>\"` followed by `run 028`, or `cancel 028`.",
+          "Under that line you also see a short piece of evidence and the `next:` commands that are valid for that reason. They are among `approve 028`, `retry 028`, `rework 028 \"<note>\"` followed by `run 028`, and `cancel 028`.",
         related: [{ id: "B7", rel: "depends" }],
-        source: "factory-user-guide.md § 5 Step 5; factory-user-guide.md § 6.3 factory status",
+        source:
+          "factory-user-guide.md § 5 Step 5; factory-user-guide.md § 6.3 factory status; factory-user-guide.md § 9 When a job stops",
+      },
+      {
+        id: "B11",
+        title: "Running a stopped job again only repeats the reason",
+        surface: "terminal",
+        phase: "stuck",
+        precondition: "B7 ended with `needs-human: <reason>`.",
+        command: `factory --project my-app run 028`,
+        expected: `needs-human: <reason>`,
+        assert: "The old reason prints straight away",
+        flag: "trap",
+        notes:
+          "Use `retry`, `approve` or `rework` first.",
+        why: "Running a job that is already `needs-human` prints the old reason straight away.",
+        related: [{ id: "B8", rel: "depends" }],
+        source: "factory-user-guide.md § 6.2 factory run",
       },
       {
         id: "B9",
-        title: "Clean up after the merge",
+        title: "Clean up if the factory kept the worktree",
         surface: "terminal",
         phase: "merge",
-        precondition: "Job 028 is merged.",
+        precondition:
+          "Job 028 is merged and the factory kept its worktree and branch, for example because the worktree had uncommitted files.",
         command: `factory --project my-app cleanup 028`,
         expected: `removed worktree and branch of job 028`,
         assert: "The worktree and branch of job 028 are removed",
+        notes:
+          "Skip this step if the worktree is already gone. The factory removes the worktree and branch itself right after a merge (setting `cleanup_on_merge`). When it keeps a worktree, the ledger says why; look at the files before you clean up.",
         why: "`cleanup` works only on a merged or cancelled job. It removes the git worktree and the job branch. The job folder with the ledger, logs and usage figures always stays, and a merged job keeps its card on the board.",
         after:
           "The job folder stays. Never add `--discard-commits` to a job you want to keep.",
         related: [{ id: "B7", rel: "depends" }],
-        source: "factory-user-guide.md § 6.8 factory cleanup",
+        source:
+          "factory-user-guide.md § 5 Step 6; factory-user-guide.md § 6.8 factory cleanup",
       },
       {
         id: "B10",
@@ -407,6 +483,37 @@ Next plan: none`,
         source: "factory-user-guide.md § 5 Step 2; factory-user-guide.md § 6.1 factory new",
       },
       {
+        id: "C15",
+        title: "Give every plan a Commit line",
+        surface: "editor",
+        phase: "spec",
+        precondition: "C1 done.",
+        command: `Open each plan file and check its header, next to the **Goal:** line.`,
+        expected: `**Commit:** <type>(<scope>): <subject>`,
+        assert: "Each plan header has a Commit line",
+        notes:
+          "Use a lowercase Conventional Commits type, a one-word scope, at most 50 characters and no trailing period. With `--one-job` the spec carries one such line under its `# ` title.",
+        why: "The line becomes the subject of the job's commit on the base branch.",
+        related: [{ id: "C16", rel: "contrasts" }],
+        source: "factory-user-guide.md § 5 Step 2",
+      },
+      {
+        id: "C16",
+        title: "A broken Commit line is refused",
+        surface: "terminal",
+        phase: "build",
+        precondition: "The `**Commit:**` line of one plan ends with a period.",
+        command: `factory --project my-app new login-fix "Fix login redirect" \\
+  --spec docs/superpowers/specs/2026-10-25-login-fix-design.md \\
+  --plans docs/superpowers/plans/2026-10-25-login-fix/`,
+        expected: `The guide says factory new refuses a broken line and does not print the message.`,
+        assert: "The command is refused",
+        notes: "Fix the line (C15), commit, and run the command again.",
+        why: "`factory new` refuses a broken `**Commit:**` line.",
+        related: [{ id: "C15", rel: "depends" }],
+        source: "factory-user-guide.md § 5 Step 2",
+      },
+      {
         id: "C3",
         title: "A plan chain becomes a series of jobs",
         surface: "terminal",
@@ -421,6 +528,25 @@ Next plan: none`,
         why: "Later plans start in order when you run with `--series`, and a plan starts only after the plan before it is merged.",
         related: [{ id: "B6", rel: "depends" }],
         source: "factory-user-guide.md § 6.1 factory new; factory-user-guide.md § 6.3 factory status",
+      },
+      {
+        id: "C17",
+        title: "A later plan started too early stops",
+        surface: "terminal",
+        phase: "stuck",
+        precondition:
+          "C3 shows a series, with plan 1 as job 028 not merged yet and plan 2 as job 029.",
+        command: `factory --project my-app run 029`,
+        expected: `needs-human: plan 1 (job 028) is not merged yet`,
+        assert: "Plan 2 stops because plan 1 is not merged",
+        notes:
+          "Merge plan 1 first. `run --series` then continues plan 2 by itself, and `factory --project my-app retry 029` continues it by hand.",
+        why: "A later plan started before the plan ahead of it has merged parks as `series-waiting`.",
+        after:
+          "Leaves job 029 in `needs-human` until plan 1 merges and the series or a `retry` continues it.",
+        related: [{ id: "C3", rel: "depends" }],
+        source:
+          "factory-user-guide.md § 6.1 factory new; factory-user-guide.md § 6.2 factory run; factory-user-guide.md § 9 When a job stops",
       },
       {
         id: "C4",
@@ -521,7 +647,7 @@ Next plan: none`,
         expected: `created job 028 in <job folder>`,
         assert: "One job is created for the whole chain",
         notes:
-          "`--one-job` needs `--plans`. The guide gives the `created job` line for `factory new` in general and no separate output for this form.",
+          "`--one-job` needs `--plans`. The spec carries one `**Commit:**` line under its `# ` title (C15). The guide gives the `created job` line for `factory new` in general and no separate output for this form.",
         why: "With `--one-job` the upper limit of 3 tasks per plan is lifted. The estimate is 110,000 plus 100,000 per task, in weighted tokens.",
         related: [
           { id: "C4", rel: "contrasts" },
@@ -631,6 +757,28 @@ Next plan: none`,
           { id: "C8", rel: "contrasts" },
         ],
         source: "factory-user-guide.md § 6.1 factory new",
+      },
+      {
+        id: "C18",
+        title: "Replace one failed plan of a series",
+        surface: "terminal",
+        phase: "stuck",
+        precondition:
+          "Plan 2 of a series is job 029 and it failed. It is not merged and no driver is running it. You fixed the plan file, kept its `Next plan:` line pointing to the same file, and committed it.",
+        command: `factory --project my-app new login-fix "Fix login redirect" \\
+  --plans docs/superpowers/plans/2026-10-25-login-fix/plan-02-login-fix.md \\
+  --replaces 029`,
+        expected: `job 029 replaced by job <new>`,
+        assert: "A new job takes the place of job 029",
+        flag: "trap",
+        notes:
+          "This **cancels** job 029. `--replaces` needs `--plans` with one plan file and cannot be combined with `--one-job`. It refuses a folder, a merged job, a job that is not in a series, a job with a live lease, a job already replaced, a wrong `Next plan:` line, and a job with no `spec.md` when you give no `--spec`. The guide does not print those messages.",
+        why: "The new job takes the old job's series id and position and starts at `build`. Without `--spec`, the old job's `spec.md` is checked again and copied.",
+        after:
+          "Job 029 is cancelled with `cancelled: replaced by job <new>` (a job that was already cancelled keeps its old reason). It cannot be revived with `rework`; work on the new job.",
+        related: [{ id: "C3", rel: "depends" }],
+        source:
+          "factory-user-guide.md § 6.1 factory new; factory-user-guide.md § 6.6 factory rework",
       },
     ],
   },
