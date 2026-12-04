@@ -39,16 +39,17 @@ The factory lets AI agents build a feature in your repository while you stay in 
 You describe what you want. An interview turns it into a written spec and a set of plans. The factory then does the work in an isolated copy of your repository:
 
 1. A **builder** agent writes the code, one task at a time.
-2. The factory runs the **checks** for the files that changed, such as the test suite.
-3. A **reviewer** agent reads the change and says APPROVE or CHANGES. If it asks for changes, the builder gets up to two fix rounds.
+2. The factory runs the **checks** for the files that changed, such as the test suite. Most presets also run **format** and **lint** commands, and a failure there counts as a failed check.
+3. A **reviewer** agent reads the change and says APPROVE or CHANGES. A project can add a second, **security** reviewer. If it asks for changes, the builder gets up to two fix rounds.
 4. The factory **decides**:
    - If the review approved, the change is small, no sensitive file was touched and the token budget is fine, it **merges** into your local base branch.
    - Anything else stops and waits for you. This state is called **needs-human**.
 
-Two guarantees to remember:
+Three things to remember:
 
 - **The factory never pushes.** It merges into your local branch only. You push when you are ready.
 - **Your own checkout is not touched while a job builds.** The work happens in a separate worktree.
+- **Signed commits stay signed.** When your git setting `commit.gpgsign` is true, the factory signs its commits, the final merge included. It never prompts for a passphrase. If signing fails, the commit is made unsigned, you get a warning and the job goes on.
 
 There are two programs:
 
@@ -90,7 +91,7 @@ You need:
 - **git**.
 - **Claude Code**, logged in. Check with `claude -p "say ok"`.
 - The **superpowers** plugin (any recent version; the factory uses its `brainstorming`, `writing-plans` and `subagent-driven-development` skills) and the **dev-workflow-skills** plugin.
-- **gh** (GitHub CLI), optional. Only `factory tickets` needs it.
+- **gh** (GitHub CLI), optional. Ticket filing (`factory tickets` and the automatic step after a merge) and issue intake need it.
 - The build tool of your own project: `cargo` for Rust, `bundle` for Ruby, `dotnet` for C#, `go` for Go, `bun` for Node.js and React, `uv` for Python.
 
 ## 4. Install and set up
@@ -228,7 +229,7 @@ factory --project my-app run 028       # run again after a rework
 factory --project my-app cancel 028    # give up
 ```
 
-**Step 6. Clean up after a merge.**
+**Step 6. Clean up after a merge.** The factory removes the worktree and branch itself right after a merge (setting `cleanup_on_merge`). Run this only when it kept them, for example because the worktree had uncommitted files.
 
 ```bash
 factory --project my-app cleanup 028
@@ -287,6 +288,7 @@ Creates a job on the board. Nothing is built yet.
 | `--one-job` | Combine the whole plan chain into one job. Needs `--plans`. |
 | `--accept-spec "<reason>"` | Create the job although the spec check refused it. One line, at most 200 characters. |
 | `--accept-over-budget` | Allow a `--one-job` job whose estimate is over the budget. Needs `--one-job`. |
+| `--replaces <ID>` | Put one fixed plan in the series place of a failed job, which is cancelled. Needs `--plans` with one plan file. Cannot be combined with `--one-job`. |
 
 **What each form does:**
 
@@ -316,6 +318,16 @@ factory new login-fix "Fix login redirect" \
   --plans docs/superpowers/plans/2026-10-25-login-fix/ \
   --one-job --accept-over-budget
 ```
+
+**Replace one failed plan of a series.** Fix the plan file, commit it, then run:
+
+```bash
+factory new login-fix "Fix login redirect" \
+  --plans docs/superpowers/plans/2026-10-25-login-fix/plan-02-login-fix.md \
+  --replaces 029
+```
+
+The new job takes the old job's series id and position and starts at `build`. The old job is cancelled with `cancelled: replaced by job <new>`, and the command prints `job 029 replaced by job <new>`. The fixed plan's `Next plan:` line must point to the same file as before. Without `--spec`, the old job's `spec.md` is checked again and copied. It refuses a folder, a merged job, a job that is not in a series, a job with a live lease, a job already replaced, a wrong `Next plan:` line, and a job with no `spec.md` when you give no `--spec`.
 
 **With `--plans` and several plans**, plan 1 becomes a job at stage `build`. Every later plan gets its own job, waiting at stage `spec`. They start in order when you run with `--series`. The jobs share a series id such as `S1`. A later plan started before the plan ahead of it has merged parks as `series-waiting`; `run --series` continues it once the earlier plan merges, and `factory retry <id>` continues it by hand.
 
@@ -502,7 +514,7 @@ factory rework 028 "Handle the empty list case and add a test for it"
 
 - The note must not be empty, must be one line, and must be at most 200 characters.
 - The job must be in `needs-human`.
-- It also revives a cancelled job.
+- It also revives a cancelled job. A job that was replaced with `new --replaces` is refused: `job N was replaced by job M, rework that one`.
 - A `machine-waiting`, `builder-stopped`, `checks-failed` or `setup-failed` park accepts `rework` without `--force`, because a note helps the builder there.
 - A job whose park `retry` can resume (any other) is refused with `job N parked outside the builder (<reason>); run factory retry N, or factory rework N --force <note> to send it to the builder anyway`. Add `--force` to send it to the builder anyway: `factory rework --force N "<note>"`. A cancelled job is revived without `--force`.
 - It does not run the job. It prints `job N back to build, round <N>` for the next round, or `job N back to build, same task` for a job parked mid-task. You must run `factory run 028` afterwards.
@@ -517,18 +529,22 @@ factory cancel [options] <ID-or-draft-name>
 |---|---|
 | `--reason <text>` | Why. Default: `cancelled by user`. Stored as `cancelled: <reason>`. |
 | `--force` | Cancel even though the job holds a live lease. Also clears the project lease held for this job. |
+| `--only` | Cancel only this job. By default the later plans of its series are cancelled too. |
 
 ```bash
 factory cancel 028
 factory cancel 028 --reason "superseded by job 031"
 factory cancel 028 --force            # only if the process that owned it is gone
+factory cancel 029 --only             # keep the later plans of the series
 factory cancel login-fix              # a draft name removes the draft card
 ```
 
 - Cancelling does not delete anything. The branch and worktree stay until you run `cleanup`.
 - A cancelled job is stored as `needs-human` with a cancelled flag. `rework` revives it.
 - A merged job cannot be cancelled: `job N is already merged`.
-- Without `--force`, a job with a live lease is refused: `job has a live lease, use --force to cancel anyway`.
+- Cancelling a series plan also cancels every later plan that is not merged or cancelled, and prints `job 030 cancelled (later plan of S1)` for each. `--only` turns this off.
+- Without `--force`, a job with a live lease is refused: `job has a live lease, use --force to cancel anyway`. A live lease on a later plan refuses the whole cancel too.
+- A replaced job cannot be cancelled: `job N was replaced by job M, cancel that one`.
 - With a draft name instead of a number, the draft card is removed and its spec file is kept.
 
 `--force` cancels a job whose driver is still running. The driver is not stopped: it ends at its next stage move. A cancelled job never moves to review, approve or merged, and the run ends as `needs-human: cancelled: <reason>`. The work already done stays in the worktree. `rework` revives the job; `approve` and `sync` refuse it.
@@ -554,7 +570,8 @@ factory cleanup 031 --discard-commits   # a cancelled job whose work you do not 
 - It only works on a merged or cancelled job.
 - It removes the git worktree and the job branch. The job folder (ledger, logs, usage figures) always stays.
 - A merged job keeps its card on the board.
-- A cancelled job also loses its card, unless it belongs to a series with other jobs, holds a live lease, or the project lease is held by it. The output says `card kept on the board: <why>`.
+- A cancelled job also loses its card, unless its series still has active jobs or queued `factoryd` requests, it holds a live lease, or the project lease is held by it. The output says `card kept on the board: <why>`.
+- When you clean up a cancelled job of a finished series, the other cancelled jobs of that series are cleaned too, one line each.
 - **`--discard-commits` deletes real work for good.** Use it only on jobs you are throwing away.
 - Output is one of: `removed worktree and branch of job N`, `removed leftover folder for job N; ...`, or `nothing to remove for job N, ...`.
 
@@ -621,10 +638,14 @@ The line comparing against a "job 001 baseline" uses a fixed figure from another
 ### 6.11 `factory costs`: cost of every job
 
 ```
-factory costs
+factory costs [--trend]
 ```
 
-No options. Prints the weighted-token cost of every job, then statistics per size group, and writes `costs.json` into the project state folder. If the board cannot be loaded the command fails and leaves the existing costs.json untouched.
+| Option | Meaning |
+|---|---|
+| `--trend` | Print the cost trend per marker instead of the job tables. |
+
+Without options it prints the weighted-token cost of every job, then statistics per size group, and writes `costs.json` into the project state folder. If the board cannot be loaded the command fails and leaves the existing costs.json untouched.
 
 Columns of the job table: `JOB`, `STAGE`, `GROUP`, `TASKS`, `LINES`, `FILES`, `WEIGHTED`, `RAW`, `RUNS`.
 
@@ -632,6 +653,16 @@ Columns of the job table: `JOB`, `STAGE`, `GROUP`, `TASKS`, `LINES`, `FILES`, `W
 - `~` marks an approximate figure from old usage lines. `no data` means the job has no runs yet.
 
 The group table shows the median and range for merged jobs. The same history is behind the estimate printed by `factory new`.
+
+`--trend` compares the cost per changed line before and after a change you made, such as a new setting. Mark the first job that ran with the change in `project.toml`:
+
+```toml
+[[settings.cost_markers]]
+name = "carry-cap-45k"
+job = "022"
+```
+
+Each side needs 3 jobs in a size group, else the group reads `not enough data`. The verdict is `fell`, `rose` or `flat` (within 10%).
 
 ### 6.12 `factory log`: read the log
 
@@ -699,6 +730,12 @@ Open `[minor]` findings of the last review become one ticket after the merge, a 
 ### Issue intake: let labelled issues run on their own
 
 Intake turns GitHub issues into jobs without a `/factory` session. It needs `gh` installed and logged in.
+
+```
+factory intake [--once] [--dry-run]
+```
+
+One call handles one issue: it picks it, drafts the spec and plans, builds the job and settles the issue. `--dry-run` only names the issue. `--once` is accepted and changes nothing, because one pass is the only mode. The project needs `intake = true`.
 
 1. Set `intake = true` in the project settings. Optional keys: `intake_label` (default `factory`), `priority_labels`, `intake_poll_minutes` (default 15), `intake_trusted`, `intake_model` and `intake_budget_weighted`. With `intake_trusted` empty, the trusted user is the `gh` user. If your token cannot call `gh api user`, intake refuses to run: set `intake_trusted` to your login list.
 2. Run `factoryd`. It queues one intake pass per project at each interval. `factory intake --dry-run` names the issue it would pick and changes nothing.
@@ -780,11 +817,11 @@ What each preset sets up:
 
 | Preset | Sensitive paths (always need you) | Checks it runs |
 |---|---|---|
-| `rust` | `Cargo.toml`, `Cargo.lock`, `build.rs`, auth, secret, credential files, `.github/` | `cargo check -j4` and `cargo test -j4`, per crate |
-| `go` | `go.mod`, `go.sum`, auth, secret, credential files, `Dockerfile`, `.github/` | `go vet ./...` and `go test ./...` |
-| `ruby` | `Gemfile`, lock, gemspec, credentials, `master.key`, `db/migrate` | `bundle exec rubocop` and `bundle exec rspec` |
-| `csharp` | project and solution files, `Directory.*.props`, `nuget.config`, `appsettings`, migrations | `dotnet build --nologo` and `dotnet test --nologo` |
-| `node` | `package.json`, `tsconfig*.json`, `vite.config.*`, `next.config.*`, `.env*`, auth, secret, credential files, `Dockerfile`, `.github/` | `bun run typecheck`, `bun run lint` and `bun test`, for changed `.ts`, `.tsx`, `.js` and `.jsx` files |
+| `rust` | `Cargo.toml`, `Cargo.lock`, `build.rs`, `.cargo/`, `rust-toolchain*`, auth, secret, credential files, `.github/` | `cargo check -j4` and `cargo test -j4`, per crate and its direct dependents, plus `cargo fmt` and `cargo clippy` gates |
+| `go` | `go.mod`, `go.sum`, auth, secret, credential files, `Dockerfile`, `.github/` | `go test ./...`, plus `gofmt -d .` (format) and `go vet ./...` (lint) |
+| `ruby` | `Gemfile`, lock, gemspec, credentials, `master.key`, `db/migrate`, auth, secret, credential files, `Dockerfile`, `.github/` | `bundle exec rspec`, plus `bundle exec rubocop` split into format and lint gates |
+| `csharp` | project and solution files, `Directory.*.props`, `nuget.config`, `appsettings`, migrations, auth, secret, credential files, `Dockerfile`, `.github/` | `dotnet build --nologo` and `dotnet test --nologo`, plus a `dotnet format` gate |
+| `node` | `package.json`, `tsconfig*.json`, `vite.config.*`, `next.config.*`, `.env*`, auth, secret, credential files, `Dockerfile`, `.github/` | `bun run typecheck` and `bun test`, plus a `bun run lint` gate, for changed `.ts`, `.tsx`, `.js` and `.jsx` files |
 | `python` | `pyproject.toml`, `uv.lock`, `uv.toml`, `setup.py`, `.python-version`, migrations, `alembic`, `settings*.py`, `.env*`, auth, secret, credential files, `Dockerfile`, `.github/` | `uv run --locked pytest`, `uv run --locked ruff format --check` and `uv run --locked ruff check`, for changed Python files and tool config |
 
 The `node` preset covers Node.js and React projects and uses Bun only. It runs your project's own `typecheck`, `lint` and `test` scripts from `package.json`, so the project needs all three. Lockfiles (`bun.lock`, `bun.lockb`) are not sensitive paths.
@@ -1184,7 +1221,7 @@ factoryd enqueue --project my-app --job 028 --retry
 
 ### 7.6 The daily budget
 
-Set `daily_budget_weighted` in `~/.factory/config.toml`. When the day's tokens are used up, new run and retry requests wait, even a retry that only merges. Approvals still start. Running jobs are never stopped. `factoryd status` shows the figure. The `/factory` fallback that runs `factory` directly does not check this budget.
+Set `daily_budget_weighted` in `~/.factory/config.toml`. When the day's tokens are used up, new run, retry and intake requests wait, even a retry that only merges. Approvals still start. Running jobs are never stopped. `factoryd status` shows the figure. The `/factory` fallback that runs `factory` directly does not check this budget.
 
 ### 7.7 The local API
 
@@ -1219,6 +1256,8 @@ dashboard/target/debug/factory-server --home ~/.factory --port 8765
 ```
 
 Open http://127.0.0.1:8765/. You see a tab for each project. From the page you can create a job and approve, rework, retry or cancel one. A parked job that has a resume stage shows Retry first and no Rework button. Retry continues the job from the stage that parked it.
+
+The header shows the factory version next to the title (amber when the programs differ) and, when `daily_budget_weighted` is set, a daily budget strip. The cost panel fills after a merge or `factory costs`, with a trend table when you have cost markers. Cards show a strip of gate results when the project sets `gate_record = true`.
 
 **Old single-folder mode.**
 
@@ -1256,6 +1295,10 @@ It shows the reason, some evidence and the `next:` commands that are valid for t
 |---|---|---|
 | `risky diff: risky paths (K): ...` | The change touched a sensitive file. This always needs you. A change to Cargo files only that adds no outside crate no longer parks here; the ledger says why with a `cargo lock check: ...` line. | Read the diff. Then `approve`, or `rework` with a note. |
 | `checks failed after N fix rounds` | The tests still fail after the fix rounds. | `rework` with a hint. |
+| `review failed: a reviewer run did not finish`, or `factory-security-reviewer.md not found` (park `review-failed`) | A reviewer crashed, stalled or is missing, so there is no verdict. | Fix the cause (for a missing agent run `factory presets refresh`), then `retry`. Or `cancel`. |
+| `plan N (job M) is not merged yet` (park `series-waiting`) | A later plan of a series started too early. | Merge the earlier plan, then `retry`. `run --series` continues it by itself. |
+| `plan N (job M) was cancelled; ...` (park `series-waiting`) | The plan before this one was cancelled. | `cancel` this plan, or replace plan N with `factory new --replaces M`. |
+| `sync review passed, run factory approve <id>` | A `factory sync` review passed on a job that was waiting for you. | `approve`. |
 | `review asked for changes after N fix rounds` | The reviewer still wants changes. | `rework` with a note, or `approve --waive "<reason>"` if you disagree. A plain `approve` is refused (section 6.5). |
 | `diff has N changed lines, the cap is C` | The change is too big to auto-merge. | `approve` after reading it, or `rework` to split it up. |
 | `budget is stopped` | The job used up its token budget. | `approve` or `cancel`. Raise `budget_weighted` if the job is legitimately large. |
@@ -1375,6 +1418,10 @@ Project settings live in `~/.factory/projects/<name>/project.toml` under `[setti
 | `builder_model`, `reviewer_model`, `kb_model` | The model each role uses. | `sonnet` |
 | `risk_paths` | File patterns that always need your approval. | from the preset |
 | `checks` | Which commands run for which changed files. | from the preset |
+| `setup` | Commands that prepare a job worktree before the first build and before checks run. | from the preset (`uv sync --locked` for python, else none) |
+| `builder_allow` | Extra commands the builder may run (section 6.15). | from the preset |
+| `reviewers` | The review roles: `code`, and optionally `security`. | `["code"]` |
+| `spec_review` | Let a read-only reviewer check the spec before `factory new` creates jobs. | true |
 | `require_tests` | Park a change that adds no test. | false |
 | `tickets_on_merge` | File follow-up tickets, then close the parent tickets, after the last plan merges. | true |
 | `cleanup_on_merge` | Remove the worktree and branch of a job right after it merges. | true |
@@ -1404,6 +1451,7 @@ Check your project after any edit with `factory project show <name>`.
       events.jsonl                       agent and tool events
       log.jsonl                          the structured log (what `factory log` reads)
       costs.json                         written by `factory costs`
+      spec-reviews/                      saved reviews of the spec check
       project.lease                      who owns the project right now
       jobs/<date>-<id>-<slug>/           one folder per job
         spec.md, plan.md                 copies made by `factory new`
@@ -1474,23 +1522,28 @@ factory spec stage <slug> interviewing|writing-spec|writing-plans
 factory spec resume <slug>
 
 # Build a feature
-factory new <slug> "<feature>" [--spec FILE] [--plans FILE|DIR] [--one-job [--accept-over-budget]] [--model M] [--accept-spec "<reason>"]
+factory new <slug> "<feature>" [--spec FILE] [--plans FILE|DIR] [--one-job [--accept-over-budget]] [--model M] [--accept-spec "<reason>"] [--replaces ID]
 factory run <id> [--series]
 factory status
 factory show <id>
 
 # When it stops
 factory approve <id> [--without-review | --waive "<reason>"]
-factory rework <id> "<one line note>"
-factory cancel <id> [--reason TEXT] [--force]
+factory retry <id>
+factory rework <id> "<one line note>" [--force]
+factory sync <id>
+factory cancel <id> [--reason TEXT] [--force] [--only]
 factory cleanup <id> [--discard-commits]
 
 # Look back
 factory log [--job ID] [--level L] [--event E] [--tail N]
 factory tokens <id>        factory tokens --cache [--days N]
-factory costs
+factory costs [--trend]
 factory tickets <id> [--dry-run]
 factory kb-refresh --job <id>
+
+# Issue intake
+factory intake [--dry-run]
 
 # Maintenance
 factory project list | which [PATH] | remove <name> [--force]
@@ -1504,7 +1557,7 @@ factoryd run [--interval-ms N] [--once]
 factoryd status
 factoryd stop
 factoryd is-running
-factoryd enqueue --project <name> --job <id> [--series | --approve]
+factoryd enqueue --project <name> --job <id> [--series | --approve | --retry]
 
 # Any command, any folder
 factory --project <name> <command>
