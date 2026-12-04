@@ -217,7 +217,7 @@ The first line printed is `created job 028 in <job folder>`. It then prints a to
 factory --project my-app run 028 --series
 ```
 
-This can take a long time and use many tokens. The last line it prints is either `merged` or `needs-human: <reason>`.
+This can take a long time and use many tokens. The last line it prints is either `merged` or `needs-human: <reason>`. With `gh` logged in, a merge also files follow-up and minor-finding issues on GitHub and closes the issue named in the feature text. For a trial run, set `tickets_on_merge = false` and `minor_tickets = false` in `project.toml` (section 6.13).
 
 **Step 5. If it says `needs-human`, decide.**
 
@@ -368,8 +368,8 @@ With a chain of only one plan, `--one-job` has no effect and prints `note: --one
 | `plan file not found: <dir>/plan-01-*.md` | The folder has no `plan-*.md` files. |
 | `<file>: the last line must be 'Next plan: <path\|none>'` | Fix the last line of that plan. |
 | `plan file is not in the chain` | Link that plan from another plan's `Next plan:` line, or remove it. |
-| `a plan needs 1 to 3 tasks, found N` | Split or merge tasks. Or use `--one-job`. |
-| `<name> line N still has `TBD`` | Finish or remove that text. |
+| `<path>: a plan needs 1 to 3 tasks, found N` | Split or merge tasks. Or use `--one-job`. |
+| `<name> line N still has `TBD`; finish it or remove it` (a plan has a comma before `finish`) | Finish or remove that text. |
 | `<path> has no `## Goal` section` | Add a goal of at least 8 words. |
 | `... has no list item; list each check as a bullet` | Add acceptance criteria as bullets. |
 
@@ -484,7 +484,7 @@ Refusals, each exiting with code 1:
 | `job N has a pending batch commit, use rework to finish it` | Use `rework`. |
 | `project is blocked: <reason>` | Fix the project settings. |
 
-What it prints: `merged <sha>`, or `parked: <reason>`. A `parked:` result leaves the job in `needs-human` with the new reason, for example `main busy: ...`. It is safe to fix the cause and run `approve` again.
+What it prints: `merged <sha>`, or `parked: <reason>`. A `parked:` result leaves the job in `needs-human` with the new reason, for example `<base> busy: ...`. It is safe to fix the cause and run `approve` again.
 
 ### 6.5a `factory retry`: continue a parked job
 
@@ -1308,6 +1308,7 @@ It shows the reason, some evidence and the `next:` commands that are valid for t
 |---|---|---|
 | `risky diff: risky paths (K): ...` | The change touched a sensitive file. This always needs you. A change to Cargo files only that adds no outside crate no longer parks here; the ledger says why with a `cargo lock check: ...` line. | Read the diff. Then `approve`, or `rework` with a note. |
 | `checks failed after N fix rounds` | The tests still fail after the fix rounds. | `rework` with a hint. |
+| `final checks failed after N fix rounds` or `final checks failed after sync` | The last check run before the merge, or after a sync, failed. | `rework` with a hint. |
 | `review failed: a reviewer run did not finish`, or `factory-security-reviewer.md not found` (park `review-failed`) | A reviewer crashed, stalled or is missing, so there is no verdict. | Fix the cause (for a missing agent run `factory presets refresh`), then `retry`. Or `cancel`. |
 | `plan N (job M) is not merged yet` (park `series-waiting`) | A later plan of a series started too early. | Merge the earlier plan, then `retry`. `run --series` continues it by itself. |
 | `plan N (job M) was cancelled; ...` (park `series-waiting`) | The plan before this one was cancelled. | `cancel` this plan, or replace plan N with `factory new --replaces M`. |
@@ -1324,11 +1325,11 @@ It shows the reason, some evidence and the `next:` commands that are valid for t
 | `builder changed <file>` | The builder touched a protected file. | `rework`, or `cancel`. |
 | `no check covers N changed code paths: <paths>` (`path` for one) | A changed code path matches no check rule. | Map the paths to a check, then `retry`. Or `approve` if you accept that, or `rework --force`. |
 | `no test was added in N changed code paths: <paths>` (`path` for one) | `require_tests` is on and the change has no test. | `approve` or `rework`. |
-| `main busy: the main checkout has tracked changes` | Your own checkout has uncommitted edits to tracked files, so the merge cannot happen. | Commit or stash those changes, then `retry` (or `approve` again). Untracked files are fine. |
-| `main busy: the main checkout is not on <base>` | Your checkout is on another branch. | Switch to the base branch, then `retry` (or `approve`). |
+| `<base> busy: the main checkout has tracked changes` | Your own checkout has uncommitted edits to tracked files, so the merge cannot happen. | Commit or stash those changes, then `retry` (or `approve` again). Untracked files are fine. |
+| `<base> busy: the main checkout is not on <base>` | Your checkout is on another branch. | Switch to the base branch, then `retry` (or `approve`). |
 | `another project is merging into this repository, run factory retry <id>` | Two projects share one repository. | Run `factory retry <id>`. |
 | `merge conflict in <paths>` or `sync conflict in <paths>` | The base branch moved and the change conflicts. | Look at the job's worktree, or `rework` with a note. |
-| `main moved again after 2 syncs` | The base branch kept changing during the merge. | Run `retry`. It allows one more automatic sync. |
+| `<base> moved again after 2 syncs` | The base branch kept changing during the merge. | Run `retry`. It allows one more automatic sync. |
 | `the job changed files outside <subfolder>` | Monorepo only. The change left its folder. | `rework`, so the builder removes those changes. |
 | `no plan.md in the job folder` | The job has no plan. | Put `plan.md` in the job folder, then `run` again. |
 | `run loop did not settle, see the ledger` | The job looped too many times. | Read the ledger (`progress.md` in the job folder), then `rework` or `cancel`. |
@@ -1369,7 +1370,7 @@ factory --project my-app status
 factory --project my-app log --job 028 --level warn --tail 50
 ```
 
-**Retry after fixing your checkout.** The job parked with `main busy`:
+**Retry after fixing your checkout.** The job parked with `<base> busy: ...`:
 
 ```bash
 git -C ~/code/my-app stash

@@ -254,7 +254,7 @@ plus the base read commands`,
     context: [
       "The whole path is: check the board, write the spec and plans, create the job with `factory new`, run it with `factory run`, clean up if the factory did not do it itself, and push. The easy way to write the spec and plans is the `/factory` command in Claude Code, which interviews you. You can also write them by hand.",
       "While you are still specifying, you can keep a draft card on the board with `factory spec start`, `spec stage` and `spec resume`. These three commands only keep records. They run no agent and write no spec file.",
-      "The factory merges only into your local base branch and never pushes. Your own checkout is not touched while a job builds, because the work happens in a separate worktree. This journey uses `my-app`, `login-fix` and job `028`.",
+      "The factory merges only into your local base branch and never pushes. Your own checkout is not touched while a job builds, because the work happens in a separate worktree. A merge can still write issues to GitHub (see B7). This journey uses `my-app`, `login-fix` and job `028`.",
     ],
     cases: [
       {
@@ -360,7 +360,7 @@ docs/superpowers/plans/2026-10-25-login-fix/plan-02-login-fix.md`,
         expected: `merged`,
         assert: "The last line is merged or needs-human",
         notes:
-          "The last line is either `merged` or `needs-human: <reason>`. This can take a long time and use many tokens, and it never asks questions. A terminal run ends if you close the terminal.",
+          "The last line is either `merged` or `needs-human: <reason>`. This can take a long time and use many tokens, and it never asks questions. A terminal run ends if you close the terminal. With `gh` logged in, a merge also files follow-up and minor-finding issues on GitHub and closes the issue named in the feature text. For a trial run, set `tickets_on_merge = false` and `minor_tickets = false` in `project.toml`.",
         why: "`--series` continues with the next plan after each merge and stops at the first `needs-human`. The stage on the board is the only state, so you can run again after a stop.",
         verify: {
           command: `factory --project my-app status`,
@@ -370,7 +370,7 @@ docs/superpowers/plans/2026-10-25-login-fix/plan-02-login-fix.md`,
           { id: "B6", rel: "depends" },
           { id: "B8", rel: "contrasts" },
         ],
-        source: "factory-user-guide.md § 5 Step 4; factory-user-guide.md § 6.2 factory run; factory-user-guide.md § 6.3 factory status",
+        source: "factory-user-guide.md § 5 Step 4; factory-user-guide.md § 6.2 factory run; factory-user-guide.md § 6.3 factory status; factory-user-guide.md § 6.13 factory tickets",
       },
       {
         id: "B8",
@@ -559,13 +559,13 @@ Next plan: none`,
         command: `factory --project my-app new login-fix "Fix login redirect" \\
   --spec docs/superpowers/specs/2026-10-25-login-fix-design.md \\
   --plans docs/superpowers/plans/2026-10-25-login-fix/`,
-        expected: `factory: a plan needs 1 to 3 tasks, found N`,
+        expected: `factory: <path>: a plan needs 1 to 3 tasks, found N`,
         assert: "Refused with a plan needs 1 to 3 tasks message",
         notes:
           "Split the plan or merge tasks, or use `--one-job`. Here N is 4.",
         why: "Each plan needs 1 to 3 tasks. With `--one-job` the upper limit is lifted, but each plan still needs at least 1.",
         related: [{ id: "C9", rel: "contrasts" }],
-        source: "factory-user-guide.md § 6.1 factory new",
+        source: "factory-user-guide.md § 6.1 factory new; crates/factory-engine/src/series.rs:12",
       },
       {
         id: "C5",
@@ -623,16 +623,16 @@ Next plan: none`,
         surface: "terminal",
         phase: "build",
         precondition:
-          "A line of the spec or of a plan, outside a code block, contains the word `TBD`.",
+          "A line of the spec, outside a code block, contains the word `TBD`.",
         command: `factory --project my-app new login-fix "Fix login redirect" \\
   --spec docs/superpowers/specs/2026-10-25-login-fix-design.md \\
   --plans docs/superpowers/plans/2026-10-25-login-fix/`,
-        expected: `factory: <name> line N still has \`TBD\``,
+        expected: `factory: <name> line N still has \`TBD\`; finish it or remove it`,
         assert: "Refused, naming the file and line that has TBD",
         notes:
-          "`TODO`, `FIXME` and `???` are refused the same way. Finish or remove that text. Code blocks are not checked.",
+          "`TODO`, `FIXME` and `???` are refused the same way. Finish or remove that text. Code blocks are not checked. A plan is checked too, and its message has a comma before `finish`.",
         why: "No `TBD`, `TODO`, `FIXME` or `???` is allowed outside code blocks, in the spec or in a plan.",
-        source: "factory-user-guide.md § 5 Step 2; factory-user-guide.md § 6.1 factory new",
+        source: "factory-user-guide.md § 5 Step 2; factory-user-guide.md § 6.1 factory new; crates/factory-engine/src/runloop.rs:355; crates/factory-engine/src/planlint.rs:77",
       },
       {
         id: "C9",

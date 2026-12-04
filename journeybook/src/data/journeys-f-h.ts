@@ -1012,7 +1012,7 @@ Transcripts: <state dir>/probes/<stamp>-claude`,
         title: "Start it for every project",
         surface: "terminal",
         phase: "operate",
-        precondition: "factoryd is running (see F2).",
+        precondition: "H1 is done. factoryd is running (see F2), or the first command line starts it.",
         command: `nohup factoryd run >> ~/.factory/factoryd.log 2>&1 &
 dashboard/target/debug/factory-server --home ~/.factory --port 8765`,
         expected: `The guide gives no output for this command. The page is served on port 8765.`,

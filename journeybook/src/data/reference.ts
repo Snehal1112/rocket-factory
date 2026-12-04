@@ -198,6 +198,14 @@ export const messageTable: MessageRow[] = [
     action: "The tests still fail. `rework` with a hint.",
   },
   {
+    message: "final checks failed after N fix rounds",
+    action: "The tests still fail. `rework` with a hint.",
+  },
+  {
+    message: "final checks failed after sync",
+    action: "The tests still fail. `rework` with a hint.",
+  },
+  {
     message: "review failed: a reviewer run did not finish",
     action:
       "There is no verdict. Fix the cause, then `retry`, or `cancel`. The same park can read `factory-security-reviewer.md not found`: run `factory presets refresh` first.",
@@ -275,12 +283,12 @@ export const messageTable: MessageRow[] = [
       "`cancel` this plan, or replace plan N with `factory new --replaces M`.",
   },
   {
-    message: "main busy: the main checkout has tracked changes",
+    message: "<base> busy: the main checkout has tracked changes",
     action:
       "Your own checkout has uncommitted edits to tracked files. Commit or stash them, then `retry` (or `approve` again). Untracked files are fine.",
   },
   {
-    message: "main busy: the main checkout is not on <base>",
+    message: "<base> busy: the main checkout is not on <base>",
     action:
       "Switch your checkout to the base branch, then `retry` (or `approve`).",
   },
@@ -290,7 +298,7 @@ export const messageTable: MessageRow[] = [
     action: "Two projects share one repository. Run `factory retry <id>`.",
   },
   {
-    message: "main moved again after 2 syncs",
+    message: "<base> moved again after 2 syncs",
     action: "Run `retry`. It allows one more automatic sync.",
   },
   {

@@ -184,7 +184,7 @@ next: (the commands you can run)`,
         phase: "stuck",
         flag: "trap",
         precondition:
-          "Job 028 parked with `main busy: the main checkout has tracked changes`. Your repository is at ~/code/my-app.",
+          "Job 028 parked with `<base> busy: the main checkout has tracked changes`. Your repository is at ~/code/my-app.",
         command: `git -C ~/code/my-app stash
 factory --project my-app approve 028
 git -C ~/code/my-app stash pop`,
@@ -208,7 +208,7 @@ git -C ~/code/my-app stash pop`,
         surface: "terminal",
         phase: "stuck",
         precondition:
-          "Job 028 parked with `main busy: the main checkout is not on <base>`. You switched ~/code/my-app back to its base branch.",
+          "Job 028 parked with `<base> busy: the main checkout is not on <base>`. You switched ~/code/my-app back to its base branch.",
         command: `factory --project my-app approve 028`,
         expected: `merged <sha>`,
         assert: "approve prints merged <sha> after you switch to the base branch",
@@ -1049,7 +1049,7 @@ runs: one row per agent run, with the role, provider, round, turns and weighted 
         title: "Preview the follow-up tickets of a merged job",
         surface: "terminal",
         phase: "observe",
-        precondition: "Job 028 is merged, `gh` is installed and logged in, the feature text names an issue such as #76 and the spec lists follow-ups. `tickets_on_merge = false` was set before the merge, so nothing is filed yet.",
+        precondition: "Job 028 is a job merged after you set `tickets_on_merge = false`, so nothing is filed yet. `gh` is installed and logged in, the feature text names an issue such as #76 and the spec lists follow-ups.",
         command: `factory --project my-app tickets 028 --dry-run`,
         expected: `dry run, nothing was changed
 would create: <title> [<labels>]
@@ -1067,6 +1067,7 @@ skipped: <reason>`,
         title: "File the follow-up tickets for real",
         surface: "terminal",
         phase: "merge",
+        flag: "trap",
         precondition:
           "The dry run in E10 showed what you expect. Run this against a scratch repository first.",
         command: `factory --project my-app tickets 028`,
