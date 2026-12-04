@@ -478,7 +478,9 @@ Refusals, each exiting with code 1:
 | `job N has B open review blockers from round R (FILE) and no security review yet: use factory retry N, or cancel` | The last review asked for changes and a required review failed or never finished. No flag merges this job. Use `retry` (or `rework` when the message names it) to run the review again, or `cancel`. The dashboard shows no Approve button for it. |
 | `job N has no open review findings to waive` | `--waive` needs a last review that asked for changes. The job's last review approved, or it has none yet. Drop `--waive`, and add `--without-review` when no review ran. |
 | `job N review did not finish in round R: use rework, cancel, or approve --without-review to merge anyway` | The reviewer started but gave no verdict. |
-| `job N cannot be approved, the job changed files outside <sub>` | Monorepo projects only. Use `rework` so the builder removes those changes. |
+| `job N review did not finish in round R: use factory retry N, cancel, or approve --without-review to merge anyway` | The same, for a park that `retry` can resume. |
+| `job N waits for an earlier plan of its series: use factory retry N after it merges, or cancel` | A series plan parked until the earlier plan merges. |
+| `job N cannot be approved, the job changed files outside <sub>: <paths>; use rework so the builder removes them` | Monorepo projects only. Use `rework` so the builder removes those changes. |
 | `job N has a pending batch commit, use rework to finish it` | Use `rework`. |
 | `project is blocked: <reason>` | Fix the project settings. |
 
@@ -1320,8 +1322,8 @@ It shows the reason, some evidence and the `next:` commands that are valid for t
 | `builder made no changes` or `task N changed nothing` | Nothing was produced, and the branch has no commits above the base. | `rework`, or `cancel`. |
 | `builder committed on its own ...` | The builder broke the "no commits" rule. | `rework`. |
 | `builder changed <file>` | The builder touched a protected file. | `rework`, or `cancel`. |
-| `no check covers N changed code path(s)` | A changed code path matches no check rule. | Map the paths to a check, then `retry`. Or `approve` if you accept that, or `rework --force`. |
-| `no test was added in ...` | `require_tests` is on and the change has no test. | `approve` or `rework`. |
+| `no check covers N changed code paths: <paths>` (`path` for one) | A changed code path matches no check rule. | Map the paths to a check, then `retry`. Or `approve` if you accept that, or `rework --force`. |
+| `no test was added in N changed code paths: <paths>` (`path` for one) | `require_tests` is on and the change has no test. | `approve` or `rework`. |
 | `main busy: the main checkout has tracked changes` | Your own checkout has uncommitted edits to tracked files, so the merge cannot happen. | Commit or stash those changes, then `retry` (or `approve` again). Untracked files are fine. |
 | `main busy: the main checkout is not on <base>` | Your checkout is on another branch. | Switch to the base branch, then `retry` (or `approve`). |
 | `another project is merging into this repository, run factory retry <id>` | Two projects share one repository. | Run `factory retry <id>`. |
