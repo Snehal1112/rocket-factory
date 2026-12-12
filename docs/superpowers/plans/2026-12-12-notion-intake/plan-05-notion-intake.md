@@ -185,7 +185,7 @@ fn the_notion_guide_covers_the_setup_and_the_card_template() {
         "intake_source = \"notion\"", "notion_token_file", "chmod 600", "notion_data_source",
         "notion_app", "notion_trusted", "factory intake --check", "insert comments",
         "What:", "Why:", "Done when:", "Leave out:",
-        "card-synced-content", "card-unreadable", "card-too-long",
+        "card-unsupported-content", "card-too-long",
         "nobody approves the spec or the plans before the build",
     ] {
         assert!(guide.contains(needle), "the guide lacks {needle:?}");
@@ -208,7 +208,7 @@ fn the_toml_example_of_the_guide_is_valid() {
 Run: `cargo test -j4 -p factory-cli --test notion_guide`
 Expected: FAIL, `docs/guides/notion-intake.md` does not exist.
 
-- [ ] **Step 4: Write the guide** in this order: what it does and the card flow; create the Notion connection with the capabilities read, update and insert content, insert comments, and read user information without email, then share the database with it; the fields `App`, `Status` and `Priority` and their options; the token file; the settings as one `toml` block; finding your user id with `--check`; a manual test with one small card; what happens between Ready and Done, with the sentence the test names; the card template from section 9 of the spec; the reason codes in a table with what to do; limits, such as edits after the claim, images and linked pages, and that Done means merged locally and not pushed. Then update the other docs: one paragraph in `software-factory.md`, the flag in the manual and the user guide, and a row in each index.
+- [ ] **Step 4: Write the guide** in this order: what it does and the card flow; create the Notion connection with the capabilities read, update and insert content, insert comments, and read user information without email, then share the database with it; the fields `App`, `Status` and `Priority` and their options; the token file; the settings as one `toml` block; finding your user id with `--check`; a manual test with one small card, where an untrusted person then edits the text of a second ready card and `--check` must show that person as the last editor; what happens between Ready and Done, with the sentence the test names; the card template from section 9 of the spec; the reason codes in a table with what to do; limits, such as edits after the claim, images and linked pages, and that Done means merged locally and not pushed. Then update the other docs: one paragraph in `software-factory.md`, the flag in the manual and the user guide, and a row in each index.
 
 - [ ] **Step 5: Run the doc tests**
 

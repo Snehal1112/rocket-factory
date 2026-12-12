@@ -26,7 +26,9 @@ Gaps: every step names a `u32` issue number, `Tracker` is shaped like GitHub (la
 Notion facts this design rests on, from its API reference, version `2026-03-11`:
 
 - A page has `last_edited_by` and `last_edited_time`. It has no history of who set a property.
-- `GET /v1/pages/{id}/markdown?markdown_version=v2` returns the body, with `truncated` and `unknown_block_ids` when parts are missing.
+- `GET /v1/blocks/{id}/children` returns a page's content as typed blocks, one level at a time. A block the API cannot describe has the type `unsupported`.
+- A rich text item has a `type`. Only `text` items hold words typed on the page. The `plain_text` of a page mention is the title of another page.
+- The Markdown endpoint puts mention labels into the text without escaping them, so a crafted page title can look like card text. This design does not use it.
 - A status filter with `equals` also matches a status group of that name, so the value must be checked again on the result.
 - A synced block reference shows content that lives on another page. The reference does not say that an edit there changes `last_edited_by` of the card.
 - A 429 reply carries `Retry-After`.
@@ -118,7 +120,7 @@ New folder `crates/factory-engine/src/notion/`, with `client.rs` using `ureq` 3 
 
 - The address is fixed to `https://api.notion.com`. No setting or environment variable changes it, because the token goes there. Tests use a separate constructor that takes an address.
 - Redirects are off, the total timeout is 30 seconds per request, and a reply over 10 MB is an error.
-- Calls: read the data source, query it (following `next_cursor`), read a page, read its markdown, update a status, add a comment, create a page.
+- Calls: read the data source, query it (following `next_cursor`), read a page, read its blocks, update a status, add a comment, create a page.
 - Retries: at most 3 tries. A 429 is retried for every call, after `Retry-After` (1 second when absent, 60 at most). A 5xx or connection error is retried only for reads and status updates, never for a comment or a new page, so nothing is posted twice.
 - The token type has no readable `Debug` output. No error, log line, event or comment contains the token. `read_key_file` becomes a shared function that takes the setting's name for its messages.
 
@@ -128,19 +130,32 @@ New folder `crates/factory-engine/src/notion/`, with `client.rs` using `ureq` 3 
 2. Query for status `notion_status_ready` and the project's app, then check both values again for an exact match.
 3. Sort by priority, then `created_time`, then id.
 4. Take the first card whose `last_edited_by` is in `notion_trusted`. Skipped cards are logged as `intake.skip` with the editor's id.
-5. Read its markdown, then read the page again. If the title, status, app, editor or `last_edited_time` changed, skip the card for this pass and try the next one.
+5. Read its text (section 4a), then read the page again. If the title, status, app, editor or `last_edited_time` changed, skip the card for this pass and try the next one.
 
 The text read in step 5 is the text that gets built. A later edit has no effect on the running job.
 
-Some cards get a refusal code, so a person sees why on the card:
+A card can also get a refusal code, so a person sees why on the card. The factory claims it and fails it at once, without an agent run:
 
 | Code | When |
 |---|---|
-| `card-synced-content` | The markdown has a `<synced_block_reference` or `<synced-block-reference` tag, so text may come from a page the trust check does not cover. |
-| `card-unreadable` | `truncated` is true or `unknown_block_ids` is not empty. |
-| `card-too-long` | The body has more than 60,000 characters. |
+| `card-unsupported-content` | The page holds a block or a text item that is not on the list in section 4a. |
+| `card-too-long` | More than 60,000 characters, 1,000 blocks, 100 requests or 10 levels. |
 
-Images, files and linked pages are not opened. The drafter sees only their links.
+### 4a. The text of a card
+
+The trust check covers only what is stored on the card. So the factory reads typed blocks and accepts a fixed list. Every other type, now or in the future, refuses the card.
+
+| Block types | Result |
+|---|---|
+| `paragraph`, `heading_1` to `heading_4`, `bulleted_list_item`, `numbered_list_item`, `to_do`, `quote`, `callout`, `toggle`, `code`, `equation`, `table_row` | Their text, as Markdown |
+| `column_list`, `column`, `table` | Their children |
+| `divider`, `table_of_contents`, `breadcrumb` | `---` for a divider, nothing for the others |
+| `image`, `file`, `pdf`, `video`, `audio`, `embed` | `[attachment]`, without a caption or address |
+| `bookmark`, `link_preview` | `[link]` |
+| `child_page`, `link_to_page` | `[linked page]`. The page is not opened |
+| Anything else, such as `synced_block` (original or copy), `child_database`, `template`, `transcription`, `custom_block`, `unsupported` | Refused |
+
+Within a text, a `text` item gives its `content`, followed by its link address in brackets when it has one. An `equation` gives its expression. A mention never gives its label: a date gives the date, a person `[person]`, a page or database `[linked page]`, a link preview `[link]`. Any other item refuses the card. `plain_text` is never used. The card's title follows the same rules, except that an unknown item gives `[unsupported]`, so one odd title cannot stop the whole query.
 
 ### 5. Updating the card
 
@@ -155,7 +170,7 @@ Comments hold fixed words, job ids, reason codes and counts. They never hold age
 
 ### 6. Leftover work
 
-After the last plan merges, each bullet of the spec's `## Follow-ups` becomes one card: title and body from `follow_ups`, the same app, status `notion_status_backlog`, no priority, and a last line with the original card's link and the job id. A failure stops the rest, is logged and written to the job ledger, and never stops the move to Done.
+After the last plan merges, each bullet of the spec's `## Follow-ups` becomes one card: title and body from `follow_ups`, the same app, status `notion_status_backlog`, no priority, and a last line with the original card's link and the job id. The body is sent as plain text blocks, so nothing in it becomes a mention or an embed. A failure stops the rest, is logged and written to the job ledger, and never stops the move to Done.
 
 ### 7. Job marker and draft card
 
@@ -169,7 +184,7 @@ After the last plan merges, each bullet of the spec's `## Follow-ups` becomes on
 
 ### 9. The setup guide
 
-`docs/guides/notion-intake.md` covers the Notion connection and its capabilities, the database fields, the settings, `--check`, a manual test, and what happens between a card and its merge: the drafter writes the spec and plans without an interview, and nobody approves them before the build. It holds this card template:
+`docs/guides/notion-intake.md` covers the Notion connection and its capabilities, the database fields, the settings, `--check`, a manual test that also edits a card's text as an untrusted person and sees `--check` report it, and what happens between a card and its merge: the drafter writes the spec and plans without an interview, and nobody approves them before the build. It holds this card template:
 
 ```
 What: the change, in one or two sentences.
@@ -194,6 +209,8 @@ The template is advice. The factory does not check for these lines.
 | Empty body | Allowed. The drafter works from the title or refuses |
 | Empty title | The job's feature text is `untitled card` |
 | `#12` in a title | The `#` is removed, as for issues today |
+| A linked page has a misleading title | The title is never read, only `[linked page]` |
+| Notion adds a new block type | The card is refused until the list is extended |
 | Card moved to the trash | Not returned by the query, or caught by the second read |
 | `agent_cli = "codex"` | Refused before any call, as today |
 
@@ -203,7 +220,7 @@ The template is advice. The factory does not check for these lines.
 
 `factory-engine`, GitHub: the label, comment and job assertions of `tests/intake.rs` stay as they are. Only the type of the outcome's item changes.
 
-`factory-engine`, Notion, against a local `tiny_http` server: `a_rate_limited_call_waits_and_retries`, `a_comment_is_not_retried_after_a_server_error`, `a_redirect_is_not_followed`, `an_error_never_contains_the_token`, `a_query_follows_the_cursor`, `a_status_group_match_is_not_ready`, `pick_orders_by_priority_then_age`, `an_untrusted_last_editor_is_skipped`, `a_card_edited_during_the_read_is_skipped`, `a_synced_reference_is_refused_with_its_code`, `an_unreadable_card_is_refused_with_its_code`, `a_long_card_is_refused_with_its_code`, `a_missing_status_option_fails_before_the_claim`, `a_merged_card_is_done_with_fixed_comments`, `a_failed_card_comment_has_no_path_or_agent_text`, `follow_ups_become_backlog_cards`, `a_failed_follow_up_still_sets_done`, `a_card_job_never_writes_to_github`, `a_later_plan_of_a_card_series_keeps_the_marker`, `the_drafter_spec_holds_no_token`, `the_card_prompt_quotes_the_card`, `a_refused_card_starts_no_agent`, `an_empty_title_becomes_untitled_card`, `a_trashed_card_is_skipped`.
+`factory-engine`, Notion, against a local `tiny_http` server: `a_rate_limited_call_waits_and_retries`, `a_comment_is_not_retried_after_a_server_error`, `a_redirect_is_not_followed`, `an_error_never_contains_the_token`, `a_query_follows_the_cursor`, `a_status_group_match_is_not_ready`, `pick_orders_by_priority_then_age`, `an_untrusted_last_editor_is_skipped`, `a_card_edited_during_the_read_is_skipped`, `every_own_content_block_is_read`, `a_block_off_the_list_refuses_the_card`, `a_linked_title_never_reaches_the_text`, `an_unknown_text_item_refuses_the_card`, `a_mention_in_a_title_never_gives_its_label`, `a_long_card_is_refused_with_its_code`, `a_missing_status_option_fails_before_the_claim`, `a_merged_card_is_done_with_fixed_comments`, `a_failed_card_comment_has_no_path_or_agent_text`, `follow_ups_become_backlog_cards`, `a_failed_follow_up_still_sets_done`, `a_card_job_never_writes_to_github`, `a_later_plan_of_a_card_series_keeps_the_marker`, `the_drafter_spec_holds_no_token`, `the_card_prompt_quotes_the_card`, `a_refused_card_starts_no_agent`, `an_empty_title_becomes_untitled_card`, `a_trashed_card_is_skipped`.
 
 `factory-supervisor`: `card_result_lines_are_classified`. `factory-cli`: `intake_check_lists_ready_cards_and_editors`, `intake_check_refuses_a_github_project`, `intake_check_names_missing_settings_and_changes_nothing`, `project_show_reports_a_bad_notion_token_file`.
 
@@ -238,7 +255,7 @@ A run against a real Notion workspace is a manual step in the guide, since tests
 - A project with `intake_source = "notion"` takes a ready card for its app, builds it and moves it to Done.
 - A card whose last editor is not trusted, or whose app does not match, is never claimed.
 - A card edited while it is being read is not built in that pass.
-- A card with synced content from elsewhere, unreadable blocks or over 60,000 characters moves to Needs attention with its reason code and starts no agent.
+- A card with any block or text item off the fixed list, or over a size limit, moves to Needs attention with its reason code and starts no agent.
 - A card that cannot be drafted or built moves to Needs attention with a reason code.
 - Each follow-up of a merged card job is a Backlog card with the same app and a link to the original.
 - Comments hold no agent text and no local path.
@@ -268,7 +285,9 @@ A run against a real Notion workspace is a manual step in the guide, since tests
 - Status and field names are settings. Decided by: call
 - How is it built? Options: a source port inside the driver next to the GitHub queue, a separate connector program, a sync from Notion to GitHub issues. Chosen: the source port inside the driver, with a small HTTP client library as a new dependency. Decided by: user
 - What happens to a card with a synced block from another page? Options: refuse the card, build it without the synced part, allow it. Chosen: refuse the card, because the API reference does not show that the trust check covers the other page. Decided by: user
-- Trusted people are listed by Notion user id, because names can be changed and emails need an extra permission. Decided by: call
-- The Notion address is fixed in the code, so a setting can never send the token elsewhere. Decided by: call
-- The card comments leave out the local draft path that GitHub comments include, because a Notion workspace is often shared more widely. Decided by: call
+- Which card content is trusted? Options: a fixed list of content stored on the card with everything else refused, the same list but refusing linked pages and mentions too, only refuse known synced block tags. Chosen: the fixed list, with linked pages and mentions replaced by fixed words so their titles never reach the drafter. Decided by: user
+- How is the fixed list enforced? Typed blocks instead of the Markdown endpoint, because that endpoint does not escape mention labels. Decided by: call
+- Trusted people are listed by Notion user id, because names can be changed and emails need an extra permission. The id of an automation counts only when the user lists it. Confirmed by the user. Decided by: user
+- The Notion address is fixed in the code, so a setting can never send the token elsewhere. Confirmed by the user. Decided by: user
+- The card comments leave out the local draft path that GitHub comments include, because a Notion workspace is often shared more widely. Confirmed by the user. Decided by: user
 - Does a person approve the drafted spec and plans of a card before the build? Options: build without a stop, an optional Waiting for approval step per project. Chosen: build without a stop, so setting a card to Ready is the approval, and risky changes still stop before the merge. Decided by: user

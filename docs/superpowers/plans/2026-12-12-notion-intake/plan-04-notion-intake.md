@@ -7,7 +7,7 @@
 
 **Commit:** feat(notion): build ready cards from Notion
 
-**Architecture:** `notion/pick.rs` holds the pure rules: setup problems, order, trust and refusal codes. `notion/source.rs` implements `WorkSource` with those rules and the client. Nothing in this plan is reachable from the command line yet.
+**Architecture:** `notion/pick.rs` holds the pure rules: setup problems, order and trust. `notion/source.rs` implements `WorkSource` with those rules and the client. Nothing in this plan is reachable from the command line yet.
 
 **Tech Stack:** Rust, the Notion client, the fake Notion server of the tests.
 
@@ -18,7 +18,7 @@
 - Code comments are short full sentences that end with a period. No emojis.
 - Before finishing a task run `cargo fmt -p <crate>` and `cargo clippy -j4 -p <crate> --all-targets -- -D warnings` for each crate touched.
 - Comments hold fixed words, job ids, reason codes and counts. Never agent text, never a local path.
-- Refusal codes: `card-synced-content`, `card-unreadable`, `card-too-long` (over 60,000 characters).
+- Refusal codes: `card-unsupported-content` and `card-too-long`, both from `card_text`.
 - The text that was checked is the text that is built.
 - A card job never writes to GitHub.
 - A follow-up failure never stops the move to the done status.
@@ -27,7 +27,7 @@
 
 | File | Responsibility |
 |---|---|
-| `crates/factory-engine/src/notion/pick.rs` (new) | `setup_problems`, `order_ready`, `is_trusted`, `refusal_of` |
+| `crates/factory-engine/src/notion/pick.rs` (new) | `setup_problems`, `order_ready`, `is_trusted` |
 | `crates/factory-engine/src/notion/source.rs` (new) | `NotionSource` |
 | `crates/factory-engine/src/notion/mod.rs`, `crates/factory-engine/src/lib.rs` | re-exports |
 | `crates/factory-engine/tests/notion_source.rs` (new) | source and full pass tests |
@@ -36,7 +36,7 @@
 
 1. An untrusted person edits the card between the check and the read. The card must wait. Pinned by `a_card_edited_during_the_read_is_skipped`.
 2. Notion's filter also matches a status group called Ready. Pinned by `a_status_group_match_is_not_ready`.
-3. A synced block hides inside a long page, in either tag spelling. Pinned by `a_synced_reference_is_refused_with_its_code`.
+3. A refused card must not carry any of its text onward. Pinned by `a_refused_card_carries_its_code`.
 4. The first trusted card changes during its read while a second one is fine. The pass takes the second. Pinned by `a_changed_card_does_not_block_the_next_one`.
 5. A renamed status option in Notion must stop the pass before a card is claimed, not after the merge. Pinned by `a_missing_status_option_fails_before_the_claim`.
 
@@ -49,12 +49,11 @@
 - Modify: `crates/factory-engine/src/notion/mod.rs`
 
 **Interfaces:**
-- Consumes: `Schema`, `Page`, `PageText`, `OptionKind`, the `notion_*` fields of `Config`, `normalize_notion_id`.
+- Consumes: `Schema`, `Page`, `OptionKind`, the `notion_*` fields of `Config`, `normalize_notion_id`.
 - Produces:
   - `pub fn setup_problems(schema: &Schema, cfg: &Config) -> Vec<String>`, empty when the database fits.
   - `pub fn order_ready(pages: Vec<Page>, cfg: &Config) -> Vec<Page>`: drops a page that is in the trash or whose status or app is not an exact match, then sorts by priority rank, `created_time`, `id`.
   - `pub fn is_trusted(editor: &str, cfg: &Config) -> bool`
-  - `pub fn refusal_of(text: &PageText) -> Option<&'static str>`
 - These are pure rules used behind the `WorkSource` port.
 
 - [ ] **Step 1: Read** `pick_next` in `intake.rs`, `notion/types.rs`, and section 4 of the spec.
@@ -77,16 +76,6 @@ fn pick_orders_by_priority_then_age() {
         .collect();
     assert_eq!(ends, ["04", "03", "02", "05", "01"]);
 }
-
-#[test]
-fn a_synced_reference_is_refused_with_its_code() {
-    for tag in ["<synced_block_reference url=\"u\">", "<synced-block-reference url=\"u\">", "<SYNCED_BLOCK_REFERENCE url=\"u\">"] {
-        let text = PageText { markdown: format!("Intro\n\n\t{tag}\nhidden"), complete: true };
-        assert_eq!(refusal_of(&text), Some("card-synced-content"), "{tag}");
-    }
-    let own = PageText { markdown: "<synced_block url=\"u\">mine</synced_block>".to_string(), complete: true };
-    assert_eq!(refusal_of(&own), None);
-}
 ```
 
 | Test | Assertions |
@@ -95,8 +84,6 @@ fn a_synced_reference_is_refused_with_its_code() {
 | `a_trashed_card_is_skipped` | `in_trash = true` is dropped |
 | `an_empty_priority_property_turns_priorities_off` | with `notion_priority_property = ""` the order is by age only |
 | `trust_ignores_dashes_and_case` | a trusted id written with dashes and capitals matches the plain id; another id does not; an empty list matches nobody |
-| `an_unreadable_card_is_refused_with_its_code` | `complete = false` gives `card-unreadable` |
-| `a_long_card_is_refused_with_its_code` | 60,000 characters of `é` give `None`, 60,001 give `card-too-long` |
 | `setup_problems_name_what_is_missing` | one line each, naming the property or option, for: no `App` property, `Status` of kind `None`, no `Backlog` option, no `rocket` option, no `Priority` property; a complete schema gives an empty list, with `Status` as a select or a status |
 
 - [ ] **Step 3: Run them to see them fail**
@@ -104,12 +91,12 @@ fn a_synced_reference_is_refused_with_its_code() {
 Run: `cargo test -j4 -p factory-engine --lib notion::pick`
 Expected: FAIL to compile, `cannot find function 'order_ready' in this scope`.
 
-- [ ] **Step 4: Implement** the four functions. `refusal_of` checks synced content first, then `complete`, then the length in characters. `App` must be a select; `Priority` must be a select when its name is not empty, and its options are not checked.
+- [ ] **Step 4: Implement** the three functions. `App` must be a select; `Priority` must be a select when its name is not empty, and its options are not checked.
 
 - [ ] **Step 5: Run them to see them pass**
 
 Run: `cargo test -j4 -p factory-engine --lib notion::pick`
-Expected: PASS, 9 passed.
+Expected: PASS, 6 passed.
 
 ---
 
@@ -120,12 +107,12 @@ Expected: PASS, 9 passed.
 - Modify: `crates/factory-engine/src/notion/mod.rs`, `crates/factory-engine/src/lib.rs`
 
 **Interfaces:**
-- Consumes: `WorkSource`, `WorkItem`, `WorkKey::card`, the picking rules, every `NotionClient` call, `follow_ups`, `Driver::{job, job_dir, ledger}`, `fit_body` in `tickets.rs`.
+- Consumes: `WorkSource`, `WorkItem`, `WorkKey::card`, the picking rules, `card_text`, every `NotionClient` call, `follow_ups`, `Driver::{job, job_dir, ledger}`, `fit_body` in `tickets.rs`.
 - Produces: `pub struct NotionSource<'a> { cfg: &'a Config, client: &'a NotionClient }` with `pub fn new(cfg: &'a Config, client: &'a NotionClient) -> NotionSource<'a>`, implementing the `WorkSource` port.
 
 - [ ] **Step 1: Read** `GithubSource` in `intake.rs`, `followups.rs`, `fit_body` in `tickets.rs`, and section 5 and 6 of the spec.
 
-- [ ] **Step 2: Write the failing tests** in `tests/notion_source.rs`. Use `schema_json`, `text_json`, `page_json` and the constants of `tests/common/notion.rs`. The helper `cfg()` gives a config with `intake = true`, the Notion source, `SOURCE`, `rocket` and `EDITOR` as the trusted id.
+- [ ] **Step 2: Write the failing tests** in `tests/notion_source.rs`. Use `schema_json`, `blocks_json`, `page_json` and the constants of `tests/common/notion.rs`. The helper `cfg()` gives a config with `intake = true`, the Notion source, `SOURCE`, `rocket` and `EDITOR` as the trusted id.
 
 ```rust
 #[test]
@@ -134,7 +121,7 @@ fn a_trusted_ready_card_is_picked_with_its_text() {
     let server = FakeNotion::start(vec![
         Reply::json(200, schema_json()),
         Reply::json(200, json!({"results": [card], "has_more": false, "next_cursor": null})),
-        Reply::json(200, text_json("Please.")),
+        Reply::json(200, blocks_json("Please.")),
         Reply::json(200, card.clone()),
     ]);
     let client = NotionClient::with_base(&server.base(), server.secret(), no_sleep);
@@ -149,11 +136,11 @@ fn a_trusted_ready_card_is_picked_with_its_text() {
 
 | Test | Assertions |
 |---|---|
-| `an_untrusted_last_editor_is_skipped` | editor is another id: `None`, and no markdown was read |
+| `an_untrusted_last_editor_is_skipped` | editor is another id: `None`, and no blocks were read |
 | `a_card_edited_during_the_read_is_skipped` | the second page read differs; one case each for title, status, app, editor and `last_edited_time`; each gives `None` |
 | `a_changed_card_does_not_block_the_next_one` | two cards, the first changes during its read: the second is picked |
 | `a_missing_status_option_fails_before_the_claim` | the schema has no `Done`: an error that names `Done`, 1 request |
-| `a_refused_card_carries_its_code` | markdown with a synced reference: `refusal == Some("card-synced-content")` and an empty `body` |
+| `a_refused_card_carries_its_code` | a page with a `synced_block`: `refusal == Some("card-unsupported-content")` and an empty `body` |
 | `claim_sets_the_running_status` | one `PATCH` with `{"properties": {"Status": {"status": {"name": "Building"}}}}` |
 | `a_select_status_is_written_as_a_select` | the schema has `Status` as a select: the body uses `select` |
 | `picked_up_comments_the_job_ids` | comment `factory picked this up as job 001, 002` |
@@ -213,12 +200,12 @@ fn a_merged_card_is_done_with_fixed_comments() {
 
 | Test | Assertions |
 |---|---|
-| `follow_ups_become_backlog_cards` | `one_plan_with_follow_ups`: one `POST /v1/pages` before `PATCH Done`, with app `rocket`, status `Backlog`, no `Priority`, title `SECRET-TITLE other work` and a markdown body that ends with `filed by factory job 001.`; the last comment ends with `1 follow-up added as a new card` and has no `SECRET-TITLE` |
+| `follow_ups_become_backlog_cards` | `one_plan_with_follow_ups`: one `POST /v1/pages` before `PATCH Done`, with app `rocket`, status `Backlog`, no `Priority`, title `SECRET-TITLE other work` and a body that ends with `filed by factory job 001.`; the last comment ends with `1 follow-up added as a new card` and has no `SECRET-TITLE` |
 | `a_failed_follow_up_still_sets_done` | the page reply is 503: `PATCH Done` is sent, the comment ends with `follow-ups not fully added, see the spec of job 001`, and the job's ledger names the failure |
 | `a_card_job_never_writes_to_github` | after the pass, `tickets_step`, `waiver_tickets_step` and `minor_tickets_step` leave `tracker.calls()` without `create`, `comment`, `close` or `edit_labels` |
 | `a_card_commit_has_no_fixes_line` | the merge commit message on `main` has `Factory-Job: 001` and neither `Fixes:` nor `Relates to:` |
 | `a_later_plan_of_a_card_series_keeps_the_marker` | `two_plans`: both jobs have `intake_card`, and the comment names `001, 002` |
-| `a_refused_card_starts_no_agent` | synced content: `PATCH Building`, `PATCH Needs attention`, comment `reason: card-synced-content`, no drafter run |
+| `a_refused_card_starts_no_agent` | a `synced_block`: `PATCH Building`, `PATCH Needs attention`, comment `reason: card-unsupported-content`, no drafter run |
 | `the_drafter_spec_holds_no_token` | `format!("{:?}", drafter_specs[0])` has no `topsecret`, and no file under the state folder contains it |
 | `a_failure_after_the_claim_leaves_the_card_building` | the pick-up comment gets 503: the pass is an error and no later `PATCH` was sent |
 
