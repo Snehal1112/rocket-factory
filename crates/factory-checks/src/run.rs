@@ -284,6 +284,8 @@ mod tests {
             unplanned: Vec::new(),
             gates: Default::default(),
             fail_on_output: Default::default(),
+            changed: Vec::new(),
+            gate_paths: Default::default(),
         }
     }
 

@@ -242,6 +242,17 @@ The builder runs only per-crate cargo commands (`cargo check -j4 -p <crate>`), n
 
 A `[[checks]]` rule can also list `format` and `lint` commands, planned after `commands` with the same templating. After each checks run, the job gets a `format` and a `lint` entry in its reviews: `pass` when every command of that gate passed, else `changes`. A gate with no command has no entry, and a new round clears both. `factory status` shows them next to the reviewers, for example `code:pass format:pass lint:pass security:pass`. A failed gate command is a failed check as before.
 
+In the gate record the `format` and `lint` lines also say what the gate left out. A code path is not covered by a gate when no command of that gate was planned for it. Doc files and `unchecked_paths` never count.
+
+| Commands of the gate | Uncovered paths | Gate line |
+|---|---|---|
+| none | any | `skipped`, `no <gate> command` |
+| all passed | none | `pass`, the commands |
+| all passed | some | `note`, `<commands>; not covered: a, b (+N more)` |
+| one failed | any | `fail`, the commands |
+
+The `note` is only in the gate record. The `format` and `lint` entries in the job's reviews do not change, so a partly covered gate parks nothing.
+
 ### No-check and no-test gates
 
 - `no-checks`: a changed code path that no `[[checks]]` rule matches parks the job before the reviewer runs, even when other paths of the diff did run a check. The reason reads `no check covers N changed code paths: a, b (+k more)`. A path counts as covered only when a command was planned for it: a rule that matches but plans nothing (a `{crate}` rule for a path with no owning crate, or a `{dependents}` rule with no dependents under the cap) leaves the path uncovered, and the reason marks it `path (a rule matches but planned no command)`. A path is exempt when it matches `unchecked_paths`. The rust preset covers the root `Cargo.toml` and `Cargo.lock` with `cargo check -j4`. With no `code_paths` setting, a path ending in `.md` or under `docs/**` or `.claude/**` is not code, so a diff of only such paths is not parked. When `code_paths` is set, only the paths it matches count as code. A risky diff is gated too: it parks as `no-checks` before `decide()` can end it as `risky-diff`, and the park carries the review and risk parts. With no config, or a broken one, every path counts as code.

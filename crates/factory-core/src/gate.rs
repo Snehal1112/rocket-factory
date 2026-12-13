@@ -1,4 +1,6 @@
 //! Pure helpers for the no-checks and no-tests gates.
+use std::collections::BTreeSet;
+
 use crate::config::Config;
 use crate::risk::{glob_match, is_doc_path, normalize};
 
@@ -76,6 +78,20 @@ pub fn uncovered_code_paths(paths: &[String], config: &Config) -> Vec<String> {
     uncovered_paths(paths, config, &[])
         .into_iter()
         .map(|u| u.path)
+        .collect()
+}
+
+/// The code paths a gate did not cover: not in `covered` and not exempt by `unchecked_paths`.
+/// `None` for `covered` means the gate covered nothing.
+pub fn gate_uncovered(
+    paths: &[String],
+    covered: Option<&BTreeSet<String>>,
+    config: &Config,
+) -> Vec<String> {
+    code_paths_of(paths, config)
+        .into_iter()
+        .filter(|p| !matches_any(&config.unchecked_paths, &[], p))
+        .filter(|p| covered.is_none_or(|c| !c.contains(p)))
         .collect()
 }
 
@@ -422,6 +438,22 @@ mod tests {
 
     fn strings(p: &[&str]) -> Vec<String> {
         p.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn docs_and_unchecked_paths_are_not_uncovered() {
+        let mut c = cfg();
+        c.unchecked_paths = vec!["LICENSE".into()];
+        let paths = strings(&["docs/a.md", "LICENSE", "src/a.rs", "src/b.rs"]);
+        let covered: BTreeSet<String> = ["src/b.rs".to_string()].into();
+        assert_eq!(
+            gate_uncovered(&paths, Some(&covered), &c),
+            strings(&["src/a.rs"])
+        );
+        assert_eq!(
+            gate_uncovered(&paths, None, &c),
+            strings(&["src/a.rs", "src/b.rs"])
+        );
     }
 
     #[test]

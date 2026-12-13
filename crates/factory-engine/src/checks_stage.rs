@@ -6,7 +6,8 @@ use factory_checks::{
 use factory_core::{
     added_test_files, code_paths_of,
     gate_record::{GateKey, GateResult},
-    uncovered_paths, write_atomic, ChecksPass, Config, ParkKind, ParkPart, ReviewState, Stage,
+    gate_uncovered, uncovered_paths, write_atomic, ChecksPass, Config, ParkKind, ParkPart,
+    ReviewState, Stage,
 };
 
 use crate::decide::fix_rounds_used;
@@ -208,17 +209,25 @@ impl Engine<'_> {
                 lines.push((key, GateResult::Skipped, format!("no {name} command")));
                 continue;
             }
-            let result = if results.iter().all(|r| r.passed) {
-                GateResult::Pass
-            } else {
-                GateResult::Fail
-            };
             // Commands go through `redact_command`, as in the log.
             let commands: Vec<String> = results
                 .iter()
                 .map(|r| factory_telemetry::redact_command(&r.command))
                 .collect();
-            lines.push((key, result, commands.join(", ")));
+            let mut detail = commands.join(", ");
+            let result = if !results.iter().all(|r| r.passed) {
+                GateResult::Fail
+            } else {
+                let uncovered =
+                    gate_uncovered(&plan.changed, plan.gate_paths.get(name), &self.config);
+                if uncovered.is_empty() {
+                    GateResult::Pass
+                } else {
+                    detail.push_str(&format!("; not covered: {}", capped_list(&uncovered)));
+                    GateResult::Note
+                }
+            };
+            lines.push((key, result, detail));
         }
         let total = report.results.len();
         let passed = report.results.iter().filter(|r| r.passed).count();

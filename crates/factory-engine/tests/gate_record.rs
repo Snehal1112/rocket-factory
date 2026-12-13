@@ -2,7 +2,7 @@ mod common;
 
 use common::{scripted, Effect, Fixture, ScriptedRunner};
 use factory_core::gate_record::{read, GateKey, GateResult, GATES_FILE};
-use factory_core::{ParkKind, ParkRecord};
+use factory_core::{CheckRule, ParkKind, ParkRecord};
 use factory_engine::{park_with_parts, StageOutcome};
 
 /// A builder that writes each file with the given body and leaves it uncommitted.
@@ -463,6 +463,85 @@ fn uncovered_code_writes_no_tests_note() {
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert_eq!(lines[0].result, GateResult::Note);
     assert!(lines[0].detail.contains("a.txt"), "{:?}", lines[0]);
+}
+
+/// A fixture with two changed crates and one rule per gate command list.
+fn two_crates(format: &[&str], lint: &[&str], lint_glob: &str) -> Fixture {
+    let mut fx = Fixture::new();
+    fx.config.gate_record = true;
+    let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    fx.config.checks = vec![
+        CheckRule {
+            paths: vec!["crates/*/**".into()],
+            commands: vec!["true".into()],
+            format: own(format),
+            ..CheckRule::default()
+        },
+        CheckRule {
+            paths: vec![lint_glob.into()],
+            lint: own(lint),
+            ..CheckRule::default()
+        },
+    ];
+    fx
+}
+
+/// Builds the two crate files and runs the checks stage.
+fn run_two_crates(fx: &Fixture) -> StageOutcome {
+    let effect: Effect = Box::new(|spec| {
+        for name in ["crates/a/src/lib.rs", "crates/b/src/lib.rs"] {
+            let path = spec.cwd.join(name);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, "x\n").expect("write file");
+        }
+        "done".to_string()
+    });
+    let runner: ScriptedRunner = scripted(vec![effect]);
+    fx.engine(&runner).build_stage().expect("build");
+    fx.engine(&runner).checks_stage().expect("checks")
+}
+
+#[test]
+fn a_partly_linted_change_gives_a_note() {
+    let fx = two_crates(&[], &["echo lint"], "crates/a/**");
+    let out = run_two_crates(&fx);
+    assert!(!matches!(out, StageOutcome::NeedsHuman(_)), "{out:?}");
+    let lint = lines_of(&fx, GateKey::Lint);
+    assert_eq!(lint.len(), 1, "{lint:?}");
+    assert_eq!(lint[0].result, GateResult::Note);
+    assert!(
+        lint[0]
+            .detail
+            .ends_with("; not covered: crates/b/src/lib.rs"),
+        "{:?}",
+        lint[0]
+    );
+    let job = fx.job();
+    assert_eq!(
+        job.reviews.get("lint"),
+        Some(&factory_core::ReviewState::Pass)
+    );
+}
+
+#[test]
+fn full_coverage_stays_pass_and_no_command_stays_skipped() {
+    let fx = two_crates(&["echo fmt"], &[], "crates/a/**");
+    run_two_crates(&fx);
+    let format = lines_of(&fx, GateKey::Format);
+    assert_eq!(format[0].result, GateResult::Pass);
+    assert_eq!(format[0].detail, "echo fmt");
+    let lint = lines_of(&fx, GateKey::Lint);
+    assert_eq!(lint[0].result, GateResult::Skipped);
+    assert_eq!(lint[0].detail, "no lint command");
+}
+
+#[test]
+fn a_failed_lint_stays_fail_when_paths_are_uncovered() {
+    let fx = two_crates(&[], &["false"], "crates/a/**");
+    run_two_crates(&fx);
+    let lint = lines_of(&fx, GateKey::Lint);
+    assert_eq!(lint[0].result, GateResult::Fail);
+    assert!(!lint[0].detail.contains("not covered"), "{:?}", lint[0]);
 }
 
 #[test]
