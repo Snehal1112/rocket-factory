@@ -466,7 +466,7 @@ factory approve 028 --override "flaky network test"
 factory approve 028 --override "flaky network test" --waive "reviewed by hand"
 ```
 
-A plain approve of a job that stopped on failed checks is refused, and the text names `rework` and `--override`. A job that stopped on a failed setup (`setup-failed`) or because the builder changed a protected file (`builder-tampered`) cannot be approved at all, because its latest work was never committed: use `retry`, `rework` or `cancel`. `--override` on any other job is refused. The ledger line is `approved by the user, checks failed: <reason>`, and the gate record marks the approve as `waived` by `user`.
+A plain approve of a job that stopped on failed checks is refused, and the text names `rework` and `--override`. A job that stopped on a failed setup (`setup-failed`) or because the builder changed a protected file (`builder-tampered`) cannot be approved at all, because its latest work was never committed: use `retry`, `rework` or `cancel`. `--override` on any other job is refused. The ledger line is `approved by the user, checks failed: <reason>`, and the gate record marks the approve as `waived` by `user` with the same text.
 
 A plain approve of a job whose last review asked for changes is refused. `--waive` is the way to merge it anyway. It writes a ledger line, an `operator.approve` event and an entry in `waivers.json` in the job folder, and after the merge it files one ticket for each waived blocker, whether or not `tickets_on_merge` is set. A ticket that cannot be filed never changes the merge result; `factory tickets <id>` retries it. The dashboard asks for the reason in a dialog when you press Approve on such a job.
 

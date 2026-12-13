@@ -114,6 +114,27 @@ fn parked_as(kind: &str, resume: factory_core::ResumeAt) -> Fixture {
 }
 
 #[test]
+fn a_failed_setup_or_a_tampered_builder_is_never_approved() {
+    for kind in ["setup-failed", "builder-tampered"] {
+        let fx = parked_as(kind, factory_core::ResumeAt::Build);
+        let tip = fx.main_tip();
+        for flags in [
+            &[][..],
+            &["--without-review"],
+            &["--waive", "x"],
+            &["--override", "x"],
+        ] {
+            let mut args = vec!["approve", "1"];
+            args.extend_from_slice(flags);
+            let text = refusal(fx.run(&args));
+            assert!(text.contains("rework"), "{kind} {flags:?}: {text}");
+            assert_eq!(job(&fx).stage, factory_core::Stage::NeedsHuman, "{kind}");
+            assert_eq!(fx.main_tip(), tip, "{kind}");
+        }
+    }
+}
+
+#[test]
 fn plain_rework_is_allowed_on_machine_and_stopped_parks() {
     for kind in ["machine-waiting", "builder-stopped"] {
         let fx = parked_as(kind, factory_core::ResumeAt::Build);

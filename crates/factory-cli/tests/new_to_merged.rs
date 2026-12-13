@@ -1098,6 +1098,70 @@ fn an_empty_or_long_override_reason_is_refused() -> TestResult {
     Ok(())
 }
 
+/// The `approve` and `review` lines of every job folder after an approve.
+fn approve_and_review_lines(
+    sc: &Scenario,
+) -> Result<Vec<factory_core::gate_record::GateLine>, Box<dyn std::error::Error>> {
+    use factory_core::gate_record::{read, GateKey};
+    let mut lines = Vec::new();
+    for entry in std::fs::read_dir(sc.root.join(".superpowers/sdd"))?.flatten() {
+        lines.extend(read(&entry.path()));
+    }
+    lines.retain(|l| matches!(l.gate, GateKey::Approve | GateKey::Review));
+    Ok(lines)
+}
+
+#[test]
+fn an_override_writes_the_gate_lines() -> TestResult {
+    use factory_core::gate_record::{ApprovedBy, GateKey, GateResult};
+    let sc = checks_failed_config("gate_record = true")?;
+    sc.run(&["approve", "1", "--override", "flaky test"])?;
+    let lines = approve_and_review_lines(&sc)?;
+    let approve = lines
+        .iter()
+        .find(|l| l.gate == GateKey::Approve && l.result == GateResult::Waived)
+        .expect("waived approve");
+    assert_eq!(approve.by, Some(ApprovedBy::User));
+    assert_eq!(
+        approve.detail,
+        "approved by the user, checks failed: flaky test"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.gate == GateKey::Review && l.result == GateResult::Skipped),
+        "{lines:?}"
+    );
+
+    let sc = Scenario::new(
+        "fix_rounds = 1\nrisky_fix_rounds = 1\ngate_record = true",
+        vec![
+            build(vec![("secrets/token.txt", "x\n")], 1_000),
+            review(CHANGES),
+            build(vec![("secrets/token.txt", "y\n"), ("bad.flag", "x\n")], 400),
+        ],
+    )?;
+    sc.start(&sc.plan_b, false)?;
+    sc.run(&["approve", "1", "--override", "a", "--waive", "b"])?;
+    let lines = approve_and_review_lines(&sc)?;
+    let approve = lines
+        .iter()
+        .find(|l| l.gate == GateKey::Approve && l.result == GateResult::Waived)
+        .expect("waived approve");
+    assert_eq!(approve.by, Some(ApprovedBy::User));
+    assert_eq!(
+        approve.detail,
+        "approved by the user, checks failed, waived 1 blockers: a"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.gate == GateKey::Review && l.result == GateResult::Skipped),
+        "{lines:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn the_rule_holds_with_the_gate_record_off() -> TestResult {
     let sc = checks_failed_config("gate_record = false")?;

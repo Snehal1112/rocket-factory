@@ -1064,6 +1064,24 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_setup_or_a_tampered_builder_is_never_queued_for_approve() {
+        for kind in ["setup-failed", "builder-tampered"] {
+            let f = fx();
+            parked(&f, "needs-human", &format!(r#""park_kind":"{kind}""#));
+            for body in [
+                &b"{}"[..],
+                br#"{"without_review":true}"#,
+                br#"{"waive_reason":"x"}"#,
+                br#"{"override_reason":"x"}"#,
+            ] {
+                let r = post(&f, "/projects/good/jobs/1/approve", body);
+                assert_eq!(code(&r), (409, "conflict".to_string()), "{kind} {}", r.body);
+            }
+            assert_eq!(queued(&f), 0, "{kind}");
+        }
+    }
+
+    #[test]
     fn a_second_override_request_is_refused() {
         let f = fx();
         parked(&f, "needs-human", CHECKS_FAILED);

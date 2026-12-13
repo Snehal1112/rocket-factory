@@ -1010,8 +1010,15 @@ fn checks_failing_after_an_automatic_sync_write_checks_fail() {
 #[test]
 fn an_override_does_not_cover_a_new_head() {
     let fx = failing_check_fixture();
-    common::commit_file(&fx.main, "docs/other.txt", "main\n");
-    factory_engine::merge_stage(&fx.driver, &fx.id).expect("merge");
+    let tip = common::commit_file(&fx.main, "docs/other.txt", "main\n");
+    let merged = factory_engine::merge_stage(&fx.driver, &fx.id).expect("merge");
+    assert!(
+        matches!(merged, factory_engine::MergeResult::Parked(_)),
+        "{merged:?}"
+    );
+    let main = git2::Repository::open(&fx.main).expect("open main");
+    let now = main.head().expect("head").peel_to_commit().expect("commit");
+    assert_eq!(now.id().to_string(), tip);
     let job = fx.driver.job(&fx.id).expect("job");
     let refusal = job
         .approve_refusal(factory_core::ApproveFlags::default())

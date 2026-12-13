@@ -861,9 +861,12 @@ fn approve(
     let gate = match (override_reason, waived) {
         (Some(why), Some((_, count))) => (
             GateResult::Waived,
-            format!("checks failed, waived {count} blockers: {why}"),
+            format!("approved by the user, checks failed, waived {count} blockers: {why}"),
         ),
-        (Some(why), None) => (GateResult::Waived, format!("checks failed: {why}")),
+        (Some(why), None) => (
+            GateResult::Waived,
+            format!("approved by the user, checks failed: {why}"),
+        ),
         (None, Some((reason, count))) => {
             (GateResult::Waived, format!("{reason}, {count} blockers"))
         }
