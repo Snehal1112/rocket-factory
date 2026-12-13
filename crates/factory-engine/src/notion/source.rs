@@ -107,6 +107,7 @@ impl<'a> NotionSource<'a> {
                 choice(&self.cfg.notion_app_property),
                 page.last_edited_by.clone(),
                 page.last_edited_time.clone(),
+                page.in_trash,
             )
         };
         if seen(card) != seen(&again) {

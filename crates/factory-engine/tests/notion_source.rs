@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use common::intake::{
-    drafted, one_plan, one_plan_with_follow_ups, two_plans, IntakeRunner, Script,
+    drafted, one_plan, one_plan_with_follow_ups, one_plan_with_two_follow_ups, two_plans,
+    IntakeRunner, Script,
 };
 use common::notion::{
     blocks_json, no_sleep, page_json, schema_json, FakeNotion, Reply, Seen, EDITOR, OTHER, PAGE,
@@ -126,15 +127,30 @@ fn an_untrusted_last_editor_is_skipped() {
 }
 
 #[test]
+fn a_query_result_that_does_not_match_is_not_read() {
+    let other_status = page_json(PAGE, "Add a button", "Ready for review", "rocket", EDITOR);
+    let other_app = page_json(OTHER, "Add a button", "Ready", "rocketvault", EDITOR);
+    let (item, seen) = pick(vec![
+        Reply::json(200, schema_json()),
+        list(vec![other_status, other_app]),
+    ]);
+    assert_eq!(item, None);
+    assert_eq!(seen.len(), 2, "no blocks were read");
+}
+
+#[test]
 fn a_card_edited_during_the_read_is_skipped() {
     let mut later = ready(PAGE);
     later["last_edited_time"] = json!("2026-12-01T10:05:00.000Z");
+    let mut trashed = ready(PAGE);
+    trashed["in_trash"] = json!(true);
     let changed = [
         page_json(PAGE, "Add two buttons", "Ready", "rocket", EDITOR),
         page_json(PAGE, "Add a button", "Backlog", "rocket", EDITOR),
         page_json(PAGE, "Add a button", "Ready", "rocketvault", EDITOR),
         page_json(PAGE, "Add a button", "Ready", "rocket", STRANGER),
         later,
+        trashed,
     ];
     for again in changed {
         let (item, seen) = pick(vec![
@@ -407,7 +423,13 @@ fn follow_ups_become_backlog_cards() {
         .iter()
         .filter_map(|item| item["text"]["content"].as_str())
         .collect();
-    assert!(body.ends_with("filed by factory job 001."), "{body}");
+    assert!(
+        body.contains("SECRET-TITLE other work. More detail."),
+        "{body}"
+    );
+    let footer =
+        format!("\n\nLeft over from https://www.notion.so/{PAGE}, filed by factory job 001.");
+    assert!(body.ends_with(&footer), "{body}");
     let seen = run.server.seen();
     let last = comment_of(seen.last().expect("a comment"));
     assert!(last.ends_with("1 follow-up added as a new card"), "{last}");
@@ -415,9 +437,28 @@ fn follow_ups_become_backlog_cards() {
 }
 
 #[test]
-fn a_failed_follow_up_still_sets_ok() {
+fn each_follow_up_becomes_its_own_card() {
+    // Claim, pick-up comment, two follow-up cards, done status, merged comment.
     let run = notion_pass(
-        one_plan_with_follow_ups,
+        one_plan_with_two_follow_ups,
+        vec![ok(), ok(), ok(), ok(), ok(), ok()],
+    );
+    assert_eq!(
+        writes(&run.server)[2..],
+        [
+            "POST SECRET-TITLE other work",
+            "POST Second work",
+            "PATCH Done",
+            "POST merged as job 001\n2 follow-ups added as new cards",
+        ]
+    );
+}
+
+#[test]
+fn a_failed_follow_up_still_sets_done() {
+    // The first of two cards fails, so the second is not sent.
+    let run = notion_pass(
+        one_plan_with_two_follow_ups,
         vec![
             ok(),
             ok(),
@@ -427,8 +468,9 @@ fn a_failed_follow_up_still_sets_ok() {
         ],
     );
     assert_eq!(
-        writes(&run.server)[3..],
+        writes(&run.server)[2..],
         [
+            "POST SECRET-TITLE other work",
             "PATCH Done",
             "POST merged as job 001\nfollow-ups not fully added, see the spec of job 001",
         ]

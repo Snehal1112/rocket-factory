@@ -84,6 +84,13 @@ pub fn one_plan_with_follow_ups(draft: &Path) {
     std::fs::write(draft.join("plan-01-a.md"), plan(1, "none")).expect("plan");
 }
 
+/// A draft of one plan with two follow-ups in the spec.
+pub fn one_plan_with_two_follow_ups(draft: &Path) {
+    one_plan_with_follow_ups(draft);
+    let spec = SPEC_WITH_FOLLOW_UPS.replace("More detail.\n", "More detail.\n- Second work.\n");
+    std::fs::write(draft.join("spec.md"), spec).expect("spec");
+}
+
 /// A draft of two plans with a follow-up in the spec.
 pub fn two_plans_with_follow_ups(draft: &Path) {
     std::fs::write(draft.join("spec.md"), SPEC_WITH_FOLLOW_UPS).expect("spec");
