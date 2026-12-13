@@ -153,11 +153,36 @@ impl NotionClient {
 
     /// The direct children of a page or block, at most `limit` of them and one more.
     pub fn children(&self, block_id: &str, limit: usize) -> Result<Vec<Value>, NotionError> {
+        let mut any = usize::MAX;
+        self.children_within(block_id, limit, &mut any)?
+            .ok_or(NotionError::Reply("next_cursor"))
+    }
+
+    /// Like `children`, but takes one from `requests_left` for each request. `None` means the
+    /// list needs more requests than are left.
+    pub(crate) fn children_within(
+        &self,
+        block_id: &str,
+        limit: usize,
+        requests_left: &mut usize,
+    ) -> Result<Option<Vec<Value>>, NotionError> {
         let path = format!("/v1/blocks/{}/children?page_size=100", id(block_id)?);
-        self.list(limit, |cursor| match cursor {
-            Some(cursor) => self.get(&format!("{path}&start_cursor={}", encode(cursor))),
-            None => self.get(&path),
-        })
+        let mut spent = false;
+        let found = self.list(limit, |cursor| {
+            let Some(left) = requests_left.checked_sub(1) else {
+                spent = true;
+                return Err(NotionError::Reply("next_cursor"));
+            };
+            *requests_left = left;
+            match cursor {
+                Some(cursor) => self.get(&format!("{path}&start_cursor={}", encode(cursor))),
+                None => self.get(&path),
+            }
+        });
+        if spent {
+            return Ok(None);
+        }
+        found.map(Some)
     }
 
     /// Sets one select or status property of a page.

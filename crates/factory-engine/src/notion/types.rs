@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use factory_core::ids::normalize_notion_id;
 use serde_json::{Map, Value};
 
+use super::blocks::item_text;
 use super::NotionError;
 
 /// The property types that hold one option of a list.
@@ -175,40 +176,4 @@ fn title_text(items: &[Value]) -> String {
         .iter()
         .map(|item| item_text(item).unwrap_or_else(|| "[unsupported]".to_string()))
         .collect()
-}
-
-/// The text of one rich text item, or `None` when it is not on the list. `plain_text` is never
-/// read, because for a mention it holds the title of the linked page.
-fn item_text(item: &Value) -> Option<String> {
-    let kind = item.get("type")?.as_str()?;
-    let body = item.get(kind)?;
-    match kind {
-        "text" => {
-            let content = body.get("content")?.as_str()?;
-            Some(match body.pointer("/link/url").and_then(Value::as_str) {
-                Some(url) => format!("{content} ({url})"),
-                None => content.to_string(),
-            })
-        }
-        "equation" => Some(body.get("expression")?.as_str()?.to_string()),
-        "mention" => mention_text(body),
-        _ => None,
-    }
-}
-
-fn mention_text(mention: &Value) -> Option<String> {
-    let fixed = match mention.get("type")?.as_str()? {
-        "date" => {
-            let start = mention.pointer("/date/start")?.as_str()?;
-            return Some(match mention.pointer("/date/end").and_then(Value::as_str) {
-                Some(end) => format!("{start} to {end}"),
-                None => start.to_string(),
-            });
-        }
-        "user" => "[person]",
-        "page" | "database" => "[linked page]",
-        "link_preview" => "[link]",
-        _ => return None,
-    };
-    Some(fixed.to_string())
 }
