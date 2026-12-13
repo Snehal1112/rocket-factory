@@ -689,6 +689,40 @@ fn changes_then_approve_writes_review_fail_then_pass() {
     assert_eq!(reviews[1].round, reviews[0].round + 1, "{reviews:?}");
 }
 
+#[test]
+fn the_review_gate_counts_the_whole_job() {
+    let mut fx = with_rule(recording_fixture(true), &["test -f ok.txt"], &[]);
+    fx.config.require_tests = false;
+    let runner: ScriptedRunner = scripted(vec![
+        write_effect(vec![("a.txt", "x\n")]),
+        write_effect(vec![("ok.txt", "ok\n")]),
+    ]);
+    fx.engine(&runner).build_stage().expect("build 1");
+    let out = fx.engine(&runner).checks_stage().expect("checks 1");
+    assert_eq!(out, StageOutcome::Advanced(factory_core::Stage::Build));
+    fx.engine(&runner).build_stage().expect("build 2");
+    fx.engine(&runner).checks_stage().expect("checks 2");
+    let approver = scripted(vec![reply("ok\nVERDICT: APPROVE")]);
+    fx.engine(&approver).review_stage().expect("review");
+    let cap = lines_of(&fx, GateKey::DiffCap)
+        .pop()
+        .expect("diff-cap line");
+    let lines: &str = cap.detail.split(' ').next().expect("number");
+    let review = lines_of(&fx, GateKey::Review)
+        .into_iter()
+        .find(|l| l.result == GateResult::Pass)
+        .expect("review pass");
+    assert!(
+        review
+            .detail
+            .contains(&format!("all {lines} lines reviewed")),
+        "{} / {}",
+        review.detail,
+        cap.detail
+    );
+    assert_eq!(cap.round, review.round);
+}
+
 /// Builds the files and passes the checks, and gives the job the code and security roles.
 fn two_role_fixture(files: &[&'static str], risk_paths: &[&str]) -> Fixture {
     let mut fx = Fixture::new();

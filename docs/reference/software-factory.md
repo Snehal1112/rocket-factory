@@ -281,6 +281,8 @@ Auto-merge needs all of: no check failure, the latest reviewer verdict is exactl
 
 Fix rounds are counted since the last rework, at most `fix_rounds` (default 2).
 
+A review starts at the last commit every reviewer judged (`reviewed_head` on the board job), so a round with failed checks or a failed sync is part of the next review. When no commit was judged, or it is no longer an ancestor of the head, the review covers the whole job from the merge base. A requested whole-branch sync and a re-cut branch clear the field. The ledger names the range with `review range round <n>: <from>..<to>`.
+
 The merge step itself can park too: `nothing to merge, head already in <main>`, `merge conflict in <paths>` and `merge refused: <reason>`. A crash after the merge commit is found on the next run, because the base branch already holds the head, and the job is finished as merged. A cancel or a lost lease during the message build stops before the git merge.
 
 Risky means the diff touches any `risk_paths` entry. The list comes from the project's config or its preset. The rust preset marks `**/Cargo.toml`, `**/Cargo.lock`, `build.rs` files, any path with `auth`, `secret` or `credential` in it, `.github/**`, `**/.cargo/**` and `**/rust-toolchain*`. Rocket's own config adds its trust gate, persistence formats, `src-tauri/`, `DomainEvent`, `package.json`, `tauri.conf.json`, CSP and the harness hooks. A missing or broken config makes every diff risky.
@@ -424,7 +426,7 @@ The 18 gates, in card order, with their stage group:
 
 `spec-check`, `spec-review` and `series` run once per job. Every other gate runs once per round. The `builder` line comes before the diff cap check, so a `diff-too-large` park still shows the builder as passed. A checks run writes `format` and `lint` before `checks`, so a park on failed checks stops at `checks`. The `decision warnings` count in the `spec-check` detail is 0 for an intake spec, which gets no decision warning.
 
-The `detail` of the `review` line names each role with its verdict, for example `code APPROVE`. A role whose run failed reads `<role> did not finish`, and a role whose reply held no verdict reads `<role> gave no verdict`.
+The `detail` of the `review` line names each role with its verdict, for example `code APPROVE`. A role whose run failed reads `<role> did not finish`, and a role whose reply held no verdict reads `<role> gave no verdict`. When every role gave a verdict, the detail adds the coverage before the file name, for example `code APPROVE, security APPROVE, all 1245 lines reviewed, review-code-r2.md`. The number is the changed lines of the whole job, the same number the `diff-cap` line shows.
 
 A park writes a fail line for the gate that follows from its kind. The `series-waiting` park writes `waiting` instead of `fail`. `review-failed` and `changes-remain` write none, because the review loop already wrote the review line. A park of kind `other` uses the stage the job was in: build gives `builder`, review gives `review`, approve gives `merge`, and any other stage gives no line. A park that offers `factory approve` also writes an `approve: waiting` line.
 

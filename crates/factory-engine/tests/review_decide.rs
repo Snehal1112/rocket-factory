@@ -779,6 +779,7 @@ fn round_two_still_carries_review_focus() {
         plan_outline: String::new(),
         no_tests: false,
         no_change: false,
+        wider: false,
     };
     let prompt = direct_prompt(2, &extra);
     assert!(prompt.contains("Check the lease handling."), "{prompt}");
@@ -804,6 +805,7 @@ fn rereview_uses_the_latest_review_file() {
         plan_outline: String::new(),
         no_tests: false,
         no_change: false,
+        wider: false,
     };
     let prompt = direct_prompt_with(3, &extra, &["review-code-r1.md"]);
     assert!(prompt.contains("scoped re-review"), "{prompt}");
@@ -1527,6 +1529,64 @@ fn two_failed_rounds_after_a_review_are_both_reviewed() {
         assert!(names.contains(f), "{names}");
     }
     assert!(!names.contains("a.txt"), "{names}");
+}
+
+#[test]
+fn the_ledger_names_the_review_range() {
+    let fx = Fixture::new();
+    build_and_pass_checks(&fx, &["a.txt"]);
+    let h1 = head_of(&fx);
+    review_and_apply(&fx, TWO_BLOCKERS);
+    build_checks_round(&fx, "b.txt");
+    let h2 = head_of(&fx);
+    review_and_apply(&fx, "ok\nVERDICT: APPROVE");
+    let ledger = ledger_of(&fx);
+    let range = format!("Ruling: review range round 2: {}..{}", &h1[..7], &h2[..7]);
+    assert!(ledger.lines().any(|l| l == range), "{ledger}");
+    assert!(
+        ledger
+            .lines()
+            .any(|l| l == "Ruling: review round 2 (review) verdict Approve, 0 blockers"),
+        "{ledger}"
+    );
+}
+
+#[test]
+fn a_wider_review_asks_for_every_change() {
+    let mut fx = Fixture::new();
+    fx.config.fix_rounds = 4;
+    build_and_pass_checks(&fx, &["a.txt"]);
+    review_and_apply(&fx, TWO_BLOCKERS);
+    fx.config.checks = failing_check();
+    build_checks_round(&fx, "b.txt");
+    fx.config.checks = passing_check();
+    build_checks_round(&fx, "c.txt");
+    let prompt = review_and_apply(&fx, "ok\nVERDICT: APPROVE");
+    assert!(
+        prompt.starts_with("Review the changes since the last review for the job."),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains(
+            "The diff holds every change since the last review, not only the last fix. Inspect all of it."
+        ),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("Inspect the fix diff only."), "{prompt}");
+}
+
+#[test]
+fn a_plain_fix_review_keeps_its_prompt() {
+    let fx = Fixture::new();
+    build_and_pass_checks(&fx, &["a.txt"]);
+    review_and_apply(&fx, TWO_BLOCKERS);
+    build_checks_round(&fx, "b.txt");
+    let prompt = review_and_apply(&fx, "ok\nVERDICT: APPROVE");
+    assert!(
+        prompt.starts_with("Review this round's diff for the job."),
+        "{prompt}"
+    );
+    assert!(prompt.contains("Inspect the fix diff only."), "{prompt}");
 }
 
 #[test]

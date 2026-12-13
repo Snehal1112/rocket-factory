@@ -9,7 +9,7 @@ use factory_core::{
 use factory_git::GitError;
 
 use crate::decide::{decide, risk_summary, DecideInput, Decision};
-use crate::ports::{git_err, io_err, JobView};
+use crate::ports::{git_err, io_err, short_sha, JobView};
 use crate::specs::{ReviewerExtra, SECURITY_AGENT};
 use crate::tasks::{plan_outline, review_focus};
 use crate::{Engine, EngineError, StageOutcome};
@@ -76,6 +76,11 @@ impl Engine<'_> {
         } else {
             self.review_start(&job, &whole_base, &head)?
         };
+        // A range that starts before the previous round's head holds rounds no reviewer judged.
+        let wider = run_kind == ReviewRun::Round
+            && job.round > 1
+            && !no_change
+            && job.prev_head.as_deref() != Some(round_base.as_str());
         // The file names carry both short shas, so the round diff and the whole diff never overwrite each other.
         let round_diff = self
             .repo
@@ -98,6 +103,7 @@ impl Engine<'_> {
             plan_outline: plan_outline(&plan),
             no_tests,
             no_change,
+            wider,
         };
         let risk = self.risk(&paths);
         let class = risk.class;
@@ -279,7 +285,11 @@ impl Engine<'_> {
         };
         std::fs::write(&review_path, &text).map_err(io_err)?;
         let blockers = open_blockers(&text).len() as u32;
-        let (review_result, review_detail) = review_line(&parts, &skipped, blockers, &file);
+        // A review that counted covers the whole job, so the gate says how much it read.
+        let counted = !verdicts.contains(&Verdict::Missing);
+        let covered = counted.then(|| whole.changed_lines());
+        let (review_result, review_detail) =
+            review_line(&parts, &skipped, blockers, covered, &file);
         self.gate(GateKey::Review, review_result, &review_detail);
         let source = match run_kind {
             ReviewRun::Round => job.fix_source.clone().unwrap_or_else(|| "build".into()),
@@ -298,8 +308,6 @@ impl Engine<'_> {
             file,
             source: source.clone(),
         };
-        // A review counts only when every role that ran gave a verdict.
-        let counted = !verdicts.contains(&Verdict::Missing);
         self.update(|j| {
             j.last_review = Some(last.clone());
             if counted {
@@ -310,6 +318,13 @@ impl Engine<'_> {
         self.ruling(&format!(
             "{label} round {} ({source}) verdict {verdict:?}, {blockers} blockers",
             job.round
+        ))?;
+        // The range has its own line, because the park card parses the end of the review line.
+        self.ruling(&format!(
+            "review range round {}: {}..{}",
+            job.round,
+            short_sha(&round_base),
+            short_sha(&head)
         ))?;
 
         let checks_ok = self.latest_checks_ok()?;
@@ -533,11 +548,13 @@ fn risk_line(risky: bool, paths: &[String], cleared_by_lock: Option<&str>) -> (G
 }
 
 /// The `review` line: pass when every role that ran approved, else fail. The detail names each
-/// role's verdict, the open blockers, the skipped roles and the review file.
+/// role's verdict, the open blockers, the skipped roles, the lines the review covered and the review file.
+/// `covered` is the changed lines of the whole job, or `None` when a role gave no verdict.
 fn review_line(
     parts: &[RolePart],
     skipped: &[&str],
     blockers: u32,
+    covered: Option<usize>,
     file: &str,
 ) -> (GateResult, String) {
     let mut words: Vec<String> = parts
@@ -556,6 +573,9 @@ fn review_line(
         words.push(format!("{blockers} blockers"));
     }
     words.extend(skipped.iter().map(|r| format!("{r} skipped (docs only)")));
+    if let Some(lines) = covered {
+        words.push(format!("all {lines} lines reviewed"));
+    }
     words.push(file.to_string());
     let passed = !parts.is_empty() && parts.iter().all(|p| p.verdict == Verdict::Approve);
     let result = if passed {
@@ -642,6 +662,28 @@ mod tests {
         let (result, text) = risk_line(true, &["a.rs".to_string()], Some("x"));
         assert_eq!(result, GateResult::Note);
         assert_eq!(text, "risky: a.rs");
+    }
+
+    fn approving(role: &'static str) -> RolePart {
+        RolePart {
+            role,
+            text: String::new(),
+            verdict: Verdict::Approve,
+            failed: false,
+        }
+    }
+
+    #[test]
+    fn review_line_names_the_coverage() {
+        let parts = [approving("code"), approving("security")];
+        let (result, text) = review_line(&parts, &[], 0, Some(1245), "review-code-r2.md");
+        assert_eq!(result, GateResult::Pass);
+        assert_eq!(
+            text,
+            "code APPROVE, security APPROVE, all 1245 lines reviewed, review-code-r2.md"
+        );
+        let (_, text) = review_line(&parts, &[], 0, None, "review-code-r2.md");
+        assert_eq!(text, "code APPROVE, security APPROVE, review-code-r2.md");
     }
 
     fn touch(dir: &std::path::Path, name: &str) {
