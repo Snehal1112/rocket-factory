@@ -1029,6 +1029,45 @@ fn a_refused_head_changes_nothing() -> TestResult {
 }
 
 #[test]
+fn a_head_for_a_job_without_one_is_refused() {
+    let fx = Fixture::with_risk_path("docs/**");
+    parked_without_review(&fx);
+    let store = factory_engine::BoardStore::new(
+        &factory_core::Layout::in_repo(&fx.root).board_file(),
+        std::time::Duration::from_secs(15),
+    );
+    store
+        .update_job("001", |j| {
+            j.head = None;
+            Ok(())
+        })
+        .expect("clear head");
+    let before = fx.main_tip();
+    let e = fx
+        .run(&[
+            "approve",
+            "1",
+            "--without-review",
+            "--head",
+            &"a".repeat(40),
+        ])
+        .expect_err("no head");
+    assert!(
+        e.to_string().contains("has no commit, but you approved"),
+        "{e}"
+    );
+    let show = fx.run(&["show", "1"]).expect("show");
+    assert!(show.contains("\"stage\": \"needs-human\""), "{show}");
+    assert_eq!(fx.main_tip(), before);
+    for entry in std::fs::read_dir(fx.root.join(".superpowers/sdd"))
+        .expect("sdd")
+        .flatten()
+    {
+        assert!(!entry.path().join("waivers.json").exists());
+    }
+}
+
+#[test]
 fn a_bad_head_is_refused() -> TestResult {
     let sc = parked_with_changes()?;
     let e = sc
