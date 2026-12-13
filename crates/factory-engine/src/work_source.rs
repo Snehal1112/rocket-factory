@@ -1,6 +1,44 @@
 //! The work an intake pass takes, whatever source it comes from.
 
+use std::path::Path;
+
 use factory_core::{normalize_notion_id, Job};
+
+use crate::{Driver, EngineError};
+
+/// One item as its source read it. This text is the text that gets built.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkItem {
+    pub key: WorkKey,
+    pub title: String,
+    pub body: String,
+    /// A reason code: the pass claims the item, then fails it and runs no agent.
+    pub refusal: Option<&'static str>,
+}
+
+/// Where the intake pass takes its work from and reports back to.
+pub trait WorkSource {
+    /// The next eligible item. It changes nothing.
+    fn pick(&self) -> Result<Option<WorkItem>, EngineError>;
+
+    /// Takes the item, so no later pass picks it again.
+    fn claim(&self, item: &WorkItem) -> Result<(), EngineError>;
+
+    /// The item got these jobs.
+    fn picked_up(&self, item: &WorkItem, jobs: &[String]) -> Result<(), EngineError>;
+
+    /// Every job of the item is merged.
+    fn merged(&self, driver: &Driver, item: &WorkItem, jobs: &[String]) -> Result<(), EngineError>;
+
+    /// The pass gave up with reason `code`. `job` is the job that stopped, if one exists.
+    fn failed(
+        &self,
+        item: &WorkItem,
+        code: &str,
+        job: Option<&str>,
+        draft: &Path,
+    ) -> Result<(), EngineError>;
+}
 
 /// Names one item of work.
 #[derive(Debug, Clone, PartialEq, Eq)]

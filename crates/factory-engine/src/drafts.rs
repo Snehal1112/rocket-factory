@@ -2,7 +2,7 @@
 
 use factory_core::{slugify, Draft, DRAFT_STAGES};
 
-use crate::{Driver, EngineError, StoreError};
+use crate::{Driver, EngineError, StoreError, WorkKey};
 
 fn spec_path(driver: &Driver, date: &str, slug: &str) -> String {
     let layout = driver.layout();
@@ -58,15 +58,15 @@ pub fn start_draft(
 }
 
 /// Adds the card of an intake pass at stage `drafting-from-issue`. A card left by an earlier pass
-/// of the same issue is replaced, so a relabelled issue gets a fresh one.
+/// of the same item is replaced, so an item picked again gets a fresh one.
 pub(crate) fn start_intake_draft(
     driver: &Driver,
-    issue: u32,
+    key: &WorkKey,
     feature: &str,
     date: &str,
     now: f64,
 ) -> Result<Draft, EngineError> {
-    let slug = format!("issue-{issue}");
+    let slug = key.slug();
     let draft = driver.store().update(|board| {
         board.drafts.retain(|d| d.slug != slug);
         let draft = Draft {
@@ -76,7 +76,7 @@ pub(crate) fn start_intake_draft(
             spec_file: None,
             created: date.to_string(),
             updated_at: now,
-            issue: Some(issue),
+            issue: key.issue_number(),
             note: None,
         };
         board.drafts.push(draft.clone());
@@ -85,14 +85,14 @@ pub(crate) fn start_intake_draft(
     Ok(draft)
 }
 
-/// Marks the card of an intake pass as failed, with the reason code of the issue comment.
+/// Marks the card of an intake pass as failed, with the reason code of the pass.
 pub(crate) fn fail_intake_draft(
     driver: &Driver,
-    issue: u32,
+    key: &WorkKey,
     code: &str,
     now: f64,
 ) -> Result<Draft, EngineError> {
-    let slug = format!("issue-{issue}");
+    let slug = key.slug();
     let draft = driver.store().update(|board| {
         let draft = board
             .drafts

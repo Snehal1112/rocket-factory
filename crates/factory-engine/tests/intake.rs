@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use factory_agent::{AgentRun, AgentRunner, AgentSpec, StopReason};
 use factory_core::{AgentFile, Config, Stage};
 use factory_engine::{
-    create_job, run_intake, run_series, IntakeOutcome, IssueInfo, STATE_DONE, STATE_NEEDS_HUMAN,
-    STATE_RUNNING,
+    create_job, run_intake, run_series, Driver, EngineError, GithubSource, IntakeOutcome,
+    IssueInfo, WorkItem, WorkKey, WorkSource, STATE_DONE, STATE_NEEDS_HUMAN, STATE_RUNNING,
 };
 
 const GOOD_SPEC: &str = "# Spec: Demo\n\n## Goal\n\nBuild the demo so that a user can finish the task in one step.\n\n## Acceptance criteria\n\n- It is done.\n\n## Decisions\n\n- Use the readme. Source: README.md:1. Decided by: call\n";
@@ -212,12 +212,52 @@ fn comments(it: &Intake) -> Vec<(u32, String)> {
     it.tracker.state.lock().expect("lock").comments.clone()
 }
 
+/// One pass over the GitHub source of `tracker`.
+fn github_pass(
+    driver: &Driver,
+    tracker: &common::FakeTracker,
+    dry_run: bool,
+) -> Result<IntakeOutcome, EngineError> {
+    run_intake(
+        driver,
+        &GithubSource::new(driver.config(), tracker),
+        dry_run,
+    )
+}
+
 fn pass(it: &Intake) -> IntakeOutcome {
-    run_intake(&it.driver, &it.tracker, false).expect("run_intake")
+    github_pass(&it.driver, &it.tracker, false).expect("run_intake")
 }
 
 fn s(text: &str) -> Vec<String> {
     vec![text.to_string()]
+}
+
+#[test]
+fn the_github_calls_of_a_merge_and_a_failure_do_not_change() {
+    const GOLDEN: &str = r#"["list_labelled factory", "labelled_by 7 factory", "edited_at 7", "edit_labels 7", "comment 7", "repo_name", "labels_of 7", "create SECRET-TITLE other work", "edit_labels 7", "comment 7", "close 7"]
+[(7, ["factory: running"], ["factory"]), (7, ["factory: done"], ["factory: running"])]
+[(7, "factory picked this up as job 001"), (7, "merged as job 001\nfollow-ups filed as #201")]
+[(7, ["factory: running"], ["factory"]), (7, ["factory: needs-human"], ["factory: running"])]
+["7 factory: needs-human\nreason: draft-refused"]"#;
+    let merged = setup(one_plan_with_follow_ups);
+    pass(&merged);
+    let failed = setup(|draft| std::fs::write(draft.join("refused.md"), "no\n").expect("refused"));
+    pass(&failed);
+    // The draft folder is in a temporary place, so its line is cut.
+    let said: Vec<String> = comments(&failed)
+        .iter()
+        .map(|(n, text)| format!("{n} {}", text.split("\ndraft: ").next().unwrap_or_default()))
+        .collect();
+    let actual = format!(
+        "{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
+        merged.tracker.calls(),
+        edits(&merged),
+        comments(&merged),
+        edits(&failed),
+        said
+    );
+    assert_eq!(actual, GOLDEN, "actual:\n{actual}");
 }
 
 #[test]
@@ -231,7 +271,7 @@ fn a_multi_plan_series_names_the_unmerged_job_in_the_failure_comment() {
     assert_eq!(
         pass(&it),
         IntakeOutcome::Failed {
-            issue: 7,
+            item: WorkKey::Issue(7),
             reason: "build-failed".to_string()
         }
     );
@@ -264,9 +304,15 @@ fn a_pass_with_no_eligible_issue_changes_nothing() {
 #[test]
 fn a_dry_run_changes_no_label_and_runs_no_agent() {
     let it = setup(one_plan);
-    let out = run_intake(&it.driver, &it.tracker, true).expect("dry run");
+    let out = github_pass(&it.driver, &it.tracker, true).expect("dry run");
     assert!(
-        matches!(out, IntakeOutcome::DryRun { issue: 7, .. }),
+        matches!(
+            out,
+            IntakeOutcome::DryRun {
+                item: WorkKey::Issue(7),
+                ..
+            }
+        ),
         "{out:?}"
     );
     assert_eq!(it.tracker.count("edit_labels"), 0);
@@ -284,7 +330,7 @@ fn a_tracker_failure_before_the_claim_leaves_the_labels_alone() {
         };
         let it = setup_with(cfg, vec![issue(7)], one_plan, "x");
         it.tracker.fail_on(method);
-        let err = run_intake(&it.driver, &it.tracker, false).expect_err(method);
+        let err = github_pass(&it.driver, &it.tracker, false).expect_err(method);
         assert!(err.to_string().contains("intake"), "{method}: {err}");
         assert_eq!(it.tracker.count("edit_labels"), 0, "{method}");
         assert!(it.script.drafter_specs.lock().expect("specs").is_empty());
@@ -300,7 +346,7 @@ fn a_refused_draft_labels_the_issue_needs_human() {
     assert_eq!(
         out,
         IntakeOutcome::Failed {
-            issue: 7,
+            item: WorkKey::Issue(7),
             reason: "draft-refused".to_string()
         }
     );
@@ -346,7 +392,7 @@ fn a_job_creation_io_error_fails_at_once_without_a_redraft() {
     assert_eq!(
         pass(&it),
         IntakeOutcome::Failed {
-            issue: 7,
+            item: WorkKey::Issue(7),
             reason: "draft-invalid".to_string()
         }
     );
@@ -364,7 +410,7 @@ fn a_draft_with_a_placeholder_is_redrafted_once() {
     assert_eq!(
         pass(&it),
         IntakeOutcome::Failed {
-            issue: 7,
+            item: WorkKey::Issue(7),
             reason: "draft-invalid".to_string()
         }
     );
@@ -394,7 +440,7 @@ fn an_unsourced_draft_is_redrafted_once_then_fails_spec_review() {
     assert_eq!(
         pass(&it),
         IntakeOutcome::Failed {
-            issue: 7,
+            item: WorkKey::Issue(7),
             reason: "spec-review".to_string()
         }
     );
@@ -437,7 +483,7 @@ fn intake_never_creates_a_job_without_plans() {
     assert_eq!(
         out,
         IntakeOutcome::Failed {
-            issue: 7,
+            item: WorkKey::Issue(7),
             reason: "draft-invalid".to_string()
         }
     );
@@ -455,11 +501,11 @@ fn intake_refuses_a_draft_folder_with_bad_characters() {
     let tracker = common::FakeTracker::new("o/r")
         .with_issues(vec![issue(7)])
         .with_label_actor(7, "factory", "alice");
-    let out = run_intake(&driver, &tracker, false).expect("run_intake");
+    let out = github_pass(&driver, &tracker, false).expect("run_intake");
     assert_eq!(
         out,
         IntakeOutcome::Failed {
-            issue: 7,
+            item: WorkKey::Issue(7),
             reason: "draft-invalid".to_string()
         }
     );
@@ -473,7 +519,7 @@ fn a_merged_issue_is_commented_closed_and_labelled_done() {
     assert_eq!(
         out,
         IntakeOutcome::Merged {
-            issue: 7,
+            item: WorkKey::Issue(7),
             jobs: vec!["001".to_string()]
         }
     );
@@ -586,7 +632,7 @@ fn intake_marks_every_job_of_the_series() {
     assert_eq!(
         out,
         IntakeOutcome::Merged {
-            issue: 7,
+            item: WorkKey::Issue(7),
             jobs: vec!["001".to_string(), "002".to_string()]
         }
     );
@@ -668,7 +714,7 @@ fn a_job_that_ends_needs_human_labels_the_issue_with_its_job_id() {
     assert_eq!(
         out,
         IntakeOutcome::Failed {
-            issue: 7,
+            item: WorkKey::Issue(7),
             reason: "build-failed".to_string()
         }
     );
@@ -733,7 +779,7 @@ fn a_drafter_that_cannot_start_fails_with_the_drafter_failed_code() {
         assert_eq!(
             pass(&it),
             IntakeOutcome::Failed {
-                issue: 7,
+                item: WorkKey::Issue(7),
                 reason: "drafter-failed".to_string()
             }
         );
@@ -761,7 +807,7 @@ fn a_drafter_that_hits_the_turn_limit_is_draft_invalid() {
     assert_eq!(
         pass(&it),
         IntakeOutcome::Failed {
-            issue: 7,
+            item: WorkKey::Issue(7),
             reason: "draft-invalid".to_string()
         }
     );
@@ -780,7 +826,7 @@ fn an_empty_draft_failure_comment_never_holds_the_last_message() {
     assert_eq!(
         pass(&it),
         IntakeOutcome::Failed {
-            issue: 7,
+            item: WorkKey::Issue(7),
             reason: "draft-invalid".to_string()
         }
     );
@@ -806,7 +852,7 @@ fn a_drafter_that_stops_early_fails_the_issue_with_no_job() {
         assert_eq!(
             out,
             IntakeOutcome::Failed {
-                issue: 7,
+                item: WorkKey::Issue(7),
                 reason: reason.to_string()
             }
         );
@@ -861,7 +907,7 @@ fn intake_refuses_when_the_drafter_agent_file_is_missing() {
         &["factory-builder.md"],
     );
     for dry_run in [false, true] {
-        let err = run_intake(&it.driver, &it.tracker, dry_run).expect_err("missing agent file");
+        let err = github_pass(&it.driver, &it.tracker, dry_run).expect_err("missing agent file");
         let text = err.to_string();
         assert!(text.contains("factory presets refresh"), "{text}");
         assert!(text.contains("factory-intake-drafter.md"), "{text}");
@@ -875,7 +921,7 @@ fn intake_refuses_when_the_drafter_agent_file_is_missing() {
 fn intake_accepts_the_drafter_agent_file_with_or_without_md() {
     for name in ["factory-intake-drafter.md", "factory-intake-drafter"] {
         let it = with_agent_files(setup_with(config(), vec![issue(7)], one_plan, "x"), &[name]);
-        let out = run_intake(&it.driver, &it.tracker, true).expect("dry run");
+        let out = github_pass(&it.driver, &it.tracker, true).expect("dry run");
         assert!(matches!(out, IntakeOutcome::DryRun { .. }), "{name}");
     }
 }
@@ -883,7 +929,7 @@ fn intake_accepts_the_drafter_agent_file_with_or_without_md() {
 #[test]
 fn intake_does_not_check_the_agent_file_when_the_driver_has_none() {
     let it = setup(one_plan);
-    let out = run_intake(&it.driver, &it.tracker, true).expect("dry run");
+    let out = github_pass(&it.driver, &it.tracker, true).expect("dry run");
     assert!(matches!(out, IntakeOutcome::DryRun { .. }));
 }
 
@@ -894,7 +940,7 @@ fn intake_refuses_to_run_under_codex() {
         ..config()
     };
     let it = setup_with(cfg, vec![issue(7)], one_plan, "x");
-    let err = run_intake(&it.driver, &it.tracker, false).expect_err("codex");
+    let err = github_pass(&it.driver, &it.tracker, false).expect_err("codex");
     assert!(err.to_string().contains("codex"), "{err}");
     assert_eq!(it.tracker.count("edit_labels"), 0);
     assert!(it.script.drafter_specs.lock().expect("specs").is_empty());
@@ -926,7 +972,7 @@ fn a_spec_review_refusal_redrafts_once_then_fails() {
     assert_eq!(
         out,
         IntakeOutcome::Failed {
-            issue: 7,
+            item: WorkKey::Issue(7),
             reason: "spec-review".to_string()
         }
     );
@@ -1022,4 +1068,157 @@ fn a_build_failure_leaves_no_draft_card() {
     let it = setup_changes_for("002", cfg);
     pass(&it);
     assert!(drafts(&it).is_empty(), "{:?}", drafts(&it));
+}
+
+/// A source with one scripted item that records what the pass asks of it.
+struct FakeSource {
+    item: Option<WorkItem>,
+    calls: Mutex<Vec<String>>,
+}
+
+impl FakeSource {
+    fn new(item: WorkItem) -> FakeSource {
+        FakeSource {
+            item: Some(item),
+            calls: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().expect("lock").clone()
+    }
+
+    fn record(&self, call: String) -> Result<(), EngineError> {
+        self.calls.lock().expect("lock").push(call);
+        Ok(())
+    }
+}
+
+impl WorkSource for FakeSource {
+    fn pick(&self) -> Result<Option<WorkItem>, EngineError> {
+        Ok(self.item.clone())
+    }
+
+    fn claim(&self, _item: &WorkItem) -> Result<(), EngineError> {
+        self.record("claim".to_string())
+    }
+
+    fn picked_up(&self, _item: &WorkItem, jobs: &[String]) -> Result<(), EngineError> {
+        self.record(format!("picked_up {}", jobs.join(", ")))
+    }
+
+    fn merged(
+        &self,
+        _driver: &Driver,
+        _item: &WorkItem,
+        jobs: &[String],
+    ) -> Result<(), EngineError> {
+        self.record(format!("merged {}", jobs.join(", ")))
+    }
+
+    fn failed(
+        &self,
+        _item: &WorkItem,
+        code: &str,
+        job: Option<&str>,
+        _draft: &Path,
+    ) -> Result<(), EngineError> {
+        self.record(format!("failed {code} {}", job.unwrap_or("-")))
+    }
+}
+
+fn card_item(title: &str, refusal: Option<&'static str>) -> WorkItem {
+    WorkItem {
+        key: WorkKey::card("d9824bdc-8445-4327-be8b-5b47500af6ce").expect("id"),
+        title: title.to_string(),
+        body: "Please.".to_string(),
+        refusal,
+    }
+}
+
+fn card_key() -> WorkKey {
+    WorkKey::card("d9824bdc84454327be8b5b47500af6ce").expect("id")
+}
+
+#[test]
+fn a_card_item_runs_the_same_pass() {
+    let it = setup(one_plan);
+    let source = FakeSource::new(card_item("Add a button", None));
+    let out = run_intake(&it.driver, &source, false).expect("pass");
+    assert_eq!(
+        out,
+        IntakeOutcome::Merged {
+            item: card_key(),
+            jobs: vec!["001".to_string()]
+        }
+    );
+    assert_eq!(source.calls(), ["claim", "picked_up 001", "merged 001"]);
+    let board = it.driver.store().load().expect("board");
+    assert_eq!(
+        board.jobs[0].intake_card.as_deref(),
+        Some("d9824bdc84454327be8b5b47500af6ce")
+    );
+    assert!(board.jobs[0].issues.is_empty());
+    assert!(it.tracker.calls().is_empty(), "{:?}", it.tracker.calls());
+}
+
+#[test]
+fn a_refused_item_starts_no_agent() {
+    let it = setup(one_plan);
+    let source = FakeSource::new(card_item("x", Some("card-too-long")));
+    let out = run_intake(&it.driver, &source, false).expect("pass");
+    assert_eq!(
+        out,
+        IntakeOutcome::Failed {
+            item: card_key(),
+            reason: "card-too-long".to_string()
+        }
+    );
+    assert_eq!(source.calls(), ["claim", "failed card-too-long -"]);
+    assert!(it.script.drafter_specs.lock().expect("specs").is_empty());
+    let cards = drafts(&it);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!(cards[0].slug, "card-5b47500af6ce");
+    assert_eq!(cards[0].stage, "draft-failed");
+    assert_eq!(cards[0].note.as_deref(), Some("card-too-long"));
+    assert_eq!(cards[0].issue, None);
+}
+
+#[test]
+fn a_card_job_has_no_issue_even_with_a_link_in_its_title() {
+    let it = setup(one_plan);
+    let source = FakeSource::new(card_item(
+        "Fix https://github.com/o/r/issues/99 and #12",
+        None,
+    ));
+    let out = run_intake(&it.driver, &source, false).expect("pass");
+    assert!(matches!(out, IntakeOutcome::Merged { .. }), "{out:?}");
+    let board = it.driver.store().load().expect("board");
+    let job = &board.jobs[0];
+    assert!(job.issues.is_empty(), "{:?}", job.issues);
+    assert_eq!(job.intake_issue, None);
+    assert!(!job.feature.contains('#'), "{}", job.feature);
+    assert!(it.tracker.calls().is_empty(), "{:?}", it.tracker.calls());
+}
+
+#[test]
+fn an_empty_title_becomes_untitled_card() {
+    let it = setup(one_plan);
+    let source = FakeSource::new(card_item("  ", None));
+    run_intake(&it.driver, &source, false).expect("pass");
+    let board = it.driver.store().load().expect("board");
+    assert_eq!(board.jobs[0].feature, "untitled card");
+}
+
+#[test]
+fn a_dry_run_of_a_card_claims_nothing() {
+    let it = setup(one_plan);
+    let source = FakeSource::new(card_item("Add a button", None));
+    let out = run_intake(&it.driver, &source, true).expect("dry run");
+    assert!(
+        matches!(&out, IntakeOutcome::DryRun { item, .. } if *item == card_key()),
+        "{out:?}"
+    );
+    assert!(source.calls().is_empty(), "{:?}", source.calls());
+    assert!(it.script.drafter_specs.lock().expect("specs").is_empty());
 }
