@@ -198,16 +198,20 @@ pub fn classify(out: &str, err: &str, code: Option<Option<i32>>) -> Outcome {
     // An adopted child has no exit code, so its last line decides. A series and approve print merged only at the very end, so that line is a finished result.
     // A merge ends with exit code 0. A `merged` line next to another code is not a result.
     let clean_exit = matches!(code, None | Some(Some(0)));
-    // `merged #n ...` is covered above. An intake pass that found nothing to do is settled too.
+    // `merged #n ...` and `merged card ...` are covered above.
+    // An intake pass that found nothing to do is settled too.
     if clean_exit
         && (last == "merged"
             || last.starts_with("merged ")
             || last == "no issue"
+            || last == "no card"
             || last == "intake is off")
     {
         return Outcome::Merged;
     }
-    if let Some(rest) = last.strip_prefix("failed ").filter(|r| r.starts_with('#')) {
+    // A failed intake item is an issue (`#7`) or a card (`card <id>`).
+    let item = |rest: &&str| rest.starts_with('#') || rest.starts_with("card ");
+    if let Some(rest) = last.strip_prefix("failed ").filter(item) {
         if clean_exit {
             return Outcome::NeedsHuman {
                 reason: rest.to_string(),
@@ -987,6 +991,31 @@ mod tests {
         );
         assert!(matches!(
             classify("no issue\n", "", Some(Some(1))),
+            Outcome::Failed { .. }
+        ));
+    }
+
+    #[test]
+    fn card_result_lines_are_classified() {
+        for line in ["merged card 5b47500af6ce as job 001", "no card"] {
+            assert_eq!(
+                classify(&format!("{line}\n"), "", Some(Some(0))),
+                Outcome::Merged,
+                "{line}"
+            );
+        }
+        assert_eq!(
+            classify(
+                "failed card 5b47500af6ce: card-too-long\n",
+                "",
+                Some(Some(0))
+            ),
+            Outcome::NeedsHuman {
+                reason: "card 5b47500af6ce: card-too-long".into()
+            }
+        );
+        assert!(matches!(
+            classify("failed cardboard\n", "", Some(Some(0))),
             Outcome::Failed { .. }
         ));
     }

@@ -207,15 +207,15 @@ pub enum Command {
         #[arg(long, value_parser = delivery_parser(), default_value = "agent")]
         delivery: Delivery,
     },
-    /// Build one labelled GitHub issue from spec to merge.
+    /// Build one labelled GitHub issue or one ready Notion card from spec to merge.
     ///
-    /// It picks the issue, drafts its spec and plans, builds the job and settles it. The project
-    /// needs `intake = true`.
+    /// It picks the item, drafts its spec and plans, builds the job and settles it. The project
+    /// needs `intake = true`, and `intake_source` chooses between GitHub and Notion.
     Intake {
-        /// Run one pass and exit. A pass is always one issue, so this is the only mode.
+        /// Run one pass and exit. A pass is always one item, so this is the only mode.
         #[arg(long)]
         once: bool,
-        /// Name the issue that would be picked and change nothing.
+        /// Name the item that would be picked and change nothing.
         #[arg(long)]
         dry_run: bool,
     },
