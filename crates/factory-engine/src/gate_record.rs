@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use factory_core::gate_record::{append, read, GateKey, GateLine, GateResult};
+use factory_core::gate_record::{append, read, ApprovedBy, GateKey, GateLine, GateResult};
 use factory_core::{Job, ParkKind, Stage};
 
 use crate::ports::{now_whole_secs, short_sha};
@@ -58,9 +58,11 @@ pub(crate) fn fail_key(
     Some((key, GateResult::Fail))
 }
 
-/// True when one of the park's next commands is a `factory approve`.
+/// True when one of the park's next commands is a plain `factory approve`. An approve that needs
+/// `--override` is not waiting for a person to release the job, it is a way past a failed gate.
 pub(crate) fn offers_approve(next: &[String]) -> bool {
-    next.iter().any(|n| n.starts_with("factory approve"))
+    next.iter()
+        .any(|n| n.starts_with("factory approve") && !n.contains("--override"))
 }
 
 /// Appends one line to the job folder, and logs a warning when that fails.
@@ -79,6 +81,15 @@ impl Engine<'_> {
     /// Records several gate results with one board read when the project's `gate_record` setting
     /// is on. It never fails.
     pub(crate) fn gate_lines(&self, lines: &[(GateKey, GateResult, &str)]) {
+        self.write_gate_lines(lines, None);
+    }
+
+    /// Records an `approve` line the driver wrote on its own, marked with who approved.
+    pub(crate) fn gate_approve(&self, result: GateResult, detail: &str, by: ApprovedBy) {
+        self.write_gate_lines(&[(GateKey::Approve, result, detail)], Some(by));
+    }
+
+    fn write_gate_lines(&self, lines: &[(GateKey, GateResult, &str)], by: Option<ApprovedBy>) {
         if !self.config.gate_record {
             return;
         }
@@ -91,7 +102,8 @@ impl Engine<'_> {
             .map(|h| short_sha(h).to_string());
         let at = now_whole_secs();
         for (key, result, detail) in lines {
-            let line = GateLine::new(*key, *result, round, head.clone(), at, detail);
+            let mut line = GateLine::new(*key, *result, round, head.clone(), at, detail);
+            line.by = by;
             write_line(&self.job_dir, &self.job_id, &line);
         }
     }
@@ -120,6 +132,40 @@ pub fn record_gate(driver: &Driver, job: &Job, key: GateKey, result: GateResult,
     }
     let head = job.head.as_deref().map(|h| short_sha(h).to_string());
     let line = GateLine::new(key, result, job.round, head, now_whole_secs(), detail);
+    write_line(&driver.job_dir(job), &job.id, &line);
+}
+
+/// Records the `approve` line of an approval when the project's `gate_record` setting is on. A
+/// person's approve of a head no review covered also writes a `review: skipped` line, so the strip
+/// shows the gap. It never fails.
+pub fn record_approve(
+    driver: &Driver,
+    job: &Job,
+    result: GateResult,
+    detail: &str,
+    by: ApprovedBy,
+) {
+    if by == ApprovedBy::User && job.reviewed_head != job.head {
+        let why = if job.reviewed_head.is_some() {
+            "last fix not reviewed"
+        } else {
+            "not reviewed"
+        };
+        record_gate(driver, job, GateKey::Review, GateResult::Skipped, why);
+    }
+    if !driver.config().gate_record {
+        return;
+    }
+    let head = job.head.as_deref().map(|h| short_sha(h).to_string());
+    let line = GateLine::new(
+        GateKey::Approve,
+        result,
+        job.round,
+        head,
+        now_whole_secs(),
+        detail,
+    )
+    .approved_by(by);
     write_line(&driver.job_dir(job), &job.id, &line);
 }
 

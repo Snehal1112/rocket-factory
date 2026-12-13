@@ -138,7 +138,13 @@ fn a_no_change_fix_round_after_failed_checks_parks_as_checks_failed_when_they_st
     assert_eq!(job.stage, Stage::NeedsHuman);
     assert_eq!(job.park_kind.as_deref(), Some("checks-failed"));
     let rec = factory_core::ParkRecord::read(&fx.job_dir).expect("park.json");
-    assert_eq!(rec.next, vec!["factory rework 001 <note>"]);
+    assert_eq!(
+        rec.next,
+        vec![
+            "factory rework 001 <note>",
+            "factory approve 001 --override \"<reason>\""
+        ]
+    );
 }
 
 /// Runs the checks and one approving review, and returns the reviewer prompt.

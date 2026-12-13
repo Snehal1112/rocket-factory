@@ -181,7 +181,9 @@ fn a_merge_retry_keeps_an_earlier_without_review_approval() {
     dirty_main_park(&fx);
     // A plain approve would refuse this job, but the earlier approval carries over.
     let job = fx.driver.job(&fx.id).expect("job");
-    assert!(job.approve_refusal(false, false).is_some());
+    assert!(job
+        .approve_refusal(factory_core::ApproveFlags::default())
+        .is_some());
     let end = retry_job(&fx.driver, &fx.id).expect("retry");
     assert_eq!(end, RunEnd::Merged);
 }
@@ -495,7 +497,10 @@ fn a_rereview_retry_does_not_repark_after_a_passed_review() {
     assert_eq!(outcome, SyncOutcome::Synced);
     let job = fx.driver.job(&fx.id).expect("job");
     assert_eq!(job.stage, Stage::Approve);
-    assert_eq!(job.approve_refusal(false, false), None);
+    assert_eq!(
+        job.approve_refusal(factory_core::ApproveFlags::default()),
+        None
+    );
 }
 
 #[test]

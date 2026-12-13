@@ -143,15 +143,15 @@ fn a_rewrite_resets_the_review_states_and_keeps_last_review() {
         Some(&factory_core::ReviewState::Pending)
     );
     assert_eq!(job.last_review, Some(last_review("approve")));
-    let refusal = job.approve_refusal(false, false).expect("refused");
-    assert!(
-        refusal.contains("has no code and security review yet"),
-        "{refusal}"
-    );
+    let refusal = job
+        .approve_refusal(factory_core::ApproveFlags::default())
+        .expect("refused");
+    // The failed check parks the job as checks-failed, so the checks rule speaks first.
+    assert!(refusal.contains("stopped on failed checks"), "{refusal}");
 }
 
 #[test]
-fn a_rewrite_keeps_open_blockers_so_approve_without_review_is_still_refused() {
+fn a_rewrite_keeps_open_blockers_so_an_override_alone_is_still_refused() {
     let fx = fixture_with_check("false", vec![]);
     fx.driver
         .store()
@@ -164,7 +164,12 @@ fn a_rewrite_keeps_open_blockers_so_approve_without_review_is_still_refused() {
     sync_requested(&fx.driver, &fx.id).expect("sync");
     let job = fx.driver.job(&fx.id).expect("job");
     assert_eq!(job.last_review, Some(last_review("changes")));
-    let refusal = job.approve_refusal(true, false).expect("refused");
+    let refusal = job
+        .approve_refusal(factory_core::ApproveFlags {
+            override_checks: true,
+            ..Default::default()
+        })
+        .expect("refused");
     assert!(refusal.contains("open review blockers"), "{refusal}");
 }
 
@@ -723,7 +728,10 @@ fn a_passing_whole_branch_review_re_parks_a_needs_human_job() {
         Some("sync review passed, run factory approve 001")
     );
     assert!(job.last_review.is_some());
-    assert_eq!(job.approve_refusal(false, false), None);
+    assert_eq!(
+        job.approve_refusal(factory_core::ApproveFlags::default()),
+        None
+    );
 }
 
 #[test]

@@ -311,8 +311,13 @@ pub fn merge_stage(driver: &Driver, id: &str) -> Result<MergeResult, EngineError
             }
             Ok(MergeResult::Merged(sha))
         }
-        // Every park here is a merge-step park, so its fail line goes under `merge`.
+        // A merge-step park puts its fail line under `merge`, but failed checks stay under `checks`.
         Ok(Step::Park(reason, kind, parts, resume)) => {
+            let gate = if kind == ParkKind::ChecksFailed {
+                GateKey::Checks
+            } else {
+                GateKey::Merge
+            };
             park_with_parts_target(
                 driver,
                 id,
@@ -320,7 +325,7 @@ pub fn merge_stage(driver: &Driver, id: &str) -> Result<MergeResult, EngineError
                 kind,
                 parts,
                 resume,
-                GateTarget::Key(GateKey::Merge),
+                GateTarget::Key(gate),
             )?;
             Ok(MergeResult::Parked(reason))
         }
@@ -472,6 +477,10 @@ fn try_merge(driver: &Driver, id: &str) -> Result<Step, EngineError> {
             }
             match sync_stage(driver, id)? {
                 SyncOutcome::Synced | SyncOutcome::UpToDate => continue,
+                // Failed checks keep their kind, so an earlier override does not cover the new head.
+                SyncOutcome::Parked(reason, Some(ParkKind::ChecksFailed)) => {
+                    return Ok(Step::Park(reason, ParkKind::ChecksFailed, Vec::new(), None))
+                }
                 SyncOutcome::Parked(reason, _) => return Ok(Step::plain(reason)),
             }
         }

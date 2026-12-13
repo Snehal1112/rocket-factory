@@ -197,7 +197,7 @@ The driver and `factoryd` write one JSON line per event, next to `events.jsonl`,
 | `msg` | at most 300 characters |
 | other | event fields, such as `from`, `to`, `sha`, `role` |
 
-`agent.end` also carries `input`, `cache_creation`, `cache_read`, `output`, `turns`, `resumed`, `round`, `start_ctx`, `end_ctx` and `session_id`. `operator.approve` has `without_review` (and `waived` and `waive_reason` after `approve --waive`), `operator.retry` has `resume` (the stage word), `operator.rework` has `note` and `operator.cancel` has `reason`, `force` and, on a cascaded job, `cascade_from` (the id of the cancelled target); they are logged only after the command succeeds.
+`agent.end` also carries `input`, `cache_creation`, `cache_read`, `output`, `turns`, `resumed`, `round`, `start_ctx`, `end_ctx` and `session_id`. `operator.approve` has `without_review` (and `waived` and `waive_reason` after `approve --waive`, `overridden` and `override_reason` after `approve --override`), `operator.retry` has `resume` (the stage word), `operator.rework` has `note` and `operator.cancel` has `reason`, `force` and, on a cascaded job, `cascade_from` (the id of the cancelled target); they are logged only after the command succeeds.
 
 Rotation: a file over 10 MiB is renamed to `.1`, with `.1` and `.2` moved to `.2` and `.3`; the old `.3` is dropped. Writers append one line at a time, so concurrent processes lose no line.
 
@@ -282,6 +282,17 @@ Auto-merge needs all of: no check failure, the latest reviewer verdict is exactl
 Fix rounds are counted since the last rework, at most `fix_rounds` (default 2).
 
 A review starts at the last commit every reviewer judged (`reviewed_head` on the board job), so a round with failed checks or a failed sync is part of the next review. When no commit was judged, or it is no longer an ancestor of the head, the review covers the whole job from the merge base. A requested whole-branch sync and a re-cut branch clear the field. The ledger names the range with `review range round <n>: <from>..<to>`.
+
+An approve of a parked job follows the park kind (`Job::approve_refusal`, shared by the CLI, the API and `factory retry`). `--without-review` changes none of this.
+
+| Park kind | Plain approve | `--override "<reason>"` |
+|---|---|---|
+| `checks-failed` | Refused, the text names rework and `--override` | Merges |
+| `setup-failed` | Refused, the text names retry and rework | Refused, there is no commit to merge |
+| `builder-tampered` | Refused, the text names rework | Refused, the latest work was never committed |
+| Any other kind or stage | As before | Refused, there is nothing to override |
+
+`--override` accepts the failed checks and a review that has not run or did not finish. It does not accept open review blockers: a `checks-failed` job whose last review asked for changes also needs `--waive "<reason>"`. The reason is one line, not empty and at most 200 characters, and `--override` cannot be combined with `--without-review`. An override covers one head. Checks that fail again after a sync park the job as `checks-failed` once more, and the earlier override does not count. The ledger line is `approved by the user, checks failed[, waived N blockers]: <override reason>`, and `operator.approve` carries `overridden = true` and the capped reason.
 
 The merge step itself can park too: `nothing to merge, head already in <main>`, `merge conflict in <paths>` and `merge refused: <reason>`. A crash after the merge commit is found on the next run, because the base branch already holds the head, and the job is finished as merged. A cancel or a lost lease during the message build stops before the git merge.
 
@@ -374,7 +385,7 @@ Build once from the repo root: `cargo build -j4 -p factory-cli`. Binary: `target
 |---|---|
 | `/factory <feature> [--opus] [--one-job]` | Start a draft card, brainstorm and plan with the user, then `factory new` and `factory run <id> --series` in the background. |
 | `/factory status` | `factory status`. |
-| `/factory approve <id>` | Release a `needs-human` job to the merge step. Refused when the code review has not run, unless `--without-review` is given. While the last review asked for changes and a required role (code, or security when held) has no verdict, every approve is refused, `--waive` included (`Job::approve_refusal`); retry or rework reruns the review. |
+| `/factory approve <id>` | Release a `needs-human` job to the merge step. Refused when the code review has not run, unless `--without-review` is given. While the last review asked for changes and a required role (code, or security when held) has no verdict, every approve is refused, `--waive` included (`Job::approve_refusal`); retry or rework reruns the review. A job parked on failed checks needs `--override "<reason>"` (see "Merge rules"). |
 | `/factory retry <id>` | Continue a `needs-human` job at the stage that parked it (see "Retry"), then run it on like `run`. When `factoryd` runs, the command queues it with `factoryd enqueue --retry`, so it waits for the daily budget. Refused for a park with no resume stage (the refusal names that park's next commands), and for a cancelled job. |
 | `/factory rework <id> <note>` | Send a `needs-human` job back to the builder with a one-line note of at most 200 characters. It also revives a cancelled job that was not replaced. Refused for a park that `retry` can resume, unless `--force` is given. `factory rework` itself does not run the job; `/factory` starts the run, and by hand you run `factory run <id>` next. |
 | `/factory tickets <id>` | `factory tickets <id>`: file the follow-ups and close the parent tickets of a merged job, and retry the waiver and minor tickets (see "Ticket hygiene"). |
@@ -411,7 +422,7 @@ The command matches subcommands by exact shape, so feature text such as `next bu
 
 With `gate_record = true` in `project.toml` (default false, see `docs/reference/project-toml-reference.md`), the driver writes one JSON line per gate result into `gates.jsonl` in the job folder. The dashboard reads it to draw the gate strip on the card. Without the setting no file is written. Writing is best effort: a failed write logs the event `gates.record_error` and never changes what the job does.
 
-Each line has these fields: `v` (line version, 1), `gate` (one of the 18 keys), `result`, `round`, `head` (short sha, left out when unknown), `at` (unix seconds) and `detail` (one line, newlines become spaces, cut to 300 characters with a final `…`). The `result` is one of `pass`, `fail`, `note`, `waived`, `skipped`, `running` or `waiting`. The round is the builder round of the job; a round of 0 is written as 1. The file is append-only, and a file that ends in a cut line gets a newline before the next line. The `format` and `lint` details list their commands through `redact_command`, the same rule the `check.run` log uses, so a sensitive flag shows `[redacted]`, in both the `--name=value` and the `--name value` form.
+Each line has these fields: `v` (line version, 1), `gate` (one of the 18 keys), `result`, `round`, `head` (short sha, left out when unknown), `at` (unix seconds) and `detail` (one line, newlines become spaces, cut to 300 characters with a final `…`). The `result` is one of `pass`, `fail`, `note`, `waived`, `skipped`, `running` or `waiting`. An `approve` line also has `by`, `auto` for a merge the driver decided and `user` for an approve by a person; older lines and every other gate have none. A person's approve of a head that no review covered adds a `review` line first, `skipped` with `last fix not reviewed` when an older head was reviewed and `not reviewed` when none was. An approve over failed checks is `waived` with the detail `approved by the user, checks failed: <reason>`, the same text as the ledger. Checks that fail after a sync write a `checks` fail line and park the job as `checks-failed`, not `other`, so the approve rule sees them. The round is the builder round of the job; a round of 0 is written as 1. The file is append-only, and a file that ends in a cut line gets a newline before the next line. The `format` and `lint` details list their commands through `redact_command`, the same rule the `check.run` log uses, so a sensitive flag shows `[redacted]`, in both the `--name=value` and the `--name value` form.
 
 The 18 gates, in card order, with their stage group:
 

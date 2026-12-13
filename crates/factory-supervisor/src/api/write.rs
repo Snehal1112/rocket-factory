@@ -54,6 +54,7 @@ struct RetryBody {}
 struct ApproveBody {
     without_review: Option<bool>,
     waive_reason: Option<String>,
+    override_reason: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -413,12 +414,19 @@ fn approve_inner(
     if let Some(reason) = &b.waive_reason {
         one_line(reason, "waive reason")?;
     }
+    if let Some(reason) = &b.override_reason {
+        one_line(reason, "override reason")?;
+        if without_review {
+            return Err(bad("override_reason and without_review cannot be combined"));
+        }
+    }
     let request_id = admit::queue_approve(
         home,
         name,
         &id,
         without_review,
         b.waive_reason.as_deref(),
+        b.override_reason.as_deref(),
         (deps.now_ms)(),
     )
     .map_err(refusal)?;
@@ -1023,6 +1031,65 @@ mod tests {
         );
         assert_eq!(code(&r), (400, "bad_request".to_string()), "{}", r.body);
         assert_eq!(queued(&f), 0);
+    }
+
+    const CHECKS_FAILED: &str = r#""park_resume":"merge","park_kind":"checks-failed""#;
+
+    #[test]
+    fn override_reason_is_checked_by_the_api() {
+        let f = fx();
+        parked(&f, "needs-human", CHECKS_FAILED);
+        let approve = |body: &[u8]| post(&f, "/projects/good/jobs/1/approve", body);
+        for body in [
+            &br#"{"override_reason":"a\nb"}"#[..],
+            br#"{"override_reason":"","without_review":false}"#,
+            br#"{"override_reason":"x","without_review":true}"#,
+        ] {
+            let r = approve(body);
+            assert_eq!(code(&r), (400, "bad_request".to_string()), "{}", r.body);
+        }
+        assert_eq!(queued(&f), 0);
+        let r = approve(b"{}");
+        assert_eq!(code(&r), (409, "conflict".to_string()), "{}", r.body);
+        let msg = r.body["error"]["message"].as_str().expect("message");
+        assert!(msg.contains("--override"), "{msg}");
+        let r = approve(br#"{"override_reason":"flaky test"}"#);
+        assert_eq!(r.status, 202, "{}", r.body);
+        match &crate::queue::list(&f.home)[0] {
+            crate::QueueItem::Ok(req) => {
+                assert_eq!(req.override_reason.as_deref(), Some("flaky test"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_failed_setup_or_a_tampered_builder_is_never_queued_for_approve() {
+        for kind in ["setup-failed", "builder-tampered"] {
+            let f = fx();
+            parked(&f, "needs-human", &format!(r#""park_kind":"{kind}""#));
+            for body in [
+                &b"{}"[..],
+                br#"{"without_review":true}"#,
+                br#"{"waive_reason":"x"}"#,
+                br#"{"override_reason":"x"}"#,
+            ] {
+                let r = post(&f, "/projects/good/jobs/1/approve", body);
+                assert_eq!(code(&r), (409, "conflict".to_string()), "{kind} {}", r.body);
+            }
+            assert_eq!(queued(&f), 0, "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_second_override_request_is_refused() {
+        let f = fx();
+        parked(&f, "needs-human", CHECKS_FAILED);
+        let body = br#"{"override_reason":"flaky test"}"#;
+        assert_eq!(post(&f, "/projects/good/jobs/1/approve", body).status, 202);
+        let r = post(&f, "/projects/good/jobs/1/approve", body);
+        assert_eq!(code(&r), (409, "conflict".to_string()), "{}", r.body);
+        assert_eq!(queued(&f), 1);
     }
 
     #[test]

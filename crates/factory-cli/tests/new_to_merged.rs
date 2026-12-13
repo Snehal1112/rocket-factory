@@ -983,6 +983,198 @@ fn approve_waive_writes_waived_with_blockers() -> TestResult {
     Ok(())
 }
 
+/// A job parked on failed checks, with `extra_config` appended to the config file.
+fn checks_failed_config(extra_config: &str) -> Result<Scenario, Box<dyn std::error::Error>> {
+    let cfg = format!("fix_rounds = 0\nrisky_fix_rounds = 0\n{extra_config}");
+    let sc = Scenario::new(
+        &cfg,
+        vec![build(
+            vec![("secrets/token.txt", "x\n"), ("bad.flag", "x\n")],
+            1_000,
+        )],
+    )?;
+    let end = sc.start(&sc.plan_b, false)?;
+    assert!(end.starts_with("needs-human"), "{end}");
+    assert_eq!(sc.job("1")?.park_kind.as_deref(), Some("checks-failed"));
+    Ok(sc)
+}
+
+/// The text of every ledger of the project.
+fn ledgers(sc: &Scenario) -> Result<String, Box<dyn std::error::Error>> {
+    let mut text = String::new();
+    for entry in std::fs::read_dir(sc.root.join(".superpowers/sdd"))?.flatten() {
+        text.push_str(
+            &std::fs::read_to_string(entry.path().join("progress.md")).unwrap_or_default(),
+        );
+    }
+    Ok(text)
+}
+
+#[test]
+fn approve_over_failed_checks_needs_the_override() -> TestResult {
+    let sc = checks_failed_config("")?;
+    let before = sc.main_tip()?;
+    for args in [
+        &["approve", "1"][..],
+        &["approve", "1", "--without-review"],
+        &["approve", "1", "--waive", "x"],
+    ] {
+        let e = sc.run(args).expect_err("checks failed");
+        let text = e.to_string();
+        assert!(text.contains("--override"), "{text}");
+        assert!(text.contains("rework"), "{text}");
+    }
+    assert_eq!(sc.stage("001")?, "needs-human");
+    assert_eq!(sc.main_tip()?, before);
+    let out = sc.run(&["approve", "1", "--override", "flaky test"])?;
+    assert!(out.starts_with("merged"), "{out}");
+    assert_eq!(sc.stage("001")?, "merged");
+    let text = ledgers(&sc)?;
+    assert!(
+        text.contains("approved by the user, checks failed: flaky test"),
+        "{text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn override_and_waive_merge_after_a_real_fix_round() -> TestResult {
+    let sc = reworkable(
+        1,
+        vec![
+            build(vec![("secrets/token.txt", "x\n")], 1_000),
+            review(CHANGES),
+            build(vec![("secrets/token.txt", "y\n"), ("bad.flag", "x\n")], 400),
+        ],
+    )?;
+    let end = sc.start(&sc.plan_b, false)?;
+    assert!(end.starts_with("needs-human"), "{end}");
+    assert_eq!(sc.job("1")?.park_kind.as_deref(), Some("checks-failed"));
+    let e = sc
+        .run(&["approve", "1", "--override", "a"])
+        .expect_err("open blockers");
+    assert!(e.to_string().contains("--waive"), "{e}");
+    let out = sc.run(&["approve", "1", "--override", "a", "--waive", "b"])?;
+    assert!(out.starts_with("merged"), "{out}");
+    let text = ledgers(&sc)?;
+    assert!(
+        text.contains("approved by the user, checks failed, waived 1 blockers: a"),
+        "{text}"
+    );
+    let mut waivers = String::new();
+    for entry in std::fs::read_dir(sc.root.join(".superpowers/sdd"))?.flatten() {
+        waivers.push_str(
+            &std::fs::read_to_string(entry.path().join("waivers.json")).unwrap_or_default(),
+        );
+    }
+    let list: serde_json::Value = serde_json::from_str(&waivers)?;
+    assert_eq!(list[0]["reason"], "b");
+    Ok(())
+}
+
+#[test]
+fn an_empty_or_long_override_reason_is_refused() -> TestResult {
+    let sc = checks_failed_config("")?;
+    for (reason, message) in [
+        ("".to_string(), "the override reason is empty"),
+        (
+            "two\nlines".to_string(),
+            "the override reason must be one line",
+        ),
+        (
+            "x".repeat(201),
+            "the override reason is longer than 200 characters",
+        ),
+    ] {
+        let e = sc
+            .run(&["approve", "1", "--override", &reason])
+            .expect_err("bad reason");
+        let text = e.to_string();
+        assert!(text.contains(message), "{text}");
+        assert_eq!(sc.stage("001")?, "needs-human");
+    }
+    let out = sc.run(&["approve", "1", "--override", &"x".repeat(200)])?;
+    assert!(out.starts_with("merged"), "{out}");
+    Ok(())
+}
+
+/// The `approve` and `review` lines of every job folder after an approve.
+fn approve_and_review_lines(
+    sc: &Scenario,
+) -> Result<Vec<factory_core::gate_record::GateLine>, Box<dyn std::error::Error>> {
+    use factory_core::gate_record::{read, GateKey};
+    let mut lines = Vec::new();
+    for entry in std::fs::read_dir(sc.root.join(".superpowers/sdd"))?.flatten() {
+        lines.extend(read(&entry.path()));
+    }
+    lines.retain(|l| matches!(l.gate, GateKey::Approve | GateKey::Review));
+    Ok(lines)
+}
+
+#[test]
+fn an_override_writes_the_gate_lines() -> TestResult {
+    use factory_core::gate_record::{ApprovedBy, GateKey, GateResult};
+    let sc = checks_failed_config("gate_record = true")?;
+    sc.run(&["approve", "1", "--override", "flaky test"])?;
+    let lines = approve_and_review_lines(&sc)?;
+    let approve = lines
+        .iter()
+        .find(|l| l.gate == GateKey::Approve && l.result == GateResult::Waived)
+        .expect("waived approve");
+    assert_eq!(approve.by, Some(ApprovedBy::User));
+    assert_eq!(
+        approve.detail,
+        "approved by the user, checks failed: flaky test"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.gate == GateKey::Review && l.result == GateResult::Skipped),
+        "{lines:?}"
+    );
+
+    let sc = Scenario::new(
+        "fix_rounds = 1\nrisky_fix_rounds = 1\ngate_record = true",
+        vec![
+            build(vec![("secrets/token.txt", "x\n")], 1_000),
+            review(CHANGES),
+            build(vec![("secrets/token.txt", "y\n"), ("bad.flag", "x\n")], 400),
+        ],
+    )?;
+    sc.start(&sc.plan_b, false)?;
+    sc.run(&["approve", "1", "--override", "a", "--waive", "b"])?;
+    let lines = approve_and_review_lines(&sc)?;
+    let approve = lines
+        .iter()
+        .find(|l| l.gate == GateKey::Approve && l.result == GateResult::Waived)
+        .expect("waived approve");
+    assert_eq!(approve.by, Some(ApprovedBy::User));
+    assert_eq!(
+        approve.detail,
+        "approved by the user, checks failed, waived 1 blockers: a"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.gate == GateKey::Review && l.result == GateResult::Skipped),
+        "{lines:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_rule_holds_with_the_gate_record_off() -> TestResult {
+    let sc = checks_failed_config("gate_record = false")?;
+    let e = sc.run(&["approve", "1"]).expect_err("needs the override");
+    assert!(e.to_string().contains("--override"), "{e}");
+    let out = sc.run(&["approve", "1", "--override", "flaky test"])?;
+    assert!(out.starts_with("merged"), "{out}");
+    for entry in std::fs::read_dir(sc.root.join(".superpowers/sdd"))?.flatten() {
+        assert!(!entry.path().join("gates.jsonl").exists());
+    }
+    Ok(())
+}
+
 /// A tracker that counts created issues and answers every other call.
 #[derive(Default)]
 struct CountCreates(std::sync::atomic::AtomicU32);

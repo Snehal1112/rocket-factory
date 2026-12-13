@@ -94,6 +94,9 @@ fn args_of(req: &Request) -> Vec<String> {
             if req.without_review {
                 args.push("--without-review".to_string());
             }
+            if let Some(reason) = &req.override_reason {
+                args.push(format!("--override={reason}"));
+            }
             if let Some(reason) = &req.waive_reason {
                 // The `=` form keeps a reason that starts with a dash from reading as a flag.
                 args.push(format!("--waive={reason}"));
@@ -332,6 +335,26 @@ pub(crate) mod tests {
         assert_eq!(
             args_of(&waive),
             ["--project", "p", "approve", "7", "--waive=known flake"]
+        );
+    }
+
+    #[test]
+    fn approve_args_carry_both_reasons() {
+        let both = req(Action::Approve, false)
+            .override_checks("a \"b\"")
+            .expect("approve")
+            .waive("--c")
+            .expect("waive");
+        assert_eq!(
+            args_of(&both),
+            [
+                "--project",
+                "p",
+                "approve",
+                "7",
+                "--override=a \"b\"",
+                "--waive=--c"
+            ]
         );
     }
 
