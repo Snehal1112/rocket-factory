@@ -30,6 +30,7 @@
 
 1. A listed file is renamed. The list must not lose it in silence. Pinned by `the_repo_override_lists_only_real_paths`.
 2. A typo in the file makes every job risky. The test must fail first. Pinned by `the_repo_override_resolves`.
+3. A new gate file is added and nobody lists it. The test must name it. Pinned by `every_gate_crate_file_is_classified`.
 
 ---
 
@@ -65,10 +66,16 @@ fn the_repo_override_resolves() {
 
 `the_repo_override_lists_only_real_paths` parses the file and checks each `risk_paths` entry: an entry that ends in `/**` names an existing folder, and any other entry an existing file.
 
+`every_gate_crate_file_is_classified` walks `crates/factory-engine/src` and `crates/factory-core/src`, subfolders included, and collects each `.rs` file as a repo-relative path. A helper `fn unclassified(files: &[String], risky: &[String], not_risky: &[&str]) -> Vec<String>` returns the files on neither list. The test asserts that it returns nothing for the real files, that no file is on both lists, and that every `NOT_RISKY` entry exists. Its message says: `classify these files in .factory/override.toml or in NOT_RISKY`.
+
+`a_new_gate_file_is_reported` calls `unclassified` with `crates/factory-engine/src/approve.rs`, which is on neither list, and expects exactly that path back.
+
+`NOT_RISKY` is a sorted `const NOT_RISKY: &[&str]` in the tests module. `resolve.rs` is on the risk list, so a change to the constant waits for the owner. Fill it with today's unlisted files after reading their names. A file that decides a gate result goes to the owner as a question instead of into the list.
+
 - [ ] **Step 2: Run them to see them fail**
 
-Run: `cargo test -j4 -p factory-core the_repo_override`
-Expected: FAIL, the file does not exist.
+Run: `cargo test -j4 -p factory-core resolve`
+Expected: FAIL in the new tests, the file does not exist.
 
 - [ ] **Step 3: Create the file.**
 

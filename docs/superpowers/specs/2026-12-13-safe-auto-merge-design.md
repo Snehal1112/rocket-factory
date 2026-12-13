@@ -104,6 +104,12 @@ hold the review range and the approve rule. They add one job to the last 30.
 A test in `factory-core` loads the file through the normal resolver and fails when a listed path
 matches no file in the repo, so a rename cannot drop a file from the list.
 
+New files fail closed. A second test finds every `.rs` file under `crates/factory-engine/src/` and
+`crates/factory-core/src/`, subfolders included. It fails when a file is neither on the risk list nor
+on an explicit "not risky" list. That list is a constant in the tests module of `resolve.rs`. Both
+lists live in risky files, so a job that adds a source file there must edit one of them, and then
+waits for the owner.
+
 ### 3. Dependent crates are tested
 
 The same file adds one check rule:
@@ -225,7 +231,7 @@ round 1 fails its checks, the whole diff is reviewed by hand.
 - A sync that stops on failed checks parks as `checks-failed` under the `checks` gate, on both paths.
 - An override, then a moved `main`, then failing checks: the job parks again and needs a new reason.
 
-`factory-core`: the override file test, each row of both approve tables with each flag combination, and a board without the new
+`factory-core`: the override file tests, with a made-up new file that must be reported, each row of both approve tables with each flag combination, and a board without the new
 field. One case builds the board through a real fix round, so the reviews are reset as in a live job.
 
 `factory-cli`, `factory-supervisor`: `--override` and `override_reason`, the refusal texts, the gate
@@ -257,6 +263,7 @@ Review range, step 1:
 Override file, step 2:
 
 - A change to a listed file makes the diff risky, and a listed path that does not exist fails a test.
+- A source file of `factory-engine` or `factory-core` that is on neither list fails a test.
 - A changed crate also tests its direct dependents.
 
 Approve rule, step 3, first job:
@@ -279,15 +286,16 @@ Card, step 3, second job:
 - Remember the last reviewed commit. Decided by: user
 - Keep the risk list and the dependents rule in `.factory/override.toml`. Decided by: user
 - Approving over failed checks needs a reason. Decided by: user
-- Failed setup and builder tampering cannot be approved, since there is nothing valid to merge. Decided by: call
+- Failed setup and builder tampering cannot be approved, since there is nothing valid to merge. Decided by: user
 - The card design in section 5, shown as a mock. Decided by: user
 - Leave Rocket out and file an issue. Decided by: user
 - The large risk list, with the settings code and the agent prompts. Decided by: user
-- `build.rs` and `board.rs` on that list. Decided by: call
-- `--override` also accepts a review that has not run. Decided by: call
-- `--override` with `--waive` can merge over open blockers. Decided by: call
-- An override covers one head only, and a sync that fails checks asks again. Decided by: call
-- A merge of an unreviewed head writes `review: skipped`. Decided by: call
+- `build.rs` and `board.rs` on that list. Decided by: user
+- `--override` also accepts a review that has not run. Decided by: user
+- `--override` with `--waive` can merge over open blockers. Decided by: user
+- An override covers one head only, and a sync that fails checks asks again. Decided by: user
+- A merge of an unreviewed head writes `review: skipped`. Decided by: user
+- New source files in the two crates must be classified, or a test fails. Options: a classifying test, both folders risky, the fixed list only. Chosen: the test. Decided by: user
 
 ## Left to the builder
 
