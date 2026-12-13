@@ -54,7 +54,8 @@ project lease -> settle old claims -> pick (and list skips) -> save claim -> cla
 `run_intake` takes `driver.hold_project("intake")` before any source call and keeps the guard to the
 end. `run_series` renews the same lease, because the owner is the same. A held lease returns
 `EngineError::ProjectBusy`, which the CLI already turns into exit code 75, and `factoryd` already
-keeps such a request queued. No label, card, comment or file changes. A dry run takes no lease, and
+keeps such a request queued. No label, card, comment or file changes. A manual `run`, `approve` or
+`retry` is refused as busy while a pass drafts. A dry run takes no lease, and
 `intake = false` still returns `Off` first.
 
 The `Held` error text names `factory cancel {job} --force`. For the job name `intake` that command
@@ -199,9 +200,12 @@ A source in `## Decisions` can be a quote: `Source: issue "timeout of 30 seconds
   redraft. A broken config makes every path risky, so it stops there too.
 
 `SpecMode::Intake` carries `IntakeSources { tree: &Path, title: &str, body: &str }`.
-`SpecRefusal::IssueOnlyDecision(String)` is the new refusal, and `redraftable` is false for it.
+`SpecRefusal::RiskyWithoutSource(String)` is the new refusal for both risky cases, and `redraftable`
+is false for it.
 
-A spec with no decisions passes. The reviewer prompt says that each decision cites a file or quotes
+A spec with no decisions passes when no plan touches a risky path. On a risky path it is refused like a
+decision with only quotes: at least one decision with a file source must stand in for the owner's
+answer, else the pass stops at once with `needs-decision` and no redraft. The reviewer prompt says that each decision cites a file or quotes
 the issue and that the driver checked the quotes, which are untrusted data. With no decisions it adds:
 `This spec lists no decisions. Ask for changes when it makes one that should be listed.`
 
@@ -209,7 +213,7 @@ the issue and that the driver checked the quotes, which are untrusted data. With
 
 All six `factory-intake-drafter.md` preset files get the same text: the `Reason:` and `Found:` lines,
 the four codes and when to use each, the `issue "<quote>"` source, the risky path rule, and that
-`## Decisions` is left out when there is nothing to decide. The frontmatter and tools do not change.
+`## Decisions` is left out when there is nothing to decide and no plan touches a risky path. The frontmatter and tools do not change.
 
 ## Error handling and edge cases
 
@@ -221,6 +225,7 @@ the four codes and when to use each, the `issue "<quote>"` source, the risky pat
 | Crash while a job runs | `interrupted` with the job, which stays on the board to continue |
 | A person relabelled the issue after the crash | The file is deleted and the issue is left alone |
 | `refused.md` is empty or not UTF-8 | `draft-refused`. Bad bytes are replaced and the cause stands in for empty text |
+| No decisions, and a plan touches a risky path | `needs-decision`, no redraft, no job |
 | A quote holds `Source:` | Refused, because the last `Source:` on the line is read |
 | An empty issue body | Only the title can be quoted |
 | `skipped.json` is missing or broken | `factory status` prints no block |
@@ -234,11 +239,12 @@ the four codes and when to use each, the `issue "<quote>"` source, the risky pat
   `a_failure_comment_never_contains_agent_text` (also no local path),
   `a_second_pass_keeps_the_first_reason_file`, `the_first_refusal_is_in_the_reason_file`,
   `an_edited_issue_is_told_once_per_label`, `an_untrusted_label_posts_nothing`,
-  `a_dry_run_writes_and_posts_nothing`, `an_issue_only_decision_on_a_risky_path_is_not_redrafted`.
+  `a_dry_run_writes_and_posts_nothing`, `an_issue_only_decision_on_a_risky_path_is_not_redrafted`,
+  `no_decisions_on_a_risky_path_stop_the_pass`.
 - `factory-engine`, unit tests beside the code: `parse_refusal` (each code, none, unknown, a `Found:`
   that is missing, unreal or has no line), `sentence_of` for every code, the quote rules (comma, case,
   white space, one word, over 300 characters, not in the issue, `Decided by: user` inside), and no
-  decisions.
+  decisions with and without a risky path.
 - `factory-engine`, `tests/notion_source.rs`: `is_claimed`, the two skip reasons, the comment wording.
 - `factory-core`, `tests/board_roundtrip.rs`: `Draft` with and without the new fields.
 - `factory-cli`: `tests/intake_cmd.rs` for the lines, the last line and exit 75; `tests/draft_cards.rs`
@@ -283,7 +289,8 @@ Run `cargo test -j4 -p <crate>` per crate, and the dashboard tests from `dashboa
 - An edited issue gets one comment per label event. Other skips post nothing.
 - A decision can quote the issue, and a quote that is not in it is refused.
 - A decision with only issue quotes on a risky path stops the pass with `needs-decision`.
-- A spec with no decisions is accepted, and the reviewer is told that it lists none.
+- A spec with no decisions is accepted when no plan touches a risky path, and the reviewer is told
+  that it lists none. On a risky path it stops the pass with `needs-decision`.
 
 ## Out of scope
 
@@ -296,8 +303,8 @@ clause, and decisions outside the first section.
 - Where does the reason of a failed pass appear? Options: a code and one fixed sentence on GitHub with the full text on the dashboard card, in `factory status` and in the command output; the full text on GitHub, redacted and capped; the full text locally only. Chosen: a code and one fixed sentence on GitHub, the full text locally, one copy per pass. The drafter picks `already-built`, `too-big`, `unclear` or `needs-decision`, and a missing or unknown code is `draft-refused`. Decided by: user
 - What happens when the drafter finds the work already built? Options: leave the issue open under `factory: needs-human` with the code `already-built`; the same with its own `factory: already-built` label; close the issue automatically. Chosen: leave it open under `factory: needs-human`. The refusal must cite at least one real file and line, which the driver checks, and without one the code is `draft-refused`. Decided by: user
 - Can a decision cite the issue as its source? Options: yes with an exact quote, but never as the only source when the plans touch a risky path; yes with an exact quote everywhere; repo files only. Chosen: an exact quote of the title or body, checked by the driver, and a repo file as well when the plans touch a risky path, else the pass stops with `needs-decision`. Decided by: user
-- What happens to a spec with no decisions? Chosen: it is accepted, and the spec reviewer still looks for decisions that should have been listed (#111). Decided by: user, as part of the answer above
+- What happens to a spec with no decisions? Options: accept it unless a plan touches a risky path; accept it everywhere; refuse it everywhere, as today. Chosen: accept it unless a plan touches a risky path, where at least one decision with a file source is needed, else the pass stops with `needs-decision`. The spec reviewer still looks for decisions that should have been listed (#111). Decided by: user
 - How does intake report a labelled issue it skipped? Options: local lines plus one fixed comment on an edited issue; local lines only; move the issue to `factory: needs-human`. Chosen: one line per skipped issue with its remedy in the command output and in `factory status`, and one fixed comment on an issue edited after labelling, not repeated until it is labelled and edited again. An untrusted label and a failed read stay local. The last output line stays `no issue`, which `factoryd` matches. Decided by: user
-- How are two passes at once prevented? Chosen: intake takes the project lease before the pick and holds it to the end of the pass. When it is held, intake exits as busy and changes no label or card. Decided by: call, shown to the user with the next question
+- How are two passes at once prevented? Options: hold the project lease for the whole pass; a separate intake lock while drafting and the project lease only while building. Chosen: the project lease, from before the pick to the end of the pass, although a manual run or approve is refused as busy while intake drafts. When it is held, intake exits as busy and changes no label or card. Decided by: user
 - What happens to an item left as running by a crash? Options: move it to `factory: needs-human` with the code `interrupted`; put it back in the queue once; only report it locally. Chosen: needs-human with `interrupted`, found through a local claim record, so a claim of another machine is never touched. Re-adding the label would approve an edit made during the crashed pass. Decided by: user
-- Does the GitHub comment still name the local draft folder? Options: keep it, drop it. Chosen: drop it, because the repository is public and `factory status` names the reason file. Decided by: call
+- Does the GitHub comment still name the local draft folder? Options: keep it, drop it. Chosen: drop it, because the repository is public and `factory status` names the reason file. Decided by: user

@@ -88,7 +88,7 @@ In `project_lease.rs`, `a_busy_intake_pass_names_no_cancel_command`: the `Held` 
 
 - [ ] **Step 5: Run** `cargo test -j4 -p factory-engine` and `cargo test -j4 -p factory-cli --test intake_cmd`. Expected: all pass, with 5 new engine tests and 1 new CLI test.
 
-- [ ] **Step 6: Update the docs.** Intake holds the project lease as `intake` for the whole pass, so a manual `run` or `approve` waits until it ends, and a pass that finds the project busy changes nothing and exits with 75.
+- [ ] **Step 6: Update the docs.** Intake holds the project lease as `intake` for the whole pass, so a manual `run`, `approve` or `retry` is refused as busy until it ends, and a pass that finds the project busy changes nothing and exits with 75.
 
 ### Task 2: Claims that survive a crash
 
