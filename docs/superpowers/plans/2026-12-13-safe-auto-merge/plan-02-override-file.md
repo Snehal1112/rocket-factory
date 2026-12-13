@@ -66,9 +66,9 @@ fn the_repo_override_resolves() {
 
 `the_repo_override_lists_only_real_paths` parses the file and checks each `risk_paths` entry: an entry that ends in `/**` names an existing folder, and any other entry an existing file.
 
-`every_crate_file_is_classified` walks the `src` folder of every crate in `crates/`, subfolders included, and collects each `.rs` file as a repo-relative path. A helper `fn unclassified(files: &[String], risky: &[String], not_risky: &[&str]) -> Vec<String>` returns the files on neither list. The test asserts that it returns nothing for the real files, that no file is on both lists, and that every `NOT_RISKY` entry exists. Its message says: `classify these files in .factory/override.toml or in NOT_RISKY`.
+`every_crate_file_is_classified` walks every crate folder in `crates/`, leaves out `crates/<crate>/tests/`, and collects each file of any type as a repo-relative path. A helper `fn unclassified(files: &[String], config: &Config, not_risky: &[&str]) -> Vec<String>` returns the files that `classify_paths` does not call risky and that are not in `not_risky`. The config is the resolved one, so the preset's own risk paths count, for example `**/Cargo.toml`. The test asserts that the helper returns nothing for the real files, that no `NOT_RISKY` entry is risky, and that every entry exists. Its message says: `classify these files in .factory/override.toml or in NOT_RISKY`.
 
-`a_new_gate_file_is_reported` calls `unclassified` with `crates/factory-engine/src/approve.rs`, which is on neither list, and expects exactly that path back.
+`a_new_gate_file_is_reported` calls `unclassified` with `crates/factory-engine/src/approve.rs` and `crates/factory-cli/assets/prompt.md`, which are on neither list, and expects exactly those two paths back.
 
 `NOT_RISKY` is a sorted `const NOT_RISKY: &[&str]` in the tests module. `resolve.rs` is on the risk list, so a change to the constant waits for the owner. Fill it with today's unlisted files after reading their names. A file that decides a gate result goes to the owner as a question instead of into the list.
 
@@ -101,6 +101,7 @@ risk_paths = [
   "crates/factory-core/src/resolve.rs",
   "crates/factory-core/src/risk.rs",
   "crates/factory-core/src/verdict.rs",
+  "crates/factory-core/assets/**",
   "crates/factory-core/presets/**",
   "crates/factory-checks/src/plan.rs",
   "crates/factory-checks/src/run.rs",
@@ -132,6 +133,6 @@ Expected: PASS, 0 failed.
 - [ ] **Step 5: Commit, then check the live settings**
 
 Run: `factory project show rocket-factory`
-Expected: the 31 paths are in `risk_paths`, the dependents command is in `checks`, and no problem is printed.
+Expected: the 32 paths are in `risk_paths`, the dependents command is in `checks`, and no problem is printed.
 
 Next plan: none
