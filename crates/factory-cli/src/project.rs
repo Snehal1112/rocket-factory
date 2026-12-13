@@ -276,6 +276,13 @@ fn show(home: &Home, name: &str) -> Result<String, CliError> {
             problems.push(e.to_string());
         }
     }
+    if resolved.config.uses_notion() {
+        if let Some(token) = resolved.config.notion_token_path() {
+            if let Err(e) = factory_agent::read_secret_file(&token, "notion_token_file") {
+                problems.push(e.to_string());
+            }
+        }
+    }
     if resolved.config.reviewers.iter().any(|r| r == "security")
         && !resolved
             .agents

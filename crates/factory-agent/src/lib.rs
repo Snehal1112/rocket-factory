@@ -11,9 +11,10 @@ pub mod spec;
 pub mod stream;
 pub mod usage;
 
-pub use child::AgentStream;
+pub use child::{AgentStream, Secret};
 pub use claude::{
-    check_key_file, installed_plugin_ids, AgentError, ApiKeySource, ClaudeRunner, ALLOW_API_KEY_VAR,
+    check_key_file, installed_plugin_ids, read_secret_file, AgentError, ApiKeySource, ClaudeRunner,
+    ALLOW_API_KEY_VAR,
 };
 pub use codex::{codex_args, CodexRunner, CodexStream};
 pub use events::{AgentEvent, EventKind, EventSink};

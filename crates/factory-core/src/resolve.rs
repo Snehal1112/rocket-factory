@@ -484,6 +484,25 @@ mod tests {
     }
 
     #[test]
+    fn the_repo_override_cannot_set_notion_keys() {
+        let e = env();
+        let r = resolve(
+            &e.home,
+            "p",
+            &Tip::with_override("notion_data_source = \"d9824bdc84454327be8b5b47500af6ce\"\n"),
+        )
+        .expect("resolve");
+        assert!(
+            r.problems
+                .iter()
+                .any(|p| p.contains("may only set risk_paths and checks")),
+            "{:?}",
+            r.problems
+        );
+        assert_eq!(r.config.notion_data_source, None);
+    }
+
+    #[test]
     fn override_risk_paths_are_added_never_removed() {
         let e = env();
         let base = resolve(&e.home, "p", &Tip::default())

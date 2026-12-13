@@ -39,7 +39,19 @@ pub trait AgentStream {
 }
 
 /// A value that must never be printed, so its `Debug` output hides it.
-pub(crate) struct Secret(pub(crate) String);
+#[derive(Clone)]
+pub struct Secret(String);
+
+impl Secret {
+    pub(crate) fn new(value: impl Into<String>) -> Secret {
+        Secret(value.into())
+    }
+
+    /// The hidden value, for the one place that has to send it.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
 
 impl std::fmt::Debug for Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -103,7 +115,7 @@ pub(crate) fn drive<S: AgentStream>(
         command.env_remove(var);
     }
     for (var, value) in &cfg.set_env {
-        command.env(var, &value.0);
+        command.env(var, value.expose());
     }
     let mut child = factory_procgroup::spawn(&mut command)
         .map_err(|e| AgentError::Spawn(cfg.program.to_string_lossy().into_owned(), e))?;

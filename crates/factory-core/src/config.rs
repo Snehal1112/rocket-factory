@@ -1,4 +1,5 @@
 use crate::error::CoreError;
+use crate::ids::normalize_notion_id;
 use crate::risk::glob_match;
 use crate::verdict::REVIEW_ROLES;
 use serde::{Deserialize, Serialize};
@@ -185,6 +186,34 @@ pub struct Config {
     pub intake_model: String,
     /// Per-run cap on weighted tokens for the drafter of one issue.
     pub intake_budget_weighted: u64,
+    /// Where intake takes its work from, `github` or `notion`.
+    pub intake_source: String,
+    /// A file that holds the Notion token. Absolute or `~/`.
+    pub notion_token_file: Option<String>,
+    /// Id of the data source of the Notion database, with or without dashes.
+    pub notion_data_source: Option<String>,
+    /// The App value this project answers to.
+    pub notion_app: Option<String>,
+    /// Notion user ids whose last edit makes a ready card eligible.
+    pub notion_trusted: Vec<String>,
+    /// Name of the select property that holds the app.
+    pub notion_app_property: String,
+    /// Name of the status or select property that holds the status.
+    pub notion_status_property: String,
+    /// Name of the select property that holds the priority. Empty turns priorities off.
+    pub notion_priority_property: String,
+    /// Priority values, highest first, no duplicates. A card without one sorts last.
+    pub notion_priorities: Vec<String>,
+    /// The status of a card the factory may take.
+    pub notion_status_ready: String,
+    /// The status of a card the factory is working on.
+    pub notion_status_running: String,
+    /// The status of a merged card.
+    pub notion_status_done: String,
+    /// The status of a card the factory gave up on.
+    pub notion_status_failed: String,
+    /// The status of a new leftover card.
+    pub notion_status_backlog: String,
     /// Run the spec reviewer agent in `factory new`. The risky-decision check runs whatever this is.
     pub spec_review: bool,
     /// Per-run cap on weighted tokens for one spec review run.
@@ -304,6 +333,20 @@ impl Default for Config {
             intake_trusted: Vec::new(),
             intake_model: "claude-opus-5-5".to_string(),
             intake_budget_weighted: 400_000,
+            intake_source: "github".to_string(),
+            notion_token_file: None,
+            notion_data_source: None,
+            notion_app: None,
+            notion_trusted: Vec::new(),
+            notion_app_property: "App".to_string(),
+            notion_status_property: "Status".to_string(),
+            notion_priority_property: "Priority".to_string(),
+            notion_priorities: ["P0", "P1", "P2"].iter().map(|s| s.to_string()).collect(),
+            notion_status_ready: "Ready".to_string(),
+            notion_status_running: "Building".to_string(),
+            notion_status_done: "Done".to_string(),
+            notion_status_failed: "Needs attention".to_string(),
+            notion_status_backlog: "Backlog".to_string(),
             spec_review: true,
             spec_review_budget_weighted: 100_000,
             kb_path: None,
@@ -467,6 +510,7 @@ impl Config {
                 "intake_poll_minutes and intake_budget_weighted must be above zero".into(),
             ));
         }
+        cfg.check_notion()?;
         let models = [
             &cfg.builder_model,
             &cfg.reviewer_model,
@@ -553,7 +597,7 @@ impl Config {
             ));
         }
         if let Some(file) = cfg.api_key_file.as_deref() {
-            if !(file.starts_with("~/") || Path::new(file).is_absolute()) {
+            if !is_absolute_or_home(file) {
                 return Err(CoreError::Config(
                     "api_key_file must be an absolute path or start with ~/".into(),
                 ));
@@ -639,6 +683,95 @@ impl Config {
         Ok(cfg)
     }
 
+    /// The Notion rules. The keys a Notion project needs are only required while intake is on.
+    fn check_notion(&self) -> Result<(), CoreError> {
+        let bad = |why: String| Err(CoreError::Config(why));
+        // A name with surrounding whitespace would never match the one in Notion.
+        let blank = |name: &str| name.is_empty() || name.trim() != name;
+        if self.intake_source != "github" && !self.uses_notion() {
+            return bad("intake_source must be \"github\" or \"notion\"".into());
+        }
+        if let Some(file) = self.notion_token_file.as_deref() {
+            if !is_absolute_or_home(file) {
+                return bad("notion_token_file must be an absolute path or start with ~/".into());
+            }
+        }
+        if self
+            .notion_data_source
+            .as_deref()
+            .is_some_and(|id| normalize_notion_id(id).is_none())
+        {
+            return bad("notion_data_source must be a Notion id of 32 hex characters".into());
+        }
+        if self
+            .notion_trusted
+            .iter()
+            .any(|id| normalize_notion_id(id).is_none())
+        {
+            return bad("notion_trusted must hold Notion user ids of 32 hex characters".into());
+        }
+        let statuses = [
+            ("notion_status_ready", &self.notion_status_ready),
+            ("notion_status_running", &self.notion_status_running),
+            ("notion_status_done", &self.notion_status_done),
+            ("notion_status_failed", &self.notion_status_failed),
+            ("notion_status_backlog", &self.notion_status_backlog),
+        ];
+        let priority_property =
+            Some(&self.notion_priority_property).filter(|name| !name.is_empty());
+        let names = [
+            ("notion_app", self.notion_app.as_ref()),
+            ("notion_app_property", Some(&self.notion_app_property)),
+            ("notion_status_property", Some(&self.notion_status_property)),
+            ("notion_priority_property", priority_property),
+        ];
+        if let Some((key, _)) = names
+            .into_iter()
+            .chain(statuses.map(|(key, name)| (key, Some(name))))
+            .find(|(_, name)| name.is_some_and(|n| blank(n)))
+        {
+            return bad(format!(
+                "{key} must not be blank or have surrounding whitespace"
+            ));
+        }
+        let priorities = &self.notion_priorities;
+        if priorities
+            .iter()
+            .enumerate()
+            .any(|(i, p)| blank(p) || priorities[..i].contains(p))
+        {
+            return bad("notion_priorities must not hold a blank or repeated value".into());
+        }
+        // Two equal statuses would let the factory pick its own card again.
+        for (i, (key, name)) in statuses.iter().enumerate() {
+            if let Some((other, _)) = statuses[..i]
+                .iter()
+                .find(|(_, n)| n.to_lowercase() == name.to_lowercase())
+            {
+                return bad(format!("{key} must differ from {other}, ignoring case"));
+            }
+        }
+        if self.intake && self.uses_notion() {
+            let missing = [
+                ("notion_token_file", self.notion_token_file.is_none()),
+                ("notion_data_source", self.notion_data_source.is_none()),
+                ("notion_app", self.notion_app.is_none()),
+                ("notion_trusted", self.notion_trusted.is_empty()),
+            ];
+            if let Some((key, _)) = missing.iter().find(|(_, missing)| *missing) {
+                return bad(format!(
+                    "{key} must be set when intake_source is \"notion\""
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// True when intake takes its work from Notion instead of GitHub.
+    pub fn uses_notion(&self) -> bool {
+        self.intake_source == "notion"
+    }
+
     pub fn try_load(path: &Path) -> Result<Config, CoreError> {
         let text = std::fs::read_to_string(path).map_err(|e| CoreError::io(path, e))?;
         Config::parse(&text)
@@ -648,6 +781,12 @@ impl Config {
     /// It does not check that the file exists.
     pub fn api_key_path(&self) -> Option<PathBuf> {
         let path = self.api_key_file.as_deref()?;
+        expand_home(path, std::env::var("HOME").ok().as_deref())
+    }
+
+    /// The Notion token file, expanded as `api_key_path` does. `None` when `notion_token_file` is unset.
+    pub fn notion_token_path(&self) -> Option<PathBuf> {
+        let path = self.notion_token_file.as_deref()?;
         expand_home(path, std::env::var("HOME").ok().as_deref())
     }
 
@@ -709,6 +848,11 @@ pub fn resolve_kb_path(raw: &str, home: Option<&str>) -> Result<PathBuf, KbPathE
     expand_home(raw, home).ok_or_else(|| KbPathError::HomeUnset {
         path: raw.to_string(),
     })
+}
+
+/// The text rule for a secret file setting.
+fn is_absolute_or_home(path: &str) -> bool {
+    path.starts_with("~/") || Path::new(path).is_absolute()
 }
 
 /// Expands a leading `~/` or a lone `~` with `home`. Any other `~` stays as it is.
@@ -1284,6 +1428,94 @@ mod tests {
         assert_eq!(cfg.intake_label, "bot");
         assert_eq!(cfg.priority_labels, ["p1", "p2"]);
         assert_eq!(cfg.intake_trusted, ["alice"]);
+    }
+
+    const NOTION_ON: &str = "intake = true\nintake_source = \"notion\"\nnotion_token_file = \"~/n.key\"\nnotion_data_source = \"d9824bdc-8445-4327-be8b-5b47500af6ce\"\nnotion_app = \"rocket\"\nnotion_trusted = [\"6794760a-1f15-45cd-9c65-0dfe42f5135a\"]\n";
+
+    #[test]
+    fn notion_settings_have_the_documented_defaults() {
+        let cfg = Config::default();
+        assert_eq!(cfg.intake_source, "github");
+        assert!(!cfg.uses_notion());
+        assert_eq!(cfg.notion_token_file, None);
+        assert_eq!(cfg.notion_token_path(), None);
+        assert_eq!(cfg.notion_data_source, None);
+        assert_eq!(cfg.notion_app, None);
+        assert!(cfg.notion_trusted.is_empty());
+        assert_eq!(cfg.notion_app_property, "App");
+        assert_eq!(cfg.notion_status_property, "Status");
+        assert_eq!(cfg.notion_priority_property, "Priority");
+        assert_eq!(cfg.notion_priorities, ["P0", "P1", "P2"]);
+        assert_eq!(cfg.notion_status_ready, "Ready");
+        assert_eq!(cfg.notion_status_running, "Building");
+        assert_eq!(cfg.notion_status_done, "Done");
+        assert_eq!(cfg.notion_status_failed, "Needs attention");
+        assert_eq!(cfg.notion_status_backlog, "Backlog");
+    }
+
+    #[test]
+    fn notion_token_path_is_the_token_file() {
+        let cfg = Config::parse("notion_token_file = \"/keys/notion.key\"").expect("parses");
+        assert_eq!(
+            cfg.notion_token_path(),
+            Some(PathBuf::from("/keys/notion.key"))
+        );
+    }
+
+    #[test]
+    fn bad_notion_settings_are_config_errors() {
+        for bad in [
+            "intake_source = \"jira\"",
+            "notion_token_file = \"n.key\"",
+            "notion_data_source = \"abc\"",
+            "notion_trusted = [\"alice\"]",
+            "notion_app = \" \"",
+            "notion_app_property = \"\"",
+            "notion_status_property = \"\"",
+            "notion_priority_property = \" \"",
+            "notion_status_ready = \" \"",
+            "notion_status_backlog = \"Backlog \"",
+            "notion_priorities = [\"\"]",
+            "notion_priorities = [\"P0\", \"P0\"]",
+            "notion_status_done = \"ready\"",
+        ] {
+            let err = Config::parse(bad).expect_err(bad).to_string();
+            let key = bad.split(' ').next().expect("key");
+            assert!(err.contains(key), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn an_empty_priority_property_is_allowed() {
+        let cfg = Config::parse("notion_priority_property = \"\"").expect("parses");
+        assert!(cfg.notion_priority_property.is_empty());
+    }
+
+    #[test]
+    fn notion_source_needs_token_data_source_app_and_trusted() {
+        assert!(Config::parse(NOTION_ON).expect("complete").uses_notion());
+        for key in [
+            "notion_token_file",
+            "notion_data_source",
+            "notion_app",
+            "notion_trusted",
+        ] {
+            let text: String = NOTION_ON
+                .lines()
+                .filter(|l| !l.starts_with(key))
+                .map(|l| format!("{l}\n"))
+                .collect();
+            let err = Config::parse(&text).expect_err(key).to_string();
+            assert!(err.contains(key), "{err}");
+        }
+    }
+
+    #[test]
+    fn notion_settings_may_be_incomplete_while_intake_is_off() {
+        let cfg =
+            Config::parse("intake_source = \"notion\"\nnotion_app = \"rocket\"").expect("parses");
+        assert!(cfg.uses_notion());
+        assert!(!cfg.intake);
     }
 
     #[test]
