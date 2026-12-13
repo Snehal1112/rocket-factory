@@ -85,7 +85,9 @@ fn reviewed_head_is_optional_and_round_trips() {
 | `an_unknown_reviewed_head_reviews_the_whole_job` | `review_decide.rs` | `reviewed_head` is 40 zeros | the merge base |
 | `a_second_review_of_one_head_is_whole` | `review_decide.rs` | `review_stage` runs twice on H1 | the merge base, both times |
 | `one_missing_role_keeps_the_old_start` | `multi_review.rs` | round 1: code says CHANGES, security gives no verdict; round 2 passes | the merge base, for both roles; `reviewed_head` is `None` after round 1 |
-| `a_fix_after_a_failed_sync_covers_the_merge` | `sync_review.rs` | an approved head, `main` moves, the sync's checks fail, a retry starts a fix round that passes | the approved head |
+| `a_fix_after_a_failed_sync_covers_the_merge` | `sync_review.rs` | an approved head, `main` moves, the sync's checks fail, a rework starts a fix round that passes | the approved head |
+
+The rework in `a_fix_after_a_failed_sync_covers_the_merge` does what `rework` in `factory-cli/src/commands.rs` does for `ReworkKind::NextRound`: it writes `changes-r<n>.md` and moves the job to the next round at stage `build`. Do not use `retry_job` there, because `SyncCaller::Retry` clears the field and reviews the whole job.
 
 Also assert in `a_fix_after_a_review_is_reviewed_alone` that `reviewed_head` is H1 after round 1 and H2 after round 2.
 

@@ -93,22 +93,31 @@ Add `.factory/override.toml` to the repo. Override files only add to a project's
 - `crates/factory-core/src/`: `risk.rs`, `verdict.rs`, `gate.rs`, `cargo_lock.rs`,
   `config.rs`, `resolve.rs`, `board.rs`
 - `crates/factory-core/presets/**`, the preset settings and agent prompts
-- `crates/factory-git/src/sign.rs`, `crates/factory-supervisor/src/token.rs`
+- `crates/factory-checks/src/`: `plan.rs`, `run.rs`, `workspace.rs`
+- `crates/factory-git/src/`: `merge.rs`, `sign.rs`
+- `crates/factory-supervisor/src/`: `admit.rs`, `queue.rs`, `request.rs`, `token.rs`
+- `crates/factory-agent/src/`: `claude.rs`, `spec.rs`
+- `crates/factory-cli/src/commands.rs`
 - `scripts/install.sh`, `scripts/release.sh`
 
-Measured on the 112 merged jobs, this list would have stopped 64 of them, and 17 of the last 30. One of
+The first list, without the check, merge, approve request and agent launch files of the other crates, would
+have stopped 64 of the 112 merged jobs, and 17 of the last 30. One of
 those 30 waited for a human before. The owner chose the large list over two smaller ones, which would
 have stopped 7 and 14 of the last 30. `build.rs` and `board.rs` were added after that choice, because they
 hold the review range and the approve rule. They add one job to the last 30.
+The spec review then asked for the other crates. With their ten files and the new-file test below, 22 of the
+last 30 jobs would have stopped. The owner chose that.
 
 A test in `factory-core` loads the file through the normal resolver and fails when a listed path
 matches no file in the repo, so a rename cannot drop a file from the list.
 
-New files fail closed. A second test finds every `.rs` file under `crates/factory-engine/src/` and
-`crates/factory-core/src/`, subfolders included. It fails when a file is neither on the risk list nor
-on an explicit "not risky" list. That list is a constant in the tests module of `resolve.rs`. Both
-lists live in risky files, so a job that adds a source file there must edit one of them, and then
-waits for the owner.
+New files fail closed. A second test finds every `.rs` file under `crates/*/src/`, subfolders included.
+It fails when a file is neither on the risk list nor on an explicit "not risky" list. That list is a
+constant in the tests module of `resolve.rs`. Both lists live in risky files, so a job that adds a
+source file must edit one of them, and then waits for the owner.
+
+The dashboard is not on the list. It holds no approve rule: it sends requests to the API, and the
+supervisor and the driver check them.
 
 ### 3. Dependent crates are tested
 
@@ -225,7 +234,8 @@ round 1 fails its checks, the whole diff is reviewed by hand.
 - Failed checks in round 1, pass in round 2: the review diff holds both rounds.
 - Review asks for changes, round 2 fails checks, round 3 passes: the diff starts at round 1's head.
 - A round with a missing verdict: the next review still covers it.
-- A sync whose checks fail, then a fix round: the review covers the merge and the fix.
+- A sync of an approved head whose checks fail, then a rework: the review covers the merge and the fix. A
+  retry that syncs reviews the whole job, as today.
 - Review, changes, fix, review: the second review sees only the fix.
 - A rebased branch and a re-reviewed head: both review the whole job.
 - A sync that stops on failed checks parks as `checks-failed` under the `checks` gate, on both paths.
@@ -263,7 +273,7 @@ Review range, step 1:
 Override file, step 2:
 
 - A change to a listed file makes the diff risky, and a listed path that does not exist fails a test.
-- A source file of `factory-engine` or `factory-core` that is on neither list fails a test.
+- A source file of any crate that is on neither list fails a test.
 - A changed crate also tests its direct dependents.
 
 Approve rule, step 3, first job:
@@ -295,7 +305,8 @@ Card, step 3, second job:
 - `--override` with `--waive` can merge over open blockers. Decided by: user
 - An override covers one head only, and a sync that fails checks asks again. Decided by: user
 - A merge of an unreviewed head writes `review: skipped`. Decided by: user
-- New source files in the two crates must be classified, or a test fails. Options: a classifying test, both folders risky, the fixed list only. Chosen: the test. Decided by: user
+- New source files must be classified, or a test fails. Options: a classifying test, both folders risky, the fixed list only. Chosen: the test. Decided by: user
+- The safety rules cover every crate, with ten more gate files on the list. Options: all crates, checks and merge only, engine and core only. Chosen: all crates. Decided by: user
 
 ## Left to the builder
 

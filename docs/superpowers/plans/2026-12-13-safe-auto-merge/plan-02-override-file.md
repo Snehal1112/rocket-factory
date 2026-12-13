@@ -30,7 +30,7 @@
 
 1. A listed file is renamed. The list must not lose it in silence. Pinned by `the_repo_override_lists_only_real_paths`.
 2. A typo in the file makes every job risky. The test must fail first. Pinned by `the_repo_override_resolves`.
-3. A new gate file is added and nobody lists it. The test must name it. Pinned by `every_gate_crate_file_is_classified`.
+3. A new gate file is added and nobody lists it. The test must name it. Pinned by `every_crate_file_is_classified`.
 
 ---
 
@@ -66,7 +66,7 @@ fn the_repo_override_resolves() {
 
 `the_repo_override_lists_only_real_paths` parses the file and checks each `risk_paths` entry: an entry that ends in `/**` names an existing folder, and any other entry an existing file.
 
-`every_gate_crate_file_is_classified` walks `crates/factory-engine/src` and `crates/factory-core/src`, subfolders included, and collects each `.rs` file as a repo-relative path. A helper `fn unclassified(files: &[String], risky: &[String], not_risky: &[&str]) -> Vec<String>` returns the files on neither list. The test asserts that it returns nothing for the real files, that no file is on both lists, and that every `NOT_RISKY` entry exists. Its message says: `classify these files in .factory/override.toml or in NOT_RISKY`.
+`every_crate_file_is_classified` walks the `src` folder of every crate in `crates/`, subfolders included, and collects each `.rs` file as a repo-relative path. A helper `fn unclassified(files: &[String], risky: &[String], not_risky: &[&str]) -> Vec<String>` returns the files on neither list. The test asserts that it returns nothing for the real files, that no file is on both lists, and that every `NOT_RISKY` entry exists. Its message says: `classify these files in .factory/override.toml or in NOT_RISKY`.
 
 `a_new_gate_file_is_reported` calls `unclassified` with `crates/factory-engine/src/approve.rs`, which is on neither list, and expects exactly that path back.
 
@@ -102,8 +102,18 @@ risk_paths = [
   "crates/factory-core/src/risk.rs",
   "crates/factory-core/src/verdict.rs",
   "crates/factory-core/presets/**",
+  "crates/factory-checks/src/plan.rs",
+  "crates/factory-checks/src/run.rs",
+  "crates/factory-checks/src/workspace.rs",
+  "crates/factory-git/src/merge.rs",
   "crates/factory-git/src/sign.rs",
+  "crates/factory-supervisor/src/admit.rs",
+  "crates/factory-supervisor/src/queue.rs",
+  "crates/factory-supervisor/src/request.rs",
   "crates/factory-supervisor/src/token.rs",
+  "crates/factory-agent/src/claude.rs",
+  "crates/factory-agent/src/spec.rs",
+  "crates/factory-cli/src/commands.rs",
   "scripts/install.sh",
   "scripts/release.sh",
 ]
@@ -122,6 +132,6 @@ Expected: PASS, 0 failed.
 - [ ] **Step 5: Commit, then check the live settings**
 
 Run: `factory project show rocket-factory`
-Expected: the 21 paths are in `risk_paths`, the dependents command is in `checks`, and no problem is printed.
+Expected: the 31 paths are in `risk_paths`, the dependents command is in `checks`, and no problem is printed.
 
 Next plan: none
