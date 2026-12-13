@@ -26,6 +26,7 @@ mod merge;
 mod message;
 mod minors;
 mod notes;
+pub mod notion;
 mod one_job;
 mod park;
 mod permissions;

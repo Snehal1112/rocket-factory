@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod notion;
+
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
