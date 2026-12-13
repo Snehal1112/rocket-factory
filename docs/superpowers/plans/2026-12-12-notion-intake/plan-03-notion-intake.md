@@ -20,7 +20,7 @@
 - The address is `https://api.notion.com`. No setting or variable changes it. Every request sends `Notion-Version: 2026-03-11`.
 - Redirects off, 30 seconds in total per request, at most 10 MB per reply, at most 3 tries.
 - A 429 is retried for every call after `Retry-After`: 1 second when absent, 60 at most. A 5xx or a connection error is retried only for reads and status updates, never for a comment or a new page.
-- No error, log line or `Debug` output contains the token.
+- No error, log line or `Debug` output contains the token. No error holds text that came from the server.
 - The module is `pub`, so its items are not reported as unused before the source uses them.
 
 ## File Structure
@@ -60,12 +60,12 @@
 ```rust
 #[derive(Debug, thiserror::Error)]
 pub enum NotionError {
-    #[error("Notion replied {status} {code}: {message}")]
-    Status { status: u16, code: String, message: String },
+    #[error("Notion replied {status} {code}")]
+    Status { status: u16, code: &'static str },
     #[error("cannot reach Notion: {0}")]
-    Transport(String),
+    Transport(&'static str),
     #[error("unexpected reply from Notion: {0}")]
-    Reply(String),
+    Reply(&'static str),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Repeat { Safe, OnlyWhenLimited }
@@ -131,7 +131,8 @@ fn a_rate_limited_call_waits_and_retries() {
 | `a_comment_is_not_retried_after_a_server_error` | 503, 200 | error with 503, 1 request |
 | `a_read_is_retried_after_a_server_error` | 503, then 200 `{"name": "Alice"}` to `user_name` | `Some("Alice")`, 2 requests |
 | `a_redirect_is_not_followed` | 302 with `Location` to a second server | error with 302, the second server saw nothing |
-| `an_error_never_contains_the_token` | 400 with message `bad token ntn_topsecret` | neither `{err}`, `{err:?}` nor `{client:?}` contains `topsecret` |
+| `an_error_never_contains_the_token` | loop over three 400 replies, each with a new server: message `bad token ntn_topsecret`; a message of 195 `x` and then `ntn_topsecret`, so the token crosses character 200; code `ntn_topsecret` | neither `{err}`, `{err:?}` nor `{client:?}` contains `ntn_` or `topsecret` |
+| `an_error_has_no_text_from_the_server` | 400 with code `validation_error` and message `free words`; then 400 with code `made_up` | `Notion replied 400 validation_error`; then `Notion replied 400 unknown_code` |
 | `a_reply_that_is_not_json_is_an_error` | 200 with body `<html>` | `NotionError::Reply` |
 
 - [ ] **Step 5: Run them to see them fail**
@@ -139,7 +140,7 @@ fn a_rate_limited_call_waits_and_retries() {
 Run: `cargo test -j4 -p factory-engine --test notion_client`
 Expected: FAIL to compile, `could not find 'notion' in 'factory_engine'`.
 
-- [ ] **Step 6: Implement.** `new` turns `https_only` on, `with_base` does not. An error message is cut to 200 characters and any copy of the token in it becomes `[redacted]`. `Transport` uses the error's text without the request. Wait 1 second between tries after a 5xx or a connection error. Read the body with a 10 MB limit, and treat a longer one as `Reply`.
+- [ ] **Step 6: Implement.** `new` turns `https_only` on, `with_base` does not. The reply's `code` is looked up in a constant list and the list's own `&'static str` is used, or `unknown_code` when it is absent, not a string or not listed. The list: `invalid_json`, `invalid_request_url`, `invalid_request`, `invalid_grant`, `validation_error`, `missing_version`, `invalid_beta`, `unauthorized`, `restricted_resource`, `object_not_found`, `conflict_error`, `rate_limited`, `internal_server_error`, `bad_gateway`, `service_unavailable`, `database_connection_unavailable`, `gateway_timeout`, `service_overload`. The reply's `message` is never read. `Transport` is `timed out` for a `ureq` timeout and `connection failed` for anything else. `Reply` holds a fixed text or the name of the expected field. Wait 1 second between tries after a 5xx or a connection error. Read the body with a 10 MB limit, and treat a longer one as `Reply`.
 
 - [ ] **Step 7: Run them to see them pass**
 

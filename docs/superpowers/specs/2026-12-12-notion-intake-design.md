@@ -35,7 +35,8 @@ Notion facts this design rests on, from its API reference, version `2026-03-11`:
 
 ## Non-goals
 
-- No agent gets access to Notion, the token or the network.
+- The factory gives no agent the token or a way to call Notion, and the drafter has no shell and no network. This is not a wall around the builder. It runs as the same user, can read files outside the worktree and runs test code it wrote, so it could read the token file and use the network.
+- This design does not confine the builder. The same gap exists today for `api_key_file`, and GitHub issue 93 tracks it. Section 9 says what a user does to limit the damage.
 - GitHub intake does not change its behaviour.
 - The factory does not push or deploy. `Done` means merged into the local base branch, as today.
 
@@ -122,7 +123,8 @@ New folder `crates/factory-engine/src/notion/`, with `client.rs` using `ureq` 3 
 - Redirects are off, the total timeout is 30 seconds per request, and a reply over 10 MB is an error.
 - Calls: read the data source, query it (following `next_cursor`), read a page, read its blocks, update a status, add a comment, create a page.
 - Retries: at most 3 tries. A 429 is retried for every call, after `Retry-After` (1 second when absent, 60 at most). A 5xx or connection error is retried only for reads and status updates, never for a comment or a new page, so nothing is posted twice.
-- The token type has no readable `Debug` output. No error, log line, event or comment contains the token. `read_key_file` becomes a shared function that takes the setting's name for its messages.
+- Errors hold no text from the server. A `Status` error has the HTTP status and a `code` that is one of the documented Notion codes, or `unknown_code` for any other value. The reply's `message` is dropped. The other errors use fixed texts and the names of expected fields.
+- The token type has no readable `Debug` output. The driver puts the token in no error, log line, event or comment. `read_key_file` becomes a shared function that takes the setting's name for its messages.
 
 ### 4. Picking a card
 
@@ -184,7 +186,11 @@ After the last plan merges, each bullet of the spec's `## Follow-ups` becomes on
 
 ### 9. The setup guide
 
-`docs/guides/notion-intake.md` covers the Notion connection and its capabilities, the database fields, the settings, `--check`, a manual test that also edits a card's text as an untrusted person and sees `--check` report it, and what happens between a card and its merge: the drafter writes the spec and plans without an interview, and nobody approves them before the build. It holds this card template:
+`docs/guides/notion-intake.md` covers the Notion connection and its capabilities, the database fields, the settings, `--check`, a manual test that also edits a card's text as an untrusted person and sees `--check` report it, and what happens between a card and its merge: the drafter writes the spec and plans without an interview, and nobody approves them before the build.
+
+The guide has a section `What the token can reach`. It says that the drafter cannot read the token, that the builder runs as your user and could read the token file, and that the trusted list is the main protection. It tells the user to share only the one task database with the connection, to give the connection only the listed capabilities, to use a connection made for the factory alone, to leave the connection's own id out of `notion_trusted`, and to replace the token in Notion when a build looks wrong.
+
+It also holds this card template:
 
 ```
 What: the change, in one or two sentences.
@@ -206,6 +212,7 @@ The template is advice. The factory does not check for these lines.
 | Person sets a failed card to Ready again | It is a new trusted edit, so the card is eligible again |
 | Notion automation or the factory made the last edit | The editor is a bot id, so the card waits unless that id is trusted |
 | Trusted person makes a small edit to a card others wrote | The card is eligible. That person vouches for all of it |
+| A misled build reads the token file | Not prevented. The token reaches only what is shared with the connection, and a card it edits has a bot as its last editor, so it is not built |
 | Empty body | Allowed. The drafter works from the title or refuses |
 | Empty title | The job's feature text is `untitled card` |
 | `#12` in a title | The `#` is removed, as for issues today |
@@ -220,7 +227,7 @@ The template is advice. The factory does not check for these lines.
 
 `factory-engine`, GitHub: the label, comment and job assertions of `tests/intake.rs` stay as they are. Only the type of the outcome's item changes.
 
-`factory-engine`, Notion, against a local `tiny_http` server: `a_rate_limited_call_waits_and_retries`, `a_comment_is_not_retried_after_a_server_error`, `a_redirect_is_not_followed`, `an_error_never_contains_the_token`, `a_query_follows_the_cursor`, `a_status_group_match_is_not_ready`, `pick_orders_by_priority_then_age`, `an_untrusted_last_editor_is_skipped`, `a_card_edited_during_the_read_is_skipped`, `every_own_content_block_is_read`, `a_block_off_the_list_refuses_the_card`, `a_linked_title_never_reaches_the_text`, `an_unknown_text_item_refuses_the_card`, `a_mention_in_a_title_never_gives_its_label`, `a_long_card_is_refused_with_its_code`, `a_missing_status_option_fails_before_the_claim`, `a_merged_card_is_done_with_fixed_comments`, `a_failed_card_comment_has_no_path_or_agent_text`, `follow_ups_become_backlog_cards`, `a_failed_follow_up_still_sets_done`, `a_card_job_never_writes_to_github`, `a_later_plan_of_a_card_series_keeps_the_marker`, `the_drafter_spec_holds_no_token`, `the_card_prompt_quotes_the_card`, `a_refused_card_starts_no_agent`, `an_empty_title_becomes_untitled_card`, `a_trashed_card_is_skipped`.
+`factory-engine`, Notion, against a local `tiny_http` server: `a_rate_limited_call_waits_and_retries`, `a_comment_is_not_retried_after_a_server_error`, `a_redirect_is_not_followed`, `an_error_never_contains_the_token`, `an_error_has_no_text_from_the_server`, `a_query_follows_the_cursor`, `a_status_group_match_is_not_ready`, `pick_orders_by_priority_then_age`, `an_untrusted_last_editor_is_skipped`, `a_card_edited_during_the_read_is_skipped`, `every_own_content_block_is_read`, `a_block_off_the_list_refuses_the_card`, `a_linked_title_never_reaches_the_text`, `an_unknown_text_item_refuses_the_card`, `a_mention_in_a_title_never_gives_its_label`, `a_long_card_is_refused_with_its_code`, `a_missing_status_option_fails_before_the_claim`, `a_merged_card_is_done_with_fixed_comments`, `a_failed_card_comment_has_no_path_or_agent_text`, `follow_ups_become_backlog_cards`, `a_failed_follow_up_still_sets_done`, `a_card_job_never_writes_to_github`, `a_later_plan_of_a_card_series_keeps_the_marker`, `the_drafter_spec_holds_no_token`, `the_card_prompt_quotes_the_card`, `a_refused_card_starts_no_agent`, `an_empty_title_becomes_untitled_card`, `a_trashed_card_is_skipped`.
 
 `factory-supervisor`: `card_result_lines_are_classified`. `factory-cli`: `intake_check_lists_ready_cards_and_editors`, `intake_check_refuses_a_github_project`, `intake_check_names_missing_settings_and_changes_nothing`, `project_show_reports_a_bad_notion_token_file`.
 
@@ -246,7 +253,7 @@ A run against a real Notion workspace is a manual step in the guide, since tests
 ## Constraints
 
 - Board fields are optional, so older boards load and the dashboard keeps working.
-- Agents never write the board, the ledger or Notion.
+- Only the driver writes the board, the ledger and Notion. No agent is asked to or given a tool for it.
 - `Cargo.toml` and `Cargo.lock` are risky paths, so the plan that adds `ureq` can stop for a person's approval. Keep the dependency in one plan.
 - The Notion connection needs these capabilities and no more: read, update and insert content, insert comments, and read user information without email.
 
@@ -260,7 +267,8 @@ A run against a real Notion workspace is a manual step in the guide, since tests
 - Each follow-up of a merged card job is a Backlog card with the same app and a link to the original.
 - Comments hold no agent text and no local path.
 - A card job writes nothing to GitHub and its commits have no `Fixes` line.
-- The token is in no log, event, error, comment, prompt or agent environment variable.
+- The driver puts the token in no log, event, error, comment, prompt or agent environment variable, and no error holds text from Notion's reply.
+- The guide says that the builder could read the token file and how to limit what the token reaches.
 - GitHub intake keeps its labels, comments and order.
 - `factory intake --check` names setup problems, ready cards and their last editors, and changes nothing.
 - A setup guide covers the connection, the database fields, the settings, a card template and a manual test.
@@ -273,6 +281,7 @@ A run against a real Notion workspace is a manual step in the guide, since tests
 ## Follow-ups
 
 - Show the Notion card link on the dashboard's job and draft cards.
+- Confine what the builder and the checks can read and reach, so a build cannot read key files. Related to GitHub issue 93.
 
 ## Decisions
 
@@ -291,3 +300,5 @@ A run against a real Notion workspace is a manual step in the guide, since tests
 - The Notion address is fixed in the code, so a setting can never send the token elsewhere. Confirmed by the user. Decided by: user
 - The card comments leave out the local draft path that GitHub comments include, because a Notion workspace is often shared more widely. Confirmed by the user. Decided by: user
 - Does a person approve the drafted spec and plans of a card before the build? Options: build without a stop, an optional Waiting for approval step per project. Chosen: build without a stop, so setting a card to Ready is the approval, and risky changes still stop before the merge. Decided by: user
+- The builder runs as the user and could read the token file. What to do? Options: correct the claim, limit what the token reaches and confine the builder in separate work; confine the builder first and then build Notion; have a person approve each card's plans before the build. Chosen: correct the claim, say the risk in the guide, limit the token to the one database, and confine the builder separately. Decided by: user
+- Errors hold only the HTTP status and a known Notion code, never text from the server. Decided by: call
