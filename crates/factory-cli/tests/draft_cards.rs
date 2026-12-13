@@ -266,6 +266,58 @@ fn new_writes_spec_gates_into_every_job_of_a_series() {
     }
 }
 
+/// A spec reviewer that never approves.
+struct ChangesRunner;
+
+impl factory_agent::AgentRunner for ChangesRunner {
+    fn run(&self, _spec: &factory_agent::AgentSpec) -> factory_agent::AgentRun {
+        factory_agent::AgentRun::done("- [blocker] unclear goal\nVERDICT: CHANGES")
+    }
+}
+
+#[test]
+fn an_accepted_unapproved_spec_review_is_waived() {
+    let mut fx = Fixture::new();
+    enable_gate_record(&fx);
+    fx.ctx = factory_cli::CliCtx::new(
+        fx.root.clone(),
+        std::sync::Arc::new(ChangesRunner),
+        "tester",
+    );
+    let folder = two_plan_folder(&fx);
+    fx.run(&[
+        "new",
+        "demo",
+        "f",
+        "--plans",
+        folder.to_str().expect("utf8"),
+        "--accept-spec",
+        "checked by hand",
+    ])
+    .expect("new");
+    let layout = factory_core::Layout::in_repo(&fx.root);
+    let stem: String = std::fs::read_dir(layout.spec_reviews_dir())
+        .expect("spec reviews dir")
+        .filter_map(|e| {
+            e.ok()?
+                .path()
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+        })
+        .find(|stem| stem != "usage")
+        .expect("review file");
+    let lines = read(&job_dirs(&fx)[0]);
+    let review = lines
+        .iter()
+        .find(|l| l.gate == GateKey::SpecReview)
+        .expect("spec-review line");
+    assert_eq!(review.result, GateResult::Waived);
+    assert_eq!(
+        review.detail,
+        format!("not approved, review {}", &stem[..8])
+    );
+}
+
 /// A one-plan folder whose plan lacks the `**Interfaces:**` marker when `warn` is set.
 fn spec_check_detail(warn: bool) -> String {
     let fx = Fixture::new();

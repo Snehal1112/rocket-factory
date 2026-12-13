@@ -1169,6 +1169,25 @@ fn no_tests_line(files: Vec<(&'static str, &'static str)>) -> factory_core::gate
 }
 
 #[test]
+fn a_commit_call_is_not_a_test_marker() {
+    let mut fx = Fixture::new();
+    fx.config.gate_record = true;
+    fx.config.require_tests = false;
+    let effect: Effect = Box::new(|spec| {
+        std::fs::create_dir_all(spec.cwd.join("src")).expect("mkdir");
+        std::fs::write(spec.cwd.join("src/a.rs"), "commit(x);\n").expect("write file");
+        "done".to_string()
+    });
+    let runner: ScriptedRunner = scripted(vec![effect]);
+    fx.engine(&runner).build_stage().expect("build");
+    fx.engine(&runner).checks_stage().expect("checks");
+    let lines = lines_of(&fx, GateKey::NoTests);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0].result, GateResult::Note);
+    assert!(lines[0].detail.contains("src/a.rs"), "{:?}", lines[0]);
+}
+
+#[test]
 fn the_no_tests_gate_names_what_it_found() {
     let one = no_tests_line(vec![("a.txt", "x\n"), ("a_test.rs", "x\n")]);
     assert_eq!(one.result, GateResult::Pass);

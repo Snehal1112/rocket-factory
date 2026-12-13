@@ -141,7 +141,7 @@ pub fn added_test_files(diff_text: &str, config: &Config) -> Vec<String> {
 
 /// True when an added line of `path` makes the file count as holding a test.
 fn is_test_line(path: &str, added: &str, markers: &[&str], config: &Config) -> bool {
-    matches_any(&config.test_paths, DEFAULT_TEST_PATHS, path)
+    (matches_any(&config.test_paths, DEFAULT_TEST_PATHS, path) && !is_doc_path(&normalize(path)))
         || (!code_paths_of(&[path], config).is_empty()
             && markers.iter().any(|m| holds_marker(added, m)))
 }
@@ -330,6 +330,17 @@ mod tests {
     /// The files that hold an added test, for one added line in `path`.
     fn found(path: &str, line: &str, c: &Config) -> Vec<String> {
         added_test_files(&one_file(path, &format!("+{line}\n")), c)
+    }
+
+    #[test]
+    fn a_doc_under_a_test_path_is_not_a_test() {
+        let c = cfg();
+        assert!(found("crates/a/tests/README.md", "# notes", &c).is_empty());
+        assert!(found("docs/tests/a.md", "text", &c).is_empty());
+        assert_eq!(
+            found("crates/a/tests/it.rs", "x", &c),
+            ["crates/a/tests/it.rs"]
+        );
     }
 
     #[test]
