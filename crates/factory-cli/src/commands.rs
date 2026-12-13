@@ -8,6 +8,7 @@ use factory_core::{
     ignored_keys_in, outcome_lines, resolve, AgentFile, Config, CostsFile, Home, Layout,
     ParkRecord, Stage,
 };
+use factory_engine::notion::NotionClient;
 use factory_engine::{
     costs_path, create_job_with_spec_accepting, create_one_job_accepting, create_replacement,
     find_draft, force_release_project_lease, gather_costs, lease_is_live, merge_stage, now_secs,
@@ -60,6 +61,8 @@ pub struct CliCtx {
     pub notes: Vec<String>,
     /// An injected issue tracker. `None` means the real `gh` one. Tests use it.
     pub tracker: Option<Arc<dyn factory_engine::Tracker>>,
+    /// An injected Notion client. `None` means one is made from the token file. Tests use it.
+    pub notion: Option<Arc<NotionClient>>,
     /// The factory home of a registered project. `None` for a repository-local context.
     pub home: Option<Home>,
     /// The registered project name, used to match queued requests. `None` for a repository-local context.
@@ -84,6 +87,7 @@ impl CliCtx {
             blocked: None,
             notes: Vec::new(),
             tracker: None,
+            notion: None,
             home: None,
             project_name: None,
         }
@@ -92,6 +96,12 @@ impl CliCtx {
     /// A context whose driver uses this tracker instead of `gh`. Tests use it.
     pub fn with_tracker(mut self, tracker: Arc<dyn factory_engine::Tracker>) -> CliCtx {
         self.tracker = Some(tracker);
+        self
+    }
+
+    /// A context whose intake uses this Notion client. Tests use it.
+    pub fn with_notion(mut self, client: Arc<NotionClient>) -> CliCtx {
+        self.notion = Some(client);
         self
     }
 
@@ -120,6 +130,7 @@ impl CliCtx {
             blocked: None,
             notes: Vec::new(),
             tracker: None,
+            notion: None,
             home: None,
             project_name: None,
         })
@@ -184,6 +195,7 @@ impl CliCtx {
             blocked,
             notes: resolved.notes,
             tracker: None,
+            notion: None,
             home: Some(home.clone()),
             project_name: Some(name.to_string()),
         };
@@ -438,6 +450,7 @@ pub fn dispatch(cli: Cli, ctx: &CliCtx) -> Result<String, CliError> {
             json,
             delivery,
         } => crate::probe::run_probe_command(ctx, harness, &role, json, delivery),
+        Command::Intake { check: true, .. } => crate::intake::run_intake_check(ctx),
         Command::Intake { dry_run, .. } => crate::intake::run_intake_command(ctx, dry_run),
         Command::Project { .. } => Err(CliError::Refused(
             "project commands do not need a repository, run them through project::run".into(),

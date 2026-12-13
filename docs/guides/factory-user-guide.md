@@ -735,7 +735,10 @@ Intake turns GitHub issues into jobs without a `/factory` session. It needs `gh`
 
 ```
 factory intake [--once] [--dry-run]
+factory intake --check
 ```
+
+Intake can take its work from a Notion database instead: set `intake_source = "notion"` and follow `notion-intake.md`. `--check` belongs to that source only: it reports the setup problems, or the ready cards and their last editors, and changes nothing. The rest of this section is about GitHub.
 
 One call handles one issue: it picks it, drafts the spec and plans, builds the job and settles the issue. `--dry-run` only names the issue. `--once` is accepted and changes nothing, because one pass is the only mode. The project needs `intake = true`.
 
@@ -1558,6 +1561,7 @@ factory kb-refresh --job <id>
 
 # Issue intake
 factory intake [--dry-run]
+factory intake --check     # Notion only
 
 # Maintenance
 factory project list | which [PATH] | remove <name> [--force]

@@ -207,17 +207,20 @@ pub enum Command {
         #[arg(long, value_parser = delivery_parser(), default_value = "agent")]
         delivery: Delivery,
     },
-    /// Build one labelled GitHub issue from spec to merge.
+    /// Build one labelled GitHub issue or one ready Notion card from spec to merge.
     ///
-    /// It picks the issue, drafts its spec and plans, builds the job and settles it. The project
-    /// needs `intake = true`.
+    /// It picks the item, drafts its spec and plans, builds the job and settles it. The project
+    /// needs `intake = true`, and `intake_source` chooses between GitHub and Notion.
     Intake {
-        /// Run one pass and exit. A pass is always one issue, so this is the only mode.
+        /// Run one pass and exit. A pass is always one item, so this is the only mode.
         #[arg(long)]
         once: bool,
-        /// Name the issue that would be picked and change nothing.
+        /// Name the item that would be picked and change nothing.
         #[arg(long)]
         dry_run: bool,
+        /// Check the Notion setup, list the ready cards and their last editors, and change nothing.
+        #[arg(long, conflicts_with_all = ["once", "dry_run"])]
+        check: bool,
     },
     /// Track a feature that is still being specified.
     Spec {
@@ -653,13 +656,18 @@ mod tests {
             let mut argv = vec!["factory", "intake"];
             argv.extend_from_slice(args);
             match Cli::try_parse_from(argv).expect("parses").command {
-                Command::Intake { once, dry_run } => (once, dry_run),
+                Command::Intake { once, dry_run, .. } => (once, dry_run),
                 other => panic!("not an intake: {other:?}"),
             }
         };
         assert_eq!(flags(&["--once"]), (true, false));
         assert_eq!(flags(&["--dry-run"]), (false, true));
         assert_eq!(flags(&[]), (false, false));
+        for other in ["--once", "--dry-run"] {
+            let err = Cli::try_parse_from(["factory", "intake", "--check", other]);
+            let err = err.expect_err("conflict");
+            assert_eq!(err.kind(), ErrorKind::ArgumentConflict);
+        }
     }
 
     #[test]

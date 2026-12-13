@@ -149,7 +149,7 @@ The builder also gets deny rules for `Edit` and `Write` on the job folder, so it
 | `minor_tickets` | bool | true | After a merge, file one ticket with a checklist of the open `[minor]` findings of the last review. It needs no `tickets_on_merge`, applies to every plan of a series and never changes the merge. |
 | `gate_record` | bool | false | Write gates.jsonl in each job folder, one line per gate result, for the dashboard's gate strip. |
 | `intake` | bool | false | Turns on intake polling and `factory intake`. |
-| `intake_source` | string | `"github"` | Where intake takes its work: `"github"` or `"notion"`. A project uses one, never both. The Notion source is not available yet, so `factory intake` refuses a Notion project. |
+| `intake_source` | string | `"github"` | Where intake takes its work: `"github"` or `"notion"`. A project uses one, never both. For the setup see `../guides/notion-intake.md`. |
 | `intake_label` | string | `"factory"` | The label that makes an open issue eligible. Not empty, no comma. GitHub only. |
 | `priority_labels` | list of strings | `["priority: P0", "priority: P1", "priority: P2"]` | Priority labels, highest first, no duplicates. An issue without one is picked last. GitHub only. |
 | `intake_poll_minutes` | integer | 15 | Minutes between polls of `factoryd`. At least 1. |

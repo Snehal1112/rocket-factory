@@ -29,6 +29,7 @@ This index lists each spec with its plans. It does not track whether a series me
 | Structured logging gaps | `specs/2026-10-24-structured-logging-design.md` | `plans/2026-10-24-structured-logging/` |
 | Act on review findings | `specs/2026-10-29-act-on-review-findings-design.md` | `plans/2026-10-29-act-on-review-findings/` |
 | Harness hardening (issue #40) | `specs/2026-10-30-harness-hardening-design.md` | `plans/2026-10-30-harness-hardening/` |
+| Notion as a work source | `specs/2026-12-12-notion-intake-design.md` | `plans/2026-12-12-notion-intake/` |
 
 Plans with no spec of their own:
 
