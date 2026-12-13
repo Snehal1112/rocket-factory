@@ -464,6 +464,7 @@
   let actJob = "";
   let actProject = "";
   let actBlockers = false;
+  let actHead = "";
 
   // The button names its own project, so a click never uses whichever tab is selected now.
   function startAction(kind, id, project, button) {
@@ -477,37 +478,29 @@
       runWrite(button, () => postApi(path), () => `Queued a retry of job ${id}`);
       return;
     }
+    // The commit is read now, so the board redraw while the dialog is open cannot change it.
+    const job = findJob(id);
+    const head = job && typeof job.head === "string" ? job.head : "";
     if (kind === "approve" && !waive && !override) {
-      runWrite(button, () => postApi(path), () => `Approved job ${id}`);
+      const body = FactoryProjects.dialogBody("approve", { head });
+      runWrite(button, () => postApi(path, body), () => `Approved job ${id}`);
       return;
     }
     if (kind !== "rework" && kind !== "cancel" && !waive && !override) return;
     actKind = override ? "override" : waive ? "waive" : kind;
     actJob = id;
     actProject = project;
-    const job = findJob(id);
+    actHead = head;
     actBlockers = Boolean(job && FactoryProjects.openChanges(job));
-    const cancelTitle = job ? FactoryProjects.cancelTitle(job) : `Cancel job ${id}`;
-    const titles = {
-      rework: `Rework job ${id}`,
-      cancel: cancelTitle,
-      waive: `Approve job ${id} with open blockers`,
-      override: `Approve job ${id} with failed checks`,
-    };
-    const labels = {
-      rework: "Note for the builder ",
-      cancel: "Reason (optional) ",
-      waive: "Why merge with open blockers? ",
-      override: "Why merge with failed checks? ",
-    };
-    byId("act-title").textContent = titles[actKind];
-    byId("act-note-label").firstChild.textContent = labels[actKind];
-    byId("act-submit").textContent = override ? "Approve anyway" : "Confirm";
+    const view = FactoryProjects.dialogView(actKind, id, job);
+    byId("act-title").textContent = view.title;
+    byId("act-note-label").firstChild.textContent = view.label;
+    byId("act-submit").textContent = view.submit;
     const warning = byId("act-warning");
-    warning.hidden = !override;
-    warning.textContent = override && job ? FactoryProjects.overrideWarning(job) : "";
+    warning.hidden = view.warning === "";
+    warning.textContent = view.warning;
     byId("act-error").textContent = "";
-    byId("act-force-label").hidden = kind !== "cancel";
+    byId("act-force-label").hidden = !view.force;
     byId("act-note").value = "";
     byId("act-force").checked = false;
     actDialog.showModal();
@@ -517,11 +510,7 @@
   byId("act-close").addEventListener("click", () => actDialog.close());
   byId("act-submit").addEventListener("click", async () => {
     const note = byId("act-note").value;
-    let body;
-    if (actKind === "rework") body = FactoryProjects.buildReworkBody(note);
-    else if (actKind === "waive") body = FactoryProjects.buildWaiveBody(note);
-    else if (actKind === "override") body = FactoryProjects.buildOverrideBody(note, actBlockers);
-    else body = FactoryProjects.buildCancelBody(note, byId("act-force").checked);
+    const body = FactoryProjects.dialogBody(actKind, { note, force: byId("act-force").checked, blockers: actBlockers, head: actHead });
     if (body.error) {
       byId("act-error").textContent = body.error;
       return;

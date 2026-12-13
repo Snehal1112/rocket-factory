@@ -153,7 +153,8 @@
 
   // The text above the override dialog field: the reason the checks failed and what no review covered.
   function overrideWarning(job) {
-    const parts = [String((job && job.reason) || "The checks failed.").trim()];
+    const reason = String((job && job.reason) || "The checks failed.").trim();
+    const parts = [/[.!?:]$/.test(reason) ? reason : `${reason}.`];
     if (Object.values((job && job.reviews) || {}).some((state) => !REVIEW_DONE.includes(state))) {
       parts.push("The last fix was not reviewed.");
     }
@@ -162,6 +163,39 @@
       parts.push(blockers === 1 ? "1 review blocker is still open." : `${blockers} review blockers are still open.`);
     }
     return parts.join(" ");
+  }
+
+  const DIALOG_TEXTS = {
+    rework: { title: (id) => `Rework job ${id}`, label: "Note for the builder " },
+    cancel: { title: (id, job) => (job ? cancelTitle(job) : `Cancel job ${id}`), label: "Reason (optional) " },
+    waive: { title: (id) => `Approve job ${id} with open blockers`, label: "Why merge with open blockers? " },
+    override: { title: (id) => `Approve job ${id} with failed checks`, label: "Why merge with failed checks? " },
+  };
+
+  // What the action dialog shows, or null for an action with no dialog. The job may be missing.
+  function dialogView(action, id, job) {
+    const texts = DIALOG_TEXTS[action];
+    if (!texts) return null;
+    const override = action === "override";
+    return {
+      title: texts.title(id, job),
+      label: texts.label,
+      submit: override ? "Approve anyway" : "Confirm",
+      warning: override && job ? overrideWarning(job) : "",
+      force: action === "cancel",
+    };
+  }
+
+  // The request body of a dialog action, or { error }. An approve adds the commit it was opened on.
+  function dialogBody(action, { note, force, blockers, head }) {
+    let body;
+    if (action === "rework") return buildReworkBody(note);
+    if (action === "cancel") return buildCancelBody(note, force);
+    if (action === "waive") body = buildWaiveBody(note);
+    else if (action === "override") body = buildOverrideBody(note, blockers);
+    else body = {};
+    if (!body.error && typeof head === "string" && head !== "") body.head = head;
+    return body;
   }
 
   function baseActions(job) {
@@ -270,6 +304,8 @@
     buildWaiveBody,
     buildOverrideBody,
     overrideWarning,
+    dialogView,
+    dialogBody,
     checksFailed,
     openChanges,
     buildCancelBody,

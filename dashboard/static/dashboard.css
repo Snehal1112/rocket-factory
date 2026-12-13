@@ -371,6 +371,7 @@ h1 { margin: 0; font-size: 22px; font-weight: 600; line-height: 1; letter-spacin
 .act-dialog::backdrop { background: oklch(0.2 0.01 230 / 45%); }
 .act-dialog h2 { margin: 0 0 0.7rem; font-size: 14px; }
 .act-dialog label { margin-bottom: 0.6rem; }
+.act-dialog label[hidden] { display: none; }
 .act-warning { margin: 0 0 0.6rem; padding: 0.4rem 0.6rem; border: 1px solid var(--attention); border-radius: 6px; background: var(--attention-wash); color: var(--attention); overflow-wrap: anywhere; }
 .act-warning[hidden] { display: none; }
 .act-error { margin: 0 0 0.6rem; color: var(--destructive); }

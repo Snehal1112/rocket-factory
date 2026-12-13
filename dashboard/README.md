@@ -61,7 +61,7 @@ It never writes any of these files. If it is not running, the factory works the 
 | `GET /api/projects/{p}/jobs/{id}/park` | home mode: park details of a job |
 | `GET /api/usage` | home mode only (404 with `--root`): factoryd `GET /usage?days=14`, token added server-side, same error codes as the other routes. The page reads `dailyBudget` (`{limit, used, resetsAt}`) from it |
 | `POST /api/projects/{p}/jobs` | home mode: create a job, forwarded to factoryd (body: `spec`, `plans`, `model?`, `slug?`, `run`, `series`) |
-| `POST /api/projects/{p}/jobs/{id}/approve`, `rework`, `cancel`, `retry` | home mode: forwarded to factoryd unchanged |
+| `POST /api/projects/{p}/jobs/{id}/approve`, `rework`, `cancel`, `retry` | home mode: forwarded to factoryd unchanged. An approve from the page carries `head`, the commit of the job as shown when the click or the dialog opened, and none when the job has no commit yet |
 
 Reads wait 5 seconds for factoryd and writes 70 seconds, because factoryd allows `factory new|rework|cancel` 60 seconds. Without `--home` only `GET` is accepted. In home mode a write also needs an `Origin` header equal to `http://<Host>` and `Content-Type: application/json`; a refused write (403 or 415) never reaches factoryd, and a body over 64 KiB gets 413. Only `127.0.0.1` is bound, and a `Host` header other than `127.0.0.1:<port>` or `localhost:<port>` gets 403. The CSP has `default-src 'self'`, `frame-ancestors 'none'`, `base-uri 'none'` and `form-action 'none'`.
 
