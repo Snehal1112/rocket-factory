@@ -1,14 +1,22 @@
 mod common;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
+use common::intake::{
+    drafted, one_plan, one_plan_with_follow_ups, two_plans, IntakeRunner, Script,
+};
 use common::notion::{
     blocks_json, no_sleep, page_json, schema_json, FakeNotion, Reply, Seen, EDITOR, OTHER, PAGE,
     SOURCE, STRANGER,
 };
+use common::{FakeTracker, SeriesFixture};
 use factory_core::config::Config;
 use factory_engine::notion::NotionClient;
-use factory_engine::{NotionSource, WorkItem, WorkKey, WorkSource};
+use factory_engine::{
+    minor_tickets_step, run_intake, tickets_step, waiver_tickets_step, Driver, EngineError,
+    IntakeOutcome, NotionSource, WorkItem, WorkKey, WorkSource,
+};
 use serde_json::{json, Value};
 
 fn cfg() -> Config {
@@ -39,6 +47,15 @@ fn list(results: Vec<Value>) -> Reply {
 
 fn ok() -> Reply {
     Reply::json(200, json!({}))
+}
+
+/// A children reply with a block the factory does not read.
+fn synced_block() -> Value {
+    json!({
+        "results": [{"id": OTHER, "type": "synced_block", "has_children": false, "synced_block": {}}],
+        "has_more": false,
+        "next_cursor": null
+    })
 }
 
 /// One pick against a server with these replies.
@@ -169,15 +186,10 @@ fn a_missing_status_option_fails_before_the_claim() {
 
 #[test]
 fn a_refused_card_carries_its_code() {
-    let blocks = json!({
-        "results": [{"id": OTHER, "type": "synced_block", "has_children": false, "synced_block": {}}],
-        "has_more": false,
-        "next_cursor": null
-    });
     let (item, _) = pick(vec![
         Reply::json(200, schema_json()),
         list(vec![ready(PAGE)]),
-        Reply::json(200, blocks),
+        Reply::json(200, synced_block()),
         Reply::json(200, ready(PAGE)),
     ]);
     let item = item.expect("a card");
@@ -265,4 +277,289 @@ fn a_failed_card_comment_has_no_path_or_agent_text() {
     );
     assert_eq!(comment_of(&seen[2]), "reason: build-failed\njob: 002");
     assert_eq!(comment_of(&seen[4]), "reason: draft-refused");
+}
+
+/// The status name of a `PATCH`, and the comment text or card title of a `POST`.
+fn short_body(seen: &Seen) -> &str {
+    let value = match seen.method.as_str() {
+        "PATCH" => &seen.body["properties"]["Status"]["status"]["name"],
+        _ if seen.url == "/v1/comments" => &seen.body["rich_text"][0]["text"]["content"],
+        _ => &seen.body["properties"]["Name"]["title"][0]["text"]["content"],
+    };
+    value.as_str().expect("a short body")
+}
+
+/// Every request after the four picking ones.
+fn writes(server: &FakeNotion) -> Vec<String> {
+    server.seen()[4..]
+        .iter()
+        .map(|s| format!("{} {}", s.method, short_body(s)))
+        .collect()
+}
+
+/// One intake pass over the card `PAGE` and what it left behind.
+struct Pass<T> {
+    outcome: T,
+    server: FakeNotion,
+    tracker: FakeTracker,
+    driver: Driver,
+    script: Arc<Script>,
+    main: PathBuf,
+    _tmp: tempfile::TempDir,
+}
+
+/// Picks the card with `blocks` as its text, then answers with `extra_replies`.
+fn try_pass(
+    blocks: Value,
+    draft: fn(&Path),
+    extra_replies: Vec<Reply>,
+) -> Pass<Result<IntakeOutcome, EngineError>> {
+    let mut replies = vec![
+        Reply::json(200, schema_json()),
+        list(vec![ready(PAGE)]),
+        Reply::json(200, blocks),
+        Reply::json(200, ready(PAGE)),
+    ];
+    replies.extend(extra_replies);
+    let server = FakeNotion::start(replies);
+    let script = Arc::new(Script {
+        draft: Box::new(draft),
+        review: "fine\nVERDICT: APPROVE".to_string(),
+        drafter_reply: drafted,
+        drafter_specs: Mutex::new(Vec::new()),
+        changes_for: None,
+    });
+    let wrapped = script.clone();
+    let fx = SeriesFixture::build("fine\nVERDICT: APPROVE", cfg(), move |inner| {
+        Arc::new(IntakeRunner {
+            inner,
+            script: wrapped.clone(),
+        })
+    });
+    let tracker = FakeTracker::new("o/r");
+    let SeriesFixture { tmp, main, driver } = fx;
+    let driver = driver.with_tracker(Box::new(tracker.clone()));
+    let client = client(&server);
+    let outcome = run_intake(&driver, &NotionSource::new(driver.config(), &client), false);
+    Pass {
+        outcome,
+        server,
+        tracker,
+        driver,
+        script,
+        main,
+        _tmp: tmp,
+    }
+}
+
+/// A pass over a card with one paragraph that must not end in an error.
+fn notion_pass(draft: fn(&Path), extra_replies: Vec<Reply>) -> Pass<IntakeOutcome> {
+    let run = try_pass(blocks_json("Please."), draft, extra_replies);
+    Pass {
+        outcome: run.outcome.expect("run_intake"),
+        server: run.server,
+        tracker: run.tracker,
+        driver: run.driver,
+        script: run.script,
+        main: run.main,
+        _tmp: run._tmp,
+    }
+}
+
+#[test]
+fn a_merged_card_is_done_with_fixed_comments() {
+    // Claim, pick-up comment, done status, merged comment.
+    let run = notion_pass(one_plan, vec![ok(), ok(), ok(), ok()]);
+    assert!(
+        matches!(run.outcome, IntakeOutcome::Merged { .. }),
+        "{:?}",
+        run.outcome
+    );
+    assert_eq!(
+        writes(&run.server),
+        [
+            "PATCH Building",
+            "POST factory picked this up as job 001",
+            "PATCH Done",
+            "POST merged as job 001\nno follow-ups",
+        ]
+    );
+    assert!(run.tracker.calls().is_empty(), "{:?}", run.tracker.calls());
+}
+
+#[test]
+fn follow_ups_become_backlog_cards() {
+    // Claim, pick-up comment, follow-up card, done status, merged comment.
+    let run = notion_pass(one_plan_with_follow_ups, vec![ok(), ok(), ok(), ok(), ok()]);
+    assert_eq!(
+        writes(&run.server)[2..4],
+        ["POST SECRET-TITLE other work", "PATCH Done"]
+    );
+    let page = &run.server.seen()[6];
+    assert_eq!(page.url, "/v1/pages");
+    let properties = &page.body["properties"];
+    assert_eq!(properties["App"], json!({"select": {"name": "rocket"}}));
+    assert_eq!(properties["Status"], json!({"status": {"name": "Backlog"}}));
+    assert_eq!(properties.get("Priority"), None);
+    let body: String = page.body["children"][0]["paragraph"]["rich_text"]
+        .as_array()
+        .expect("rich text")
+        .iter()
+        .filter_map(|item| item["text"]["content"].as_str())
+        .collect();
+    assert!(body.ends_with("filed by factory job 001."), "{body}");
+    let seen = run.server.seen();
+    let last = comment_of(seen.last().expect("a comment"));
+    assert!(last.ends_with("1 follow-up added as a new card"), "{last}");
+    assert!(!last.contains("SECRET-TITLE"), "{last}");
+}
+
+#[test]
+fn a_failed_follow_up_still_sets_ok() {
+    let run = notion_pass(
+        one_plan_with_follow_ups,
+        vec![
+            ok(),
+            ok(),
+            Reply::json(503, json!({"code": "service_unavailable"})),
+            ok(),
+            ok(),
+        ],
+    );
+    assert_eq!(
+        writes(&run.server)[3..],
+        [
+            "PATCH Done",
+            "POST merged as job 001\nfollow-ups not fully added, see the spec of job 001",
+        ]
+    );
+    let job = run.driver.job("001").expect("job");
+    let ledger =
+        std::fs::read_to_string(run.driver.job_dir(&job).join("progress.md")).expect("ledger");
+    assert!(
+        ledger.contains("notion follow-ups for job 001 failed"),
+        "{ledger}"
+    );
+}
+
+#[test]
+fn a_card_job_never_writes_to_github() {
+    // The follow-up is what the ticket step would file for a job that is not a card.
+    let run = notion_pass(one_plan_with_follow_ups, vec![ok(), ok(), ok(), ok(), ok()]);
+    tickets_step(&run.driver, "001", false).expect("tickets");
+    waiver_tickets_step(&run.driver, "001", false).expect("waiver tickets");
+    minor_tickets_step(&run.driver, "001", false).expect("minor tickets");
+    for method in ["create", "comment", "close", "edit_labels"] {
+        assert_eq!(
+            run.tracker.count(method),
+            0,
+            "{method}: {:?}",
+            run.tracker.calls()
+        );
+    }
+}
+
+#[test]
+fn a_card_commit_has_no_fixes_line() {
+    let run = notion_pass(one_plan, vec![ok(), ok(), ok(), ok()]);
+    let repo = git2::Repository::open(&run.main).expect("open");
+    let mut walk = repo.revwalk().expect("revwalk");
+    walk.push_ref("refs/heads/main").expect("main");
+    let merge = walk
+        .map(|id| repo.find_commit(id.expect("id")).expect("commit"))
+        .find(|commit| commit.parent_count() == 2)
+        .expect("a merge commit");
+    let message = merge.message().expect("message");
+    assert!(message.contains("Factory-Job: 001"), "{message}");
+    assert!(!message.contains("Fixes:"), "{message}");
+    assert!(!message.contains("Relates to:"), "{message}");
+}
+
+#[test]
+fn a_later_plan_of_a_card_series_keeps_the_marker() {
+    let run = notion_pass(two_plans, vec![ok(), ok(), ok(), ok()]);
+    let board = run.driver.store().load().expect("board");
+    let cards: Vec<Option<&str>> = board
+        .jobs
+        .iter()
+        .map(|job| job.intake_card.as_deref())
+        .collect();
+    assert_eq!(cards, [Some(PAGE), Some(PAGE)]);
+    assert_eq!(
+        writes(&run.server)[3],
+        "POST merged as job 001, 002\nno follow-ups"
+    );
+}
+
+#[test]
+fn a_refused_card_starts_no_agent() {
+    // Claim, failed status, reason comment.
+    let run = try_pass(synced_block(), one_plan, vec![ok(), ok(), ok()]);
+    assert!(
+        matches!(run.outcome, Ok(IntakeOutcome::Failed { .. })),
+        "{:?}",
+        run.outcome
+    );
+    assert_eq!(
+        writes(&run.server),
+        [
+            "PATCH Building",
+            "PATCH Needs attention",
+            "POST reason: card-unsupported-content",
+        ]
+    );
+    assert!(run.script.drafter_specs.lock().expect("specs").is_empty());
+}
+
+/// Every file under `dir`.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .expect("read dir")
+        .map(|entry| entry.expect("entry").path())
+        .flat_map(|path| {
+            if path.is_dir() {
+                files_under(&path)
+            } else {
+                vec![path]
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn the_drafter_spec_holds_no_token() {
+    let run = notion_pass(one_plan, vec![ok(), ok(), ok(), ok()]);
+    let spec = format!("{:?}", run.script.drafter_specs.lock().expect("specs")[0]);
+    assert!(!spec.contains("topsecret"), "{spec}");
+    let files = files_under(&run.driver.layout().state_dir);
+    assert!(!files.is_empty());
+    for file in files {
+        let bytes = std::fs::read(&file).expect("read");
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains("topsecret"),
+            "{}",
+            file.display()
+        );
+    }
+}
+
+#[test]
+fn a_failure_after_the_claim_leaves_the_card_building() {
+    let run = try_pass(
+        blocks_json("Please."),
+        one_plan,
+        vec![
+            ok(),
+            Reply::json(503, json!({"code": "service_unavailable"})),
+        ],
+    );
+    let error = run.outcome.expect_err("the pick-up comment failed");
+    assert!(
+        error.to_string().contains("cannot comment on the card"),
+        "{error}"
+    );
+    assert_eq!(
+        writes(&run.server),
+        ["PATCH Building", "POST factory picked this up as job 001",]
+    );
 }
