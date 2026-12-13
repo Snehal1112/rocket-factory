@@ -1,0 +1,120 @@
+# Safe auto-merge 2: the override file
+
+> **Spec:** docs/superpowers/specs/2026-12-13-safe-auto-merge-design.md
+> **Executor:** a person or a Claude session commits this plan directly on `main`. It is not a factory job, because `.factory/**` has no check rule and such a job would park as `no-checks`.
+
+**Goal:** Changes to the factory's safety code wait for the owner, and a changed crate also tests the crates that use it.
+
+**Commit:** feat(config): guard the safety code and test dependents
+
+**Architecture:** `.factory/override.toml` only adds to the project's settings, and the driver reads it from the tip of `main`. A test resolves the real file and checks every listed path.
+
+**Tech Stack:** TOML, Rust.
+
+## Global Constraints
+
+- Start only after the review range plan is merged and the new `factory` is installed.
+- Run cargo with `-j4` and `-p <crate>`; never `--workspace` or `--all`.
+- The file holds only `risk_paths` and `checks`. Any other key fails the config closed.
+- Commit through the `dev-workflow-skills:1-git-commit` skill.
+
+## File Structure
+
+| File | Responsibility |
+|---|---|
+| `.factory/override.toml` (new) | the risk paths and the dependents check |
+| `crates/factory-core/src/resolve.rs` | the test, in its tests module |
+| `docs/reference/project-toml-reference.md` | one sentence that points to the file as an example |
+
+## Review Focus
+
+1. A listed file is renamed. The list must not lose it in silence. Pinned by `the_repo_override_lists_only_real_paths`.
+2. A typo in the file makes every job risky. The test must fail first. Pinned by `the_repo_override_resolves`.
+
+---
+
+### Task 1: The file and its tests
+
+**Files:**
+- Create: `.factory/override.toml`
+- Modify: `crates/factory-core/src/resolve.rs` (tests module), `docs/reference/project-toml-reference.md`
+
+**Interfaces:**
+- Consumes: `resolve`, `Tip::with_override`, `FACTORY_OVERRIDE_REL_FILE`, `env()` from the tests module.
+- Produces: the settings every later job of this repo runs with.
+
+- [ ] **Step 1: Write the failing tests.** Both read the file at `CARGO_MANIFEST_DIR/../../` joined with `FACTORY_OVERRIDE_REL_FILE`.
+
+```rust
+#[test]
+fn the_repo_override_resolves() {
+    let r = resolve(&env().home, "p", &Tip::with_override(&repo_override())).expect("resolve");
+    assert!(r.problems.is_empty(), "{:?}", r.problems);
+    for path in [
+        "crates/factory-engine/src/review.rs",
+        "crates/factory-core/src/board.rs",
+        "crates/factory-core/presets/go/agents/factory-builder.md",
+    ] {
+        let class = crate::risk::classify_paths(&[path], &r.config);
+        assert_eq!(class, crate::risk::DiffClass::Risky, "{path}");
+    }
+    assert!(r.config.checks.iter().any(|c| c.paths == ["crates/*/**"]
+        && c.commands == ["cargo test -j4 -p {dependents}"]));
+}
+```
+
+`the_repo_override_lists_only_real_paths` parses the file and checks each `risk_paths` entry: an entry that ends in `/**` names an existing folder, and any other entry an existing file.
+
+- [ ] **Step 2: Run them to see them fail**
+
+Run: `cargo test -j4 -p factory-core the_repo_override`
+Expected: FAIL, the file does not exist.
+
+- [ ] **Step 3: Create the file.**
+
+```toml
+# Extra rules for factory jobs on this repo. The driver reads this file from the tip of main.
+# It can only add to the project's settings.
+
+# A change to these files can weaken a gate, so it waits for the owner.
+risk_paths = [
+  "crates/factory-engine/src/build.rs",
+  "crates/factory-engine/src/cargo_risk.rs",
+  "crates/factory-engine/src/checks_stage.rs",
+  "crates/factory-engine/src/combine.rs",
+  "crates/factory-engine/src/decide.rs",
+  "crates/factory-engine/src/merge.rs",
+  "crates/factory-engine/src/permissions.rs",
+  "crates/factory-engine/src/review.rs",
+  "crates/factory-engine/src/sync.rs",
+  "crates/factory-core/src/board.rs",
+  "crates/factory-core/src/cargo_lock.rs",
+  "crates/factory-core/src/config.rs",
+  "crates/factory-core/src/gate.rs",
+  "crates/factory-core/src/resolve.rs",
+  "crates/factory-core/src/risk.rs",
+  "crates/factory-core/src/verdict.rs",
+  "crates/factory-core/presets/**",
+  "crates/factory-git/src/sign.rs",
+  "crates/factory-supervisor/src/token.rs",
+  "scripts/install.sh",
+  "scripts/release.sh",
+]
+
+# A changed crate also tests the crates that use it.
+[[checks]]
+paths = ["crates/*/**"]
+commands = ["cargo test -j4 -p {dependents}"]
+```
+
+- [ ] **Step 4: Run the tests**
+
+Run: `cargo test -j4 -p factory-core`
+Expected: PASS, 0 failed.
+
+- [ ] **Step 5: Commit, then check the live settings**
+
+Run: `factory project show rocket-factory`
+Expected: the 21 paths are in `risk_paths`, the dependents command is in `checks`, and no problem is printed.
+
+Next plan: none

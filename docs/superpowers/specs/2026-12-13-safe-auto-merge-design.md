@@ -76,8 +76,9 @@ changes, round 3 reviews only the new fix, as today.
 
 The `review` gate detail adds the coverage before the file name when the verdict counted:
 `code APPROVE, security APPROVE, all 1245 lines reviewed, review-code-r2.md`. The number is the
-changed lines of the whole job, the same number `diff-cap` shows. The ledger's review line adds the
-range as `<from7>..<to7>`.
+changed lines of the whole job, the same number `diff-cap` shows. The ledger gets the
+range on its own line, `review range round 2: <from7>..<to7>`, because the park card parses the review
+line.
 
 The reviewer prompt says "Review this round's diff". When the range starts before the previous
 round's head, it says "Review the changes since the last review" instead.
@@ -100,7 +101,7 @@ those 30 waited for a human before. The owner chose the large list over two smal
 have stopped 7 and 14 of the last 30. `build.rs` and `board.rs` were added after that choice, because they
 hold the review range and the approve rule. They add one job to the last 30.
 
-A test in `factory-cli` loads the file through the normal resolver and fails when a listed path
+A test in `factory-core` loads the file through the normal resolver and fails when a listed path
 matches no file in the repo, so a rename cannot drop a file from the list.
 
 ### 3. Dependent crates are tested
@@ -195,7 +196,7 @@ file that is not in git.
 |---|---|---|
 | 1 | Review range (section 1) | One factory job, merged and installed before the next starts |
 | 2 | Override file (sections 2 and 3) and its test | A direct commit, since a job for it would park on `no-checks` |
-| 3 | Approve and card (sections 4 and 5) | One factory job, after step 2 |
+| 3 | Approve and card (sections 4 and 5) | A series of two factory jobs, after step 2 |
 | 4 | Issues for the non-goals | `gh` issues |
 
 The driver that runs step 1 still has the gap. Its ledger is read before the job counts as done: when
@@ -224,11 +225,11 @@ round 1 fails its checks, the whole diff is reviewed by hand.
 - A sync that stops on failed checks parks as `checks-failed` under the `checks` gate, on both paths.
 - An override, then a moved `main`, then failing checks: the job parks again and needs a new reason.
 
-`factory-core`: each row of both approve tables with each flag combination, and a board without the new
+`factory-core`: the override file test, each row of both approve tables with each flag combination, and a board without the new
 field. One case builds the board through a real fix round, so the reviews are reset as in a live job.
 
 `factory-cli`, `factory-supervisor`: `--override` and `override_reason`, the refusal texts, the gate
-and ledger lines, an old queued request, and the override file test.
+and ledger lines, and an old queued request.
 
 `dashboard`: the button, command and dialog, no approve on the other two stops, an empty reason, the open-blockers case,
 the summary count, and an escaped reason.
@@ -244,6 +245,33 @@ command in `factory-admin-manual.md` and `factory-user-guide.md`, the approve bo
 - New board, gate and request fields are optional.
 - Only the driver writes the board, the ledger and the gate record.
 - A missing or broken config still makes every diff risky.
+
+## Acceptance criteria
+
+Review range, step 1:
+
+- A round that no reviewer judged is part of the next review, also after failed checks or a failed sync.
+- A fix round after a counted review reviews only the new work.
+- The `review` gate detail, the ledger and the prompt say what the review covered.
+
+Override file, step 2:
+
+- A change to a listed file makes the diff risky, and a listed path that does not exist fails a test.
+- A changed crate also tests its direct dependents.
+
+Approve rule, step 3, first job:
+
+- A plain approve of a `checks-failed` job is refused, and `--override "<reason>"` merges it.
+- Open blockers also need `--waive`.
+- `setup-failed` and `builder-tampered` jobs cannot be approved.
+- Checks that fail after a sync park the job as `checks-failed`, and an earlier override does not count.
+- The gate record and the ledger name the reason, and the gate record says who approved.
+
+Card, step 3, second job:
+
+- A `checks-failed` card offers `Approve anyway`, and the dialog sends nothing without a reason.
+- A `setup-failed` or `builder-tampered` card offers no approve.
+- A merged card counts failed gates.
 
 ## Decisions
 
