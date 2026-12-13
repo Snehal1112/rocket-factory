@@ -123,7 +123,7 @@ test("jobActions follows the stage and the cancelled flag", () => {
 
 test("jobActions offers rework on a checks-failed park with a resume", () => {
   const job = { stage: "needs-human", park_resume: "rereview", park_kind: "checks-failed" };
-  assert.deepEqual(projects.jobActions(job), ["retry", "rework", "cancel"]);
+  assert.ok(projects.jobActions(job).includes("rework"));
   const other = { stage: "needs-human", park_resume: "rereview", park_kind: "review-failed" };
   assert.deepEqual(projects.jobActions(other), ["retry", "approve", "cancel"]);
 });
@@ -284,4 +284,36 @@ test("jobActions drops approve while open changes wait on a missing review", () 
   assert.equal(projects.approveBlocked(passed), false);
   assert.deepEqual(projects.jobActions(passed), ["approve", "rework", "cancel"]);
   assert.deepEqual(projects.jobActions({ ...passed, park_resume: "review" }), ["retry", "approve", "cancel"]);
+});
+
+test("jobActions offers approve for failed checks only", () => {
+  const failed = { stage: "needs-human", park_resume: "rereview", park_kind: "checks-failed" };
+  assert.deepEqual(projects.jobActions(failed), ["retry", "approve", "rework", "cancel"]);
+  assert.ok(projects.jobActions({ ...failed, park_resume: "" }).includes("approve"));
+  const open = { ...failed, last_review: { verdict: "changes", blockers: 1 }, reviews: { code: "pending" } };
+  assert.ok(projects.jobActions(open).includes("approve"));
+  for (const kind of ["setup-failed", "builder-tampered"]) {
+    for (const park_resume of ["build", ""]) {
+      assert.ok(!projects.jobActions({ stage: "needs-human", park_resume, park_kind: kind }).includes("approve"));
+    }
+  }
+});
+
+test("buildOverrideBody sends one reason", () => {
+  assert.deepEqual(projects.buildOverrideBody(" flaky ", false), { override_reason: "flaky" });
+  assert.deepEqual(projects.buildOverrideBody(" flaky ", true), { override_reason: "flaky", waive_reason: "flaky" });
+  assert.equal(projects.buildOverrideBody("  ", false).error, "Enter a reason to approve this job.");
+  assert.ok(projects.buildOverrideBody("a\nb", false).error);
+  assert.ok(projects.buildOverrideBody("x".repeat(201), false).error);
+});
+
+test("overrideWarning says what was not reviewed", () => {
+  const base = { stage: "needs-human", park_kind: "checks-failed", reason: "checks failed: cargo test", reviews: { code: "pass" } };
+  assert.equal(projects.overrideWarning(base), "checks failed: cargo test");
+  const open = { ...base, reviews: { code: "pending" }, last_review: { verdict: "changes", blockers: 2 } };
+  const text = projects.overrideWarning(open);
+  assert.ok(text.startsWith("checks failed: cargo test"));
+  assert.ok(text.includes("The last fix was not reviewed."));
+  assert.ok(text.includes("2 review blockers are still open."));
+  assert.ok(projects.overrideWarning({ ...open, last_review: { verdict: "changes", blockers: 1 } }).includes("1 review blocker is still open."));
 });

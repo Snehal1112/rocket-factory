@@ -463,31 +463,50 @@
   let actKind = "";
   let actJob = "";
   let actProject = "";
+  let actBlockers = false;
 
   // The button names its own project, so a click never uses whichever tab is selected now.
   function startAction(kind, id, project, button) {
     if (mode !== "home") return;
     const path = FactoryProjects.jobPathFor(project, id, kind);
     if (!path) return;
-    const waive = kind === "approve" && button && button.getAttribute("data-act-waive") === "1";
+    const approveFlag = (name) => kind === "approve" && button && button.getAttribute(name) === "1";
+    const override = approveFlag("data-act-override");
+    const waive = !override && approveFlag("data-act-waive");
     if (kind === "retry") {
       runWrite(button, () => postApi(path), () => `Queued a retry of job ${id}`);
       return;
     }
-    if (kind === "approve" && !waive) {
+    if (kind === "approve" && !waive && !override) {
       runWrite(button, () => postApi(path), () => `Approved job ${id}`);
       return;
     }
-    if (kind !== "rework" && kind !== "cancel" && !waive) return;
-    actKind = waive ? "waive" : kind;
+    if (kind !== "rework" && kind !== "cancel" && !waive && !override) return;
+    actKind = override ? "override" : waive ? "waive" : kind;
     actJob = id;
     actProject = project;
     const job = findJob(id);
+    actBlockers = Boolean(job && FactoryProjects.openChanges(job));
     const cancelTitle = job ? FactoryProjects.cancelTitle(job) : `Cancel job ${id}`;
-    const titles = { rework: `Rework job ${id}`, cancel: cancelTitle, waive: `Approve job ${id} with open blockers` };
-    const labels = { rework: "Note for the builder ", cancel: "Reason (optional) ", waive: "Why merge with open blockers? " };
+    const titles = {
+      rework: `Rework job ${id}`,
+      cancel: cancelTitle,
+      waive: `Approve job ${id} with open blockers`,
+      override: `Approve job ${id} with failed checks`,
+    };
+    const labels = {
+      rework: "Note for the builder ",
+      cancel: "Reason (optional) ",
+      waive: "Why merge with open blockers? ",
+      override: "Why merge with failed checks? ",
+    };
     byId("act-title").textContent = titles[actKind];
     byId("act-note-label").firstChild.textContent = labels[actKind];
+    byId("act-submit").textContent = override ? "Approve anyway" : "Confirm";
+    const warning = byId("act-warning");
+    warning.hidden = !override;
+    warning.textContent = override && job ? FactoryProjects.overrideWarning(job) : "";
+    byId("act-error").textContent = "";
     byId("act-force-label").hidden = kind !== "cancel";
     byId("act-note").value = "";
     byId("act-force").checked = false;
@@ -501,16 +520,23 @@
     let body;
     if (actKind === "rework") body = FactoryProjects.buildReworkBody(note);
     else if (actKind === "waive") body = FactoryProjects.buildWaiveBody(note);
+    else if (actKind === "override") body = FactoryProjects.buildOverrideBody(note, actBlockers);
     else body = FactoryProjects.buildCancelBody(note, byId("act-force").checked);
     if (body.error) {
-      showBanner(body.error);
+      byId("act-error").textContent = body.error;
       return;
     }
+    byId("act-error").textContent = "";
     const kind = actKind;
     const id = actJob;
-    const path = FactoryProjects.jobPathFor(actProject, id, kind === "waive" ? "approve" : kind);
+    const path = FactoryProjects.jobPathFor(actProject, id, kind === "waive" || kind === "override" ? "approve" : kind);
     if (!path) return;
-    const done = { rework: `Sent job ${id} back`, cancel: `Cancelled job ${id}`, waive: `Approved job ${id} with a waiver` };
+    const done = {
+      rework: `Sent job ${id} back`,
+      cancel: `Cancelled job ${id}`,
+      waive: `Approved job ${id} with a waiver`,
+      override: `Approved job ${id} over failed checks`,
+    };
     const ok = await runWrite(byId("act-submit"), () => postApi(path, body), () => done[kind]);
     if (ok) actDialog.close();
   });

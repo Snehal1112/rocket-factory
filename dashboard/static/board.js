@@ -32,22 +32,37 @@
     return Boolean(job && job.last_review && job.last_review.verdict === "changes");
   }
 
-  // True when open changes wait on a review with no verdict. No approve flag merges such a job.
+  // True when the job stopped on failed checks. Approve then needs an override reason.
+  // Same rule as checksFailed in projects.js, which this file does not load.
+  function checksFailed(job) {
+    return Boolean(job) && job.stage === "needs-human" && job.park_kind === "checks-failed";
+  }
+
+  // The kinds with nothing to merge: no approve of any kind is offered.
+  function nothingToMerge(job) {
+    return Boolean(job) && ["setup-failed", "builder-tampered"].includes(job.park_kind);
+  }
+
+  // True when open changes wait on a review with no verdict. No approve flag merges such a job,
+  // except an override, which accepts a review that did not finish.
   function approveBlocked(job) {
-    return openChanges(job) && reviewMissing(job);
+    return openChanges(job) && reviewMissing(job) && !checksFailed(job);
   }
 
   // The approve command to show: open changes need a waiver, a review that has not run needs the flag.
   // A blocked job gets none, so retry or rework is the only way on.
   function approveCommand(job) {
-    if (approveBlocked(job)) return "";
+    if (approveBlocked(job) || nothingToMerge(job)) return "";
+    if (checksFailed(job)) {
+      return `factory approve ${job.id} --override "<reason>"${openChanges(job) ? ' --waive "<reason>"' : ""}`;
+    }
     if (openChanges(job)) return `factory approve ${job.id} --waive "<reason>"`;
     return reviewMissing(job) ? `factory approve ${job.id} --without-review` : `factory approve ${job.id}`;
   }
 
   // The approve chip beside retry. A park that resumes at build, or a failed check, offers rework instead.
   function retryApprove(job) {
-    return job.park_resume === "build" || job.park_kind === "checks-failed" ? "" : copyChip(approveCommand(job));
+    return job.park_resume === "build" && !checksFailed(job) ? "" : copyChip(approveCommand(job));
   }
 
   // The rework chip beside retry for a park that resumes at build, except series-waiting, which has no work to redo,
@@ -730,14 +745,21 @@
 
   const ACTION_LABELS = { retry: "Retry", approve: "Approve", rework: "Rework", cancel: "Cancel" };
 
+  // The attribute and the label of the approve button: failed checks need an override reason, open changes a waiver.
+  function approveAttrs(job) {
+    if (checksFailed(job)) return { attr: ' data-act-override="1"', label: "Approve anyway" };
+    return { attr: openChanges(job) ? ' data-act-waive="1"' : "", label: ACTION_LABELS.approve };
+  }
+
   // Buttons for home mode. The page sets job.actions; without it a card has no buttons.
   function actionButtons(job) {
     const list = (Array.isArray(job.actions) ? job.actions : []).filter((name) => ACTION_LABELS[name]);
     if (list.length === 0) return "";
     const id = escapeHtml(job.id);
     const project = escapeHtml(job.project);
+    const approve = approveAttrs(job);
     const buttons = list
-      .map((name) => `<button type="button" class="act act-${name}" data-act="${name}" data-act-job="${id}" data-act-project="${project}"${name === "approve" && openChanges(job) ? ' data-act-waive="1"' : ""}>${ACTION_LABELS[name]}</button>`)
+      .map((name) => `<button type="button" class="act act-${name}" data-act="${name}" data-act-job="${id}" data-act-project="${project}"${name === "approve" ? approve.attr : ""}>${name === "approve" ? approve.label : ACTION_LABELS[name]}</button>`)
       .join("");
     return `<div class="job-actions">${buttons}</div>`;
   }
@@ -786,6 +808,7 @@
       const notes = count("note", "waived");
       const parts = [
         [count("pass"), "passed"],
+        [count("fail"), "failed"],
         [notes, notes === 1 ? "note" : "notes"],
         [count("skipped"), "skipped"],
       ];
@@ -1066,6 +1089,7 @@
   const api = {
     STAGES,
     approveBlocked,
+    checksFailed,
     approveCommand,
     openAgents,
     taskChoice,
