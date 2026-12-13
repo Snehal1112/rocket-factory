@@ -25,6 +25,7 @@ tempfile.workspace = true
 
 [dev-dependencies]
 git2.workspace = true
+tiny_http.workspace = true
 tracing-subscriber.workspace = true
 
 [[bin]]

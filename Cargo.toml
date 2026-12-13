@@ -27,6 +27,8 @@ git2 = "0.19"
 fs2 = "0.4"
 tempfile = "3"
 tiny_http = "0.12"
+# The Notion client. Blocking, with rustls.
+ureq = { version = "3", features = ["json"] }
 # Process lookups (alive, zombie, start time). Pinned: 0.39 needs Rust 1.95.
 sysinfo = { version = "=0.38.4", default-features = false, features = ["system"] }
 # Preset manifest hashes. Pinned to the version in the local registry.
