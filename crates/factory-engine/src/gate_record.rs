@@ -58,9 +58,11 @@ pub(crate) fn fail_key(
     Some((key, GateResult::Fail))
 }
 
-/// True when one of the park's next commands is a `factory approve`.
+/// True when one of the park's next commands is a plain `factory approve`. An approve that needs
+/// `--override` is not waiting for a person to release the job, it is a way past a failed gate.
 pub(crate) fn offers_approve(next: &[String]) -> bool {
-    next.iter().any(|n| n.starts_with("factory approve"))
+    next.iter()
+        .any(|n| n.starts_with("factory approve") && !n.contains("--override"))
 }
 
 /// Appends one line to the job folder, and logs a warning when that fails.

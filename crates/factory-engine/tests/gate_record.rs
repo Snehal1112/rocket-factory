@@ -875,6 +875,73 @@ fn sync_review_passed_writes_only_approve_waiting() {
     );
 }
 
+/// A merge fixture with gate records whose one check always fails.
+fn failing_check_fixture() -> common::MergeFixture {
+    let config = factory_core::Config {
+        gate_record: true,
+        checks: vec![factory_core::CheckRule {
+            paths: vec!["**".into()],
+            commands: vec!["false".into()],
+            ..factory_core::CheckRule::default()
+        }],
+        ..factory_core::Config::default()
+    };
+    common::approved_job_config(common::approving_runner(3), config)
+}
+
+#[test]
+fn checks_failing_after_an_automatic_sync_write_checks_fail() {
+    let fx = failing_check_fixture();
+    common::commit_file(&fx.main, "docs/other.txt", "main\n");
+    let merged = factory_engine::merge_stage(&fx.driver, &fx.id).expect("merge");
+    assert!(
+        matches!(merged, factory_engine::MergeResult::Parked(_)),
+        "{merged:?}"
+    );
+    let job = fx.driver.job(&fx.id).expect("job");
+    assert_eq!(job.park_kind.as_deref(), Some("checks-failed"));
+    let lines = merge_lines(&fx);
+    // The checks run wrote its own fail line, and the park adds one for the sync.
+    let parks: Vec<_> = lines
+        .iter()
+        .filter(|l| l.result == GateResult::Fail && l.detail == "checks failed after sync")
+        .collect();
+    assert_eq!(parks.len(), 1, "{lines:?}");
+    assert_eq!(parks[0].gate, GateKey::Checks, "{lines:?}");
+    assert!(
+        !lines
+            .iter()
+            .any(|l| l.gate == GateKey::Merge && l.result == GateResult::Fail),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn an_override_does_not_cover_a_new_head() {
+    let fx = failing_check_fixture();
+    common::commit_file(&fx.main, "docs/other.txt", "main\n");
+    factory_engine::merge_stage(&fx.driver, &fx.id).expect("merge");
+    let job = fx.driver.job(&fx.id).expect("job");
+    let refusal = job
+        .approve_refusal(factory_core::ApproveFlags::default())
+        .expect("refused");
+    assert!(refusal.contains("--override"), "{refusal}");
+}
+
+#[test]
+fn a_checks_failed_park_writes_no_approve_waiting() {
+    let fx = failing_check_fixture();
+    common::commit_file(&fx.main, "docs/other.txt", "main\n");
+    factory_engine::merge_stage(&fx.driver, &fx.id).expect("merge");
+    let lines = merge_lines(&fx);
+    assert!(
+        !lines
+            .iter()
+            .any(|l| l.gate == GateKey::Approve && l.result == GateResult::Waiting),
+        "{lines:?}"
+    );
+}
+
 #[test]
 fn checks_failing_after_a_requested_sync_write_checks_fail() {
     let config = factory_core::Config {
@@ -891,7 +958,12 @@ fn checks_failing_after_a_requested_sync_write_checks_fail() {
     common::commit_file(&fx.main, "docs/other.txt", "main\n");
     let out = factory_engine::sync_requested(&fx.driver, &fx.id).expect("sync");
     let want = "checks failed after sync";
-    assert_eq!(out, factory_engine::SyncOutcome::Parked(want.into(), None));
+    assert_eq!(
+        out,
+        factory_engine::SyncOutcome::Parked(want.into(), Some(ParkKind::ChecksFailed))
+    );
+    let job = fx.driver.job(&fx.id).expect("job");
+    assert_eq!(job.park_kind.as_deref(), Some("checks-failed"));
     let lines = merge_lines(&fx);
     let park: Vec<_> = lines
         .iter()

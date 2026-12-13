@@ -123,12 +123,11 @@ pub fn sync_requested_by(
     if let SyncOutcome::Parked(reason, kind) = &outcome {
         let kind = kind.unwrap_or(ParkKind::Other);
         // A failed check after the sync belongs to the checks gate, whatever stage the job is at.
-        let target =
-            if reason == "checks failed after sync" || reason == "final checks failed after sync" {
-                GateTarget::Key(GateKey::Checks)
-            } else {
-                GateTarget::FromKind
-            };
+        let target = if kind == ParkKind::ChecksFailed {
+            GateTarget::Key(GateKey::Checks)
+        } else {
+            GateTarget::FromKind
+        };
         crate::merge::park_with_parts_target(
             driver,
             id,
@@ -264,7 +263,10 @@ fn sync_with(
         // A retry lets the fix round that the checks started carry on.
         StageOutcome::Advanced(Stage::Build) if retry => return Ok(SyncOutcome::Synced),
         StageOutcome::Advanced(_) => {
-            return Ok(SyncOutcome::Parked("checks failed after sync".into(), None))
+            return Ok(SyncOutcome::Parked(
+                "checks failed after sync".into(),
+                Some(ParkKind::ChecksFailed),
+            ))
         }
         StageOutcome::NeedsHuman(why) => {
             return Ok(SyncOutcome::Parked(format!("after sync: {why}"), None))
@@ -288,7 +290,7 @@ fn sync_with(
             StageOutcome::Advanced(Stage::Build) if retry => Ok(SyncOutcome::Synced),
             _ => Ok(SyncOutcome::Parked(
                 "final checks failed after sync".into(),
-                None,
+                Some(ParkKind::ChecksFailed),
             )),
         },
         Decision::FixRound if retry => Ok(match driver.apply(id, &outcome)? {

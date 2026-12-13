@@ -146,14 +146,12 @@ fn a_rewrite_resets_the_review_states_and_keeps_last_review() {
     let refusal = job
         .approve_refusal(factory_core::ApproveFlags::default())
         .expect("refused");
-    assert!(
-        refusal.contains("has no code and security review yet"),
-        "{refusal}"
-    );
+    // The failed check parks the job as checks-failed, so the checks rule speaks first.
+    assert!(refusal.contains("stopped on failed checks"), "{refusal}");
 }
 
 #[test]
-fn a_rewrite_keeps_open_blockers_so_approve_without_review_is_still_refused() {
+fn a_rewrite_keeps_open_blockers_so_an_override_alone_is_still_refused() {
     let fx = fixture_with_check("false", vec![]);
     fx.driver
         .store()
@@ -168,7 +166,7 @@ fn a_rewrite_keeps_open_blockers_so_approve_without_review_is_still_refused() {
     assert_eq!(job.last_review, Some(last_review("changes")));
     let refusal = job
         .approve_refusal(factory_core::ApproveFlags {
-            without_review: true,
+            override_checks: true,
             ..Default::default()
         })
         .expect("refused");
