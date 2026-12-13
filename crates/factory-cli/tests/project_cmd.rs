@@ -1041,18 +1041,63 @@ fn which_resolves_the_deepest_project() {
     assert_eq!(out, "web");
 }
 
-/// Points the demo project at `key` with the API key allowed.
-fn use_key_file(e: &Env, key: &Path) {
+/// Adds `lines` to the settings of the demo project.
+fn add_settings(e: &Env, lines: &str) {
     let file = e.home.project_dir("demo").join("project.toml");
     let text = std::fs::read_to_string(&file).expect("read").replacen(
         "[settings]\n",
-        &format!(
-            "[settings]\nallow_api_key = true\napi_key_file = \"{}\"\n",
-            key.display()
-        ),
+        &format!("[settings]\n{lines}"),
         1,
     );
     std::fs::write(&file, text).expect("write");
+}
+
+/// Points the demo project at `key` with the API key allowed.
+fn use_key_file(e: &Env, key: &Path) {
+    add_settings(
+        e,
+        &format!(
+            "allow_api_key = true\napi_key_file = \"{}\"\n",
+            key.display()
+        ),
+    );
+}
+
+#[test]
+fn project_show_reports_a_bad_notion_token_file() {
+    let e = env();
+    add_demo(&e);
+    let token = e.tmp.path().join("notion.key");
+    add_settings(
+        &e,
+        &format!(
+            "intake_source = \"notion\"\nnotion_token_file = \"{}\"\n",
+            token.display()
+        ),
+    );
+    let out = run(&e, &["show", "demo"]).expect("show");
+    let (_, problems) = out.split_once("problems:").expect("problems");
+    assert!(problems.contains("cannot read notion_token_file"), "{out}");
+    write_key(&token, "ntn_topsecret\n", 0o644);
+    let out = run(&e, &["show", "demo"]).expect("show");
+    let (_, problems) = out.split_once("problems:").expect("problems");
+    assert!(problems.contains("notion_token_file"), "{out}");
+    assert!(problems.contains("run chmod 600"), "{out}");
+    assert!(!problems.contains("api_key_file"), "{out}");
+    assert!(!out.contains("topsecret"), "{out}");
+}
+
+#[test]
+fn project_show_ignores_the_notion_token_of_a_github_project() {
+    let e = env();
+    add_demo(&e);
+    let token = e.tmp.path().join("notion.key");
+    add_settings(
+        &e,
+        &format!("notion_token_file = \"{}\"\n", token.display()),
+    );
+    let out = run(&e, &["show", "demo"]).expect("show");
+    assert!(!out.contains("cannot read notion_token_file"), "{out}");
 }
 
 fn write_key(path: &Path, text: &str, mode: u32) {

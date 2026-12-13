@@ -55,32 +55,37 @@ pub fn check_key_file(path: &Path) -> Result<(), AgentError> {
     read_key_file(path).map(|_| ())
 }
 
-/// Reads one key from `path`. The errors name the file, never the key.
 fn read_key_file(path: &Path) -> Result<Secret, AgentError> {
+    read_secret_file(path, "api_key_file")
+}
+
+/// Reads the one-line secret in `path`, which must be private to its owner.
+/// The errors name `setting` and the file, never the value.
+pub fn read_secret_file(path: &Path, setting: &str) -> Result<Secret, AgentError> {
     let shown = path.display();
-    let meta = std::fs::metadata(path)
-        .map_err(|e| AgentError::ApiKey(format!("cannot read api_key_file {shown}: {e}")))?;
+    let unreadable =
+        |e: std::io::Error| AgentError::ApiKey(format!("cannot read {setting} {shown}: {e}"));
+    let meta = std::fs::metadata(path).map_err(unreadable)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         if meta.permissions().mode() & 0o077 != 0 {
             return Err(AgentError::ApiKey(format!(
-                "api_key_file {shown} is readable by group or others, run chmod 600 on it"
+                "{setting} {shown} is readable by group or others, run chmod 600 on it"
             )));
         }
     }
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| AgentError::ApiKey(format!("cannot read api_key_file {shown}: {e}")))?;
-    let key = text.trim();
-    if key.is_empty() {
-        return Err(AgentError::ApiKey(format!("api_key_file {shown} is empty")));
+    let text = std::fs::read_to_string(path).map_err(unreadable)?;
+    let value = text.trim();
+    if value.is_empty() {
+        return Err(AgentError::ApiKey(format!("{setting} {shown} is empty")));
     }
-    if key.contains(char::is_whitespace) {
+    if value.contains(char::is_whitespace) {
         return Err(AgentError::ApiKey(format!(
-            "api_key_file {shown} must hold a single line"
+            "{setting} {shown} must hold a single line"
         )));
     }
-    Ok(Secret(key.to_string()))
+    Ok(Secret::new(value))
 }
 
 /// Runs headless `claude -p` and reads its stream-json output.
@@ -206,5 +211,30 @@ impl AgentRunner for ClaudeRunner {
             Ok(run) => run,
             Err(e) => AgentRun::failed(&e.to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_secret_file_error_names_the_setting_and_never_the_value() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("tmp");
+        let file = dir.path().join("n.key");
+        std::fs::write(&file, "ntn_topsecret\n").expect("write");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).expect("mode");
+        let err = read_secret_file(&file, "notion_token_file")
+            .expect_err("readable")
+            .to_string();
+        assert!(err.contains("notion_token_file"), "{err}");
+        assert!(err.contains("chmod 600"), "{err}");
+        assert!(!err.contains("topsecret"), "{err}");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("mode");
+        let secret = read_secret_file(&file, "notion_token_file").expect("reads");
+        assert_eq!(secret.expose(), "ntn_topsecret");
+        assert!(!format!("{secret:?}").contains("topsecret"));
     }
 }
