@@ -224,7 +224,11 @@ impl Engine<'_> {
                     .then(|| (self.machine.free_mb)(dir))
                     .flatten();
                 match measured {
-                    Some(mb) => self.gate_machine(GateResult::Pass, &format!("free {mb} MiB")),
+                    Some(mb) => {
+                        let limit = self.config.min_free_disk_mb;
+                        let detail = format!("free {mb} MiB, limit {limit} MiB");
+                        self.gate_machine(GateResult::Pass, &detail);
+                    }
                     None => self.gate_machine(GateResult::Pass, ""),
                 }
             }

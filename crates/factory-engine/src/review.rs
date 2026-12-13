@@ -489,7 +489,9 @@ impl Engine<'_> {
         };
         self.ruling(&format!("checks ran: {list}{note}"))?;
         let detail = if reused.is_some() {
-            "reused the checks run".to_string()
+            let job = self.job()?;
+            let head = job.head.as_deref().map_or("", short_sha);
+            format!("reused the checks run on {head}")
         } else {
             format!("ran {} commands", commands.len())
         };

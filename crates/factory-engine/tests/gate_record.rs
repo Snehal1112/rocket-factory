@@ -1184,3 +1184,111 @@ fn the_no_tests_gate_names_what_it_found() {
     assert_eq!(docs.result, GateResult::Pass);
     assert_eq!(docs.detail, "no code changed");
 }
+
+/// The detail of the only line of a gate.
+fn only_detail(fx: &Fixture, gate: GateKey) -> String {
+    let lines = lines_of(fx, gate);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    lines[0].detail.clone()
+}
+
+fn builder_details(fx: &Fixture) -> Vec<String> {
+    lines_of(fx, GateKey::Builder)
+        .into_iter()
+        .map(|l| l.detail)
+        .collect()
+}
+
+#[test]
+fn a_fix_round_names_itself() {
+    let mut fx = with_rule(recording_fixture(true), &["test -f ok.txt"], &[]);
+    fx.config.require_tests = false;
+    let runner: ScriptedRunner = scripted(vec![
+        write_effect(vec![("a.txt", "x\n")]),
+        write_effect(vec![("ok.txt", "ok\n")]),
+    ]);
+    fx.engine(&runner).build_stage().expect("build 1");
+    fx.engine(&runner).checks_stage().expect("checks 1");
+    fx.engine(&runner).build_stage().expect("build 2");
+    assert_eq!(builder_details(&fx), ["whole plan", "fix round 2"]);
+}
+
+#[test]
+fn a_resumed_first_round_is_not_a_fix_round() {
+    let fx = recording_fixture(true);
+    std::fs::write(
+        &fx.plan_file,
+        "# P\n\n### Task 1: a\n\nx\n\n### Task 2: b\n\ny\n\n### Task 3: c\n\nz\n",
+    )
+    .expect("plan");
+    let runner: ScriptedRunner = scripted(vec![
+        write_effect(vec![("a.txt", "x\n")]),
+        write_effect(vec![("b.txt", "x\n")]),
+        write_effect(vec![("c.txt", "x\n")]),
+    ]);
+    for n in 1..=3 {
+        fx.engine(&runner)
+            .build_stage()
+            .unwrap_or_else(|e| panic!("build {n}: {e:?}"));
+    }
+    // Only the last task writes the line, as the builder finishes the plan.
+    assert_eq!(builder_details(&fx), ["task 3 of 3"]);
+}
+
+/// Builds one file, with `spec.md` in the job folder only when asked for.
+fn guard_detail(with_spec: bool) -> String {
+    let fx = recording_fixture(true);
+    std::fs::write(fx.job_dir.join("progress.md"), "# ledger\n").expect("ledger");
+    if with_spec {
+        std::fs::write(fx.job_dir.join("spec.md"), "# spec\n").expect("spec");
+    }
+    let runner: ScriptedRunner = scripted(vec![write_effect(vec![("a.txt", "x\n")])]);
+    fx.engine(&runner).build_stage().expect("build");
+    only_detail(&fx, GateKey::BuilderGuard)
+}
+
+#[test]
+fn the_builder_guard_counts_the_files_that_exist() {
+    assert_eq!(guard_detail(true), "3 guarded files unchanged");
+    assert_eq!(guard_detail(false), "2 guarded files unchanged");
+}
+
+/// The detail of the machine line when the disk has 9000 MiB free and the setting is `limit`.
+fn machine_detail(limit: u64) -> String {
+    let mut fx = recording_fixture(true);
+    fx.config.min_free_disk_mb = limit;
+    let runner: ScriptedRunner = scripted(vec![write_effect(vec![("a.txt", "x\n")])]);
+    let wait = factory_engine::MachineWait {
+        free_mb: std::sync::Arc::new(|_| Some(9000)),
+        ..factory_engine::MachineWait::default()
+    };
+    fx.engine(&runner)
+        .with_machine_wait(wait)
+        .build_stage()
+        .expect("build");
+    only_detail(&fx, GateKey::Machine)
+}
+
+#[test]
+fn the_machine_gate_shows_the_limit() {
+    assert_eq!(machine_detail(2048), "free 9000 MiB, limit 2048 MiB");
+    assert_eq!(machine_detail(0), "");
+}
+
+#[test]
+fn a_reused_final_gate_names_the_head() {
+    let mut fx = with_rule(recording_fixture(true), &["true"], &[]);
+    fx.config.require_tests = false;
+    let runner: ScriptedRunner = scripted(vec![write_effect(vec![("a.txt", "x\n")])]);
+    fx.engine(&runner).build_stage().expect("build");
+    fx.engine(&runner).checks_stage().expect("checks");
+    let approver = scripted(vec![Box::new(|_| "ok\nVERDICT: APPROVE".to_string())]);
+    let e = fx.engine(&approver);
+    let out = e.review_stage().expect("review");
+    e.apply_decision(&out).expect("apply");
+    let head = fx.job().head.expect("head");
+    assert_eq!(
+        only_detail(&fx, GateKey::FinalGate),
+        format!("reused the checks run on {}", &head[..7])
+    );
+}

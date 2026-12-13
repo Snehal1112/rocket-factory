@@ -236,6 +236,17 @@ fn new_writes_spec_gates_into_every_job_of_a_series() {
         .expect("new");
     let dirs = job_dirs(&fx);
     assert_eq!(dirs.len(), 2, "{out}");
+    let layout = factory_core::Layout::in_repo(&fx.root);
+    let review_name: String = std::fs::read_dir(layout.spec_reviews_dir())
+        .expect("spec reviews dir")
+        .filter_map(|e| {
+            e.ok()?
+                .path()
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+        })
+        .find(|stem| stem != "usage")
+        .expect("review file");
     for dir in dirs {
         let lines = read(&dir);
         let keys: Vec<_> = lines.iter().map(|l| (l.gate, l.result)).collect();
@@ -247,7 +258,61 @@ fn new_writes_spec_gates_into_every_job_of_a_series() {
             ],
             "{out}"
         );
+        assert_eq!(
+            lines[1].detail,
+            format!("approved, review {}", &review_name[..8]),
+            "{out}"
+        );
     }
+}
+
+/// A one-plan folder whose plan lacks the `**Interfaces:**` marker when `warn` is set.
+fn spec_check_detail(warn: bool) -> String {
+    let fx = Fixture::new();
+    enable_gate_record(&fx);
+    let interfaces = if warn {
+        ""
+    } else {
+        "**Interfaces:**\n\n- None.\n\n"
+    };
+    let plan = format!(
+        "# Plan 01: demo\n\n> **Spec:** docs/spec.md\n> **Executor:** the factory driver runs this plan with one fresh factory-builder implementer per task and no per-task review. The driver keeps the ledger, makes the commits and runs the final review.\n\n## File Structure\n\n- `a.txt` - the file.\n\n### Task 1: t\n\n{interfaces}## Review Focus\n\n1. It works.\n\nNext plan: none\n"
+    );
+    let folder = fx.tmp.path().join("series");
+    std::fs::create_dir_all(&folder).expect("folder");
+    std::fs::write(folder.join("plan-01-a.md"), plan).expect("plan");
+    let spec = "# Spec\n\n## Goal\n\nBuild the demo so that a user can finish the task in one step.\n\n\
+                ## Acceptance criteria\n\n- It is done.\n\n## Decisions\n\n- Shape. Chosen: A. Decided by: user\n";
+    std::fs::write(folder.join("spec.md"), spec).expect("spec");
+    let out = fx
+        .run(&[
+            "new",
+            "demo",
+            "f",
+            "--plans",
+            folder.to_str().expect("utf8"),
+        ])
+        .expect("new");
+    let dirs = job_dirs(&fx);
+    let lines = read(&dirs[0]);
+    let check = lines
+        .iter()
+        .find(|l| l.gate == GateKey::SpecCheck)
+        .unwrap_or_else(|| panic!("spec-check line: {out}"));
+    check.detail.clone()
+}
+
+#[test]
+fn the_spec_check_names_its_first_warning() {
+    let detail = spec_check_detail(true);
+    assert!(detail.starts_with("1 plan warnings, "), "{detail}");
+    assert!(
+        detail.ends_with("; first: plan-01-a.md task 1 has no **Interfaces:**"),
+        "{detail}"
+    );
+    assert!(!detail.contains('\n'), "{detail}");
+    let clean = spec_check_detail(false);
+    assert_eq!(clean, "0 plan warnings, 0 decision warnings");
 }
 
 #[test]

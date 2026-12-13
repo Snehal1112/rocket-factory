@@ -448,6 +448,20 @@ The 18 gates, in card order, with their stage group:
 
 `spec-check`, `spec-review` and `series` run once per job. Every other gate runs once per round. The `builder` line comes before the diff cap check, so a `diff-too-large` park still shows the builder as passed. A checks run writes `format` and `lint` before `checks`, so a park on failed checks stops at `checks`. The `decision warnings` count in the `spec-check` detail is 0 for an intake spec, which gets no decision warning.
 
+These details say what a gate checked:
+
+| Gate | Detail |
+|---|---|
+| `spec-review` | `approved, review 1a2b3c4d` (the first 8 characters of the review file's name), or `not approved, review 1a2b3c4d` when `--accept-spec` waived it |
+| `spec-check` | `2 plan warnings, 0 decision warnings`, then `; first: <warning>` when there is one (the first plan warning, else the decision warning) |
+| `machine` | `free 9000 MiB, limit 2048 MiB`; empty without a limit |
+| `builder-guard` | `3 guarded files unchanged`, counting only the files that exist |
+| `builder` | `whole plan`, `task k of n`, or `fix round n` from round 2 |
+| `diff-cap` | `3400 / 4000 lines`; a `note` with `, close to the cap` from 80% of the cap |
+| `final-gate` | `reused the checks run on <short head>`, or `ran N commands` |
+
+Older records keep their old text.
+
 The `detail` of the `review` line names each role with its verdict, for example `code APPROVE`. A role whose run failed reads `<role> did not finish`, and a role whose reply held no verdict reads `<role> gave no verdict`. When every role gave a verdict, the detail adds the coverage before the file name, for example `code APPROVE, security APPROVE, all 1245 lines reviewed, review-code-r2.md`. The number is the changed lines of the whole job, the same number the `diff-cap` line shows.
 
 A park writes a fail line for the gate that follows from its kind. The `series-waiting` park writes `waiting` instead of `fail`. `review-failed` and `changes-remain` write none, because the review loop already wrote the review line. A park of kind `other` uses the stage the job was in: build gives `builder`, review gives `review`, approve gives `merge`, and any other stage gives no line. A park that offers `factory approve` also writes an `approve: waiting` line.

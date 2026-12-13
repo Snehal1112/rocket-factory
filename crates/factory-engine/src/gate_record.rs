@@ -5,8 +5,8 @@ use std::path::Path;
 use factory_core::gate_record::{append, read, ApprovedBy, GateKey, GateLine, GateResult};
 use factory_core::{Job, ParkKind, Stage};
 
-use crate::ports::{now_whole_secs, short_sha};
-use crate::runloop::{user_decisions, Validated};
+use crate::ports::{now_whole_secs, one_line, short_sha};
+use crate::runloop::{user_decisions, Validated, NO_USER_DECISION};
 use crate::{Driver, Engine};
 
 /// Which fail line a park writes.
@@ -208,14 +208,21 @@ fn spec_gate_lines(
         Some(reason) => (GateResult::Waived, reason.clone()),
         None => {
             // An intake spec gets no decision warning, so it counts none.
-            let decisions = usize::from(!v.intake && user_decisions(text) == 0);
-            (
-                GateResult::Pass,
-                format!(
-                    "{} plan warnings, {decisions} decision warnings",
-                    v.plan_warnings.len()
-                ),
-            )
+            let no_decision = !v.intake && user_decisions(text) == 0;
+            let mut detail = format!(
+                "{} plan warnings, {} decision warnings",
+                v.plan_warnings.len(),
+                usize::from(no_decision)
+            );
+            let first = v
+                .plan_warnings
+                .first()
+                .map(String::as_str)
+                .or(no_decision.then_some(NO_USER_DECISION));
+            if let Some(warning) = first {
+                detail.push_str(&format!("; first: {}", one_line(warning)));
+            }
+            (GateResult::Pass, detail)
         }
     };
     if !spec_review_on {
@@ -229,11 +236,13 @@ fn spec_gate_lines(
         let stem = info
             .file
             .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
+            .map(|s| s.to_string_lossy().chars().take(8).collect::<String>())
             .unwrap_or_default();
         match info.verdict {
-            "approved" => Some((GateResult::Pass, stem)),
-            _ if v.accepted.is_some() => Some((GateResult::Waived, stem)),
+            "approved" => Some((GateResult::Pass, format!("approved, review {stem}"))),
+            _ if v.accepted.is_some() => {
+                Some((GateResult::Waived, format!("not approved, review {stem}")))
+            }
             _ => None,
         }
     });
