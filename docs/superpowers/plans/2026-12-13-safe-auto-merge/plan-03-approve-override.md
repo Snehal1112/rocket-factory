@@ -5,7 +5,7 @@
 
 **Goal:** A job that stopped on failed checks merges only with a reason, and the record keeps that reason.
 
-**Commit:** feat(cli): ask for a reason to approve failed checks
+**Commit:** feat(cli): approve failed checks with a reason
 
 **Architecture:** One rule on the board job decides every approve, for the CLI, the API and retry. The flag `--override` and the API field `override_reason` carry the reason. Sync failures get the real park kind so the rule sees them. The card is the next plan.
 

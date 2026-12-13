@@ -5,7 +5,7 @@
 
 **Goal:** A review starts at the last commit a reviewer judged, so no round can merge unreviewed.
 
-**Commit:** fix(engine): review every round since the last verdict
+**Commit:** fix(engine): review every unreviewed round
 
 **Architecture:** The board job remembers the head of the last review in which every role that ran gave a verdict. The review stage picks its diff start from that field and falls back to the merge base. The gate record, the ledger and the prompt say what the review covered. Only section 1 of the spec is in scope.
 

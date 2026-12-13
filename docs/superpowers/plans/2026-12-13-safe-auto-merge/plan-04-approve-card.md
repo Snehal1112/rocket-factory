@@ -5,7 +5,7 @@
 
 **Goal:** The owner can merge over failed checks from the card, with a reason and a clear warning.
 
-**Commit:** feat(dashboard): approve failed checks with a reason
+**Commit:** feat(dashboard): approve over failed checks
 
 **Architecture:** The card reads the park kind and the review state that the board already holds. The dialog reuses the waive dialog and sends `override_reason`, plus `waive_reason` when blockers are open. Only section 5 of the spec is in scope; the rule and the API field are already merged.
 

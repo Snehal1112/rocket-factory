@@ -5,7 +5,7 @@
 
 **Goal:** Changes to the factory's safety code wait for the owner, and a changed crate also tests the crates that use it.
 
-**Commit:** feat(config): guard the safety code and test dependents
+**Commit:** feat(config): guard safety code, test dependents
 
 **Architecture:** `.factory/override.toml` only adds to the project's settings, and the driver reads it from the tip of `main`. A test resolves the real file and checks every listed path.
 
