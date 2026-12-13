@@ -72,7 +72,7 @@ fn enqueue(
         return admit::queue_retry(home, project, job, now).map_err(|e| e.to_string());
     }
     if approve {
-        return admit::queue_approve(home, project, job, false, None, None, now)
+        return admit::queue_approve(home, project, job, false, None, None, None, now)
             .map_err(|e| e.to_string());
     }
     admit::queue_run(home, project, job, series, now).map_err(|e| e.to_string())

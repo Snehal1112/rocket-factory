@@ -425,12 +425,14 @@ pub fn dispatch(cli: Cli, ctx: &CliCtx) -> Result<String, CliError> {
             without_review,
             waive,
             override_reason,
+            head,
         } => approve(
             ctx,
             &norm(&id)?,
             without_review,
             waive.as_deref(),
             override_reason.as_deref(),
+            head.as_deref(),
         ),
         Command::Retry { id } => retry(ctx, &norm(&id)?),
         Command::Rework { id, note, force } => rework(ctx, &norm(&id)?, &note, force),
@@ -766,13 +768,55 @@ impl Drop for LeaseGuard<'_> {
     }
 }
 
+/// Refuses when the job in the store no longer has the commit `seen`, if the caller named one.
+fn refuse_if_moved(
+    store: &factory_engine::BoardStore,
+    id: &str,
+    seen: Option<&str>,
+) -> Result<(), CliError> {
+    let Some(seen) = seen else {
+        return Ok(());
+    };
+    let board = store.load()?;
+    let job = board.find(id)?;
+    // The first check saw a head, so a job that lost it since has moved too.
+    if job.head.is_none() {
+        return Err(CliError::Refused(format!(
+            "job {id} lost its head since you approved it, look at it again"
+        )));
+    }
+    match job.moved_refusal(seen) {
+        Some(refusal) => Err(CliError::Refused(refusal)),
+        None => Ok(()),
+    }
+}
+
+/// Takes the leases with `take`, then checks the head again, because the job can move while the
+/// approve waits. The leases are dropped when the check refuses.
+fn take_leases_then_recheck<T>(
+    take: impl FnOnce() -> Result<T, CliError>,
+    store: &factory_engine::BoardStore,
+    id: &str,
+    seen: Option<&str>,
+) -> Result<T, CliError> {
+    let held = take()?;
+    refuse_if_moved(store, id, seen)?;
+    Ok(held)
+}
+
 fn approve(
     ctx: &CliCtx,
     id: &str,
     without_review: bool,
     waive: Option<&str>,
     override_reason: Option<&str>,
+    head: Option<&str>,
 ) -> Result<String, CliError> {
+    if head.is_some_and(|h| !factory_core::is_full_sha(h)) {
+        return Err(CliError::Refused(
+            "head must be 40 hexadecimal characters".to_string(),
+        ));
+    }
     if let Some(reason) = waive {
         validate_one_line(reason, "waive reason")?;
     }
@@ -797,6 +841,10 @@ fn approve(
             "job {id} has a pending batch commit, use rework to finish it"
         )));
     }
+    // The owner approved one commit, so a job that moved is refused before anything else.
+    if let Some(refusal) = head.and_then(|seen| job.moved_refusal(seen)) {
+        return Err(CliError::Refused(refusal));
+    }
     // A job with files outside the project folder stays parked until the builder removes them.
     // This is the real blocker, so it comes before the review check.
     if let Some(head) = job.head.as_deref() {
@@ -814,14 +862,22 @@ fn approve(
     }) {
         return Err(CliError::Refused(refusal));
     }
-    // The project lease is held through the merge and released on every exit path.
-    let _project = d.hold_project(id)?;
-    // The driver takes the job lease and its heartbeat renews it until the guard below releases it.
-    d.renew_lease(id)?;
-    let _guard = LeaseGuard {
-        driver: &d,
-        id: id.to_string(),
-    };
+    // The project lease is held through the merge and released on every exit path. The driver takes
+    // the job lease and its heartbeat renews it until the guard releases it.
+    let (_project, _guard) = take_leases_then_recheck(
+        || {
+            let project = d.hold_project(id)?;
+            d.renew_lease(id)?;
+            let guard = LeaseGuard {
+                driver: &d,
+                id: id.to_string(),
+            };
+            Ok((project, guard))
+        },
+        d.store(),
+        id,
+        head,
+    )?;
     let now = now_secs();
     // The waiver is written first, so a failed write leaves the job where it was.
     let waived = if let Some(reason) = waive {
@@ -1517,6 +1573,82 @@ mod tests {
         assert_eq!(
             api_key_source(Some(&cfg)),
             ApiKeySource::File(PathBuf::from("/keys/rocket.key"))
+        );
+    }
+
+    #[test]
+    fn a_head_that_moves_before_the_lease_is_refused() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store =
+            factory_engine::BoardStore::new(&dir.path().join("board.json"), DEFAULT_LOCK_WAIT);
+        let a = "a".repeat(40);
+        let b = "b".repeat(40);
+        let mut job = factory_core::Job::new("012", "d", "s", "2026-10-16", "f", 1.0);
+        job.head = Some(a.clone());
+        store
+            .update(|board| {
+                board.jobs.push(job);
+                Ok(())
+            })
+            .expect("store job");
+        refuse_if_moved(&store, "012", Some(&a)).expect("same head");
+        refuse_if_moved(&store, "012", None).expect("no head named");
+        store
+            .update_job("012", |j| {
+                j.head = Some(b.clone());
+                Ok(())
+            })
+            .expect("move job");
+        let err = refuse_if_moved(&store, "012", Some(&a)).expect_err("moved");
+        assert!(
+            err.to_string().contains("moved from aaaaaaa to bbbbbbb"),
+            "{err}"
+        );
+        refuse_if_moved(&store, "012", Some(&b)).expect("new head");
+        store
+            .update_job("012", |j| {
+                j.head = None;
+                Ok(())
+            })
+            .expect("clear head");
+        let err = refuse_if_moved(&store, "012", Some(&b)).expect_err("no head");
+        assert!(err.to_string().contains("lost its head"), "{err}");
+    }
+
+    #[test]
+    fn a_head_that_moves_while_the_leases_are_taken_is_refused() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store =
+            factory_engine::BoardStore::new(&dir.path().join("board.json"), DEFAULT_LOCK_WAIT);
+        let a = "a".repeat(40);
+        let mut job = factory_core::Job::new("012", "d", "s", "2026-10-16", "f", 1.0);
+        job.head = Some(a.clone());
+        store
+            .update(|board| {
+                board.jobs.push(job);
+                Ok(())
+            })
+            .expect("store job");
+        let held = take_leases_then_recheck(|| Ok(7), &store, "012", Some(&a)).expect("unmoved");
+        assert_eq!(held, 7);
+        let err = take_leases_then_recheck(
+            || {
+                store
+                    .update_job("012", |j| {
+                        j.head = Some("b".repeat(40));
+                        Ok(())
+                    })
+                    .expect("move job while waiting");
+                Ok(())
+            },
+            &store,
+            "012",
+            Some(&a),
+        )
+        .expect_err("moved");
+        assert!(
+            err.to_string().contains("moved from aaaaaaa to bbbbbbb"),
+            "{err}"
         );
     }
 

@@ -457,6 +457,7 @@ Use it after you looked at the change and accept it.
 | `--without-review` | Merge a `needs-human` job even though the code review never ran. |
 | `--waive "<reason>"` | Merge a `needs-human` job whose last review asked for changes. The reason is one line, not empty, at most 200 characters. It cannot be combined with `--without-review`. It is refused while a required review (code, or security when the job has one) failed or has not finished: a waiver covers review findings, never a missing review. |
 | `--override "<reason>"` | Merge a job that stopped on failed checks (`checks-failed`). Same reason rules as `--waive`. It cannot be combined with `--without-review`. When the last review also left open blockers, add `--waive "<reason>"`. It covers one head: checks that fail again after a sync park the job again. |
+| `--head <sha>` | Merge only when the job's head is this commit, 40 hexadecimal characters, in either case. When the job moved, the approve is refused with `job N moved from X to Y since you approved it, look at it again`, before and after it takes the project lease. The dashboard sends the commit it showed. A plain `factory approve <id>` takes the job as it is. |
 
 ```bash
 factory approve 028

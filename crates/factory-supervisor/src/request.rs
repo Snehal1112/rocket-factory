@@ -24,6 +24,10 @@ pub enum RequestError {
     OverrideNotAllowed,
     #[error("override_reason and without_review cannot be combined")]
     OverrideWithoutReview,
+    #[error("head is only valid for an approve request")]
+    HeadNotAllowed,
+    #[error("head must be 40 hexadecimal characters, got {0:?}")]
+    Head(String),
     #[error("bad request id {0:?}")]
     Id(String),
 }
@@ -72,6 +76,9 @@ pub struct Request {
     /// For an approve: merge a job that stopped on failed checks and record this reason. Absent in older request files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub override_reason: Option<String>,
+    /// For an approve: the commit the owner saw, passed as `--head`. Absent in older request files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -124,6 +131,7 @@ impl Request {
             without_review: false,
             waive_reason: None,
             override_reason: None,
+            head: None,
         };
         req.validate()?;
         Ok(req)
@@ -147,6 +155,13 @@ impl Request {
     /// flag. It may come with a waiver reason.
     pub fn override_checks(mut self, reason: &str) -> Result<Request, RequestError> {
         self.override_reason = Some(reason.to_string());
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// The same request with the commit the owner saw. Only an approve may carry it.
+    pub fn at_head(mut self, head: &str) -> Result<Request, RequestError> {
+        self.head = Some(head.to_string());
         self.validate()?;
         Ok(self)
     }
@@ -177,6 +192,15 @@ impl Request {
             }
             if self.without_review {
                 return Err(RequestError::OverrideWithoutReview);
+            }
+        }
+        if let Some(head) = &self.head {
+            if self.action != Action::Approve {
+                return Err(RequestError::HeadNotAllowed);
+            }
+            // The value reaches a command line, so a hand-edited file must not smuggle a flag in.
+            if !factory_core::is_full_sha(head) {
+                return Err(RequestError::Head(head.clone()));
             }
         }
         validate_id_chars(&self.id)?;
@@ -330,6 +354,54 @@ mod tests {
             without.override_checks("x"),
             Err(RequestError::OverrideWithoutReview)
         );
+    }
+
+    #[test]
+    fn old_request_without_a_head_parses() {
+        let old: Request = serde_json::from_str(GOOD_JSON).expect("parse");
+        assert_eq!(old.head, None);
+        assert!(!serde_json::to_string(&old).expect("json").contains("head"));
+        let sha = "a".repeat(40);
+        let r = Request::new("p", Action::Approve, "1", false, 1)
+            .expect("ok")
+            .at_head(&sha)
+            .expect("approve");
+        let back: Request =
+            serde_json::from_str(&serde_json::to_string(&r).expect("json")).expect("parse");
+        assert_eq!(back.head.as_deref(), Some(sha.as_str()));
+    }
+
+    #[test]
+    fn a_head_is_only_for_an_approve() {
+        let sha = "a".repeat(40);
+        for action in [Action::Run, Action::Retry, Action::Intake] {
+            let job = if action == Action::Intake { "000" } else { "1" };
+            let r = Request::new("p", action, job, false, 1).expect("ok");
+            assert_eq!(r.at_head(&sha), Err(RequestError::HeadNotAllowed));
+        }
+    }
+
+    #[test]
+    fn a_bad_head_in_a_request_file_is_refused() {
+        let good = Request::new("p", Action::Approve, "1", false, 1).expect("ok");
+        for head in [
+            "--force",
+            "/etc/passwd",
+            "",
+            &"a".repeat(39),
+            &"a".repeat(41),
+        ] {
+            let r = Request {
+                head: Some(head.to_string()),
+                ..good.clone()
+            };
+            assert_eq!(r.validate(), Err(RequestError::Head(head.to_string())));
+        }
+        let r = Request {
+            head: Some("A".repeat(40)),
+            ..good
+        };
+        assert_eq!(r.validate(), Ok(()));
     }
 
     #[test]

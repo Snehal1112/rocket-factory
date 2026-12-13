@@ -131,6 +131,10 @@ pub enum Command {
             conflicts_with = "without_review"
         )]
         override_reason: Option<String>,
+        /// Merge only when the job's head is this commit, 40 hexadecimal characters. The dashboard
+        /// sends the commit it showed. Without it the job is taken as it is.
+        #[arg(long, value_name = "SHA")]
+        head: Option<String>,
     },
     /// Continue a parked job at the stage that parked it.
     ///
@@ -479,6 +483,18 @@ mod tests {
         let ok =
             Cli::try_parse_from(["factory", "approve", "1", "--override", "x", "--waive", "y"]);
         assert!(ok.is_ok());
+    }
+
+    #[test]
+    fn approve_takes_a_head() {
+        let cli =
+            Cli::try_parse_from(["factory", "approve", "1", "--head", "abc"]).expect("parses");
+        assert!(matches!(
+            cli.command,
+            Command::Approve { head: Some(ref h), .. } if h == "abc"
+        ));
+        let cli = Cli::try_parse_from(["factory", "approve", "1"]).expect("parses");
+        assert!(matches!(cli.command, Command::Approve { head: None, .. }));
     }
 
     #[test]

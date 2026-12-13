@@ -73,8 +73,8 @@ fn without_section(map: &str, heading: &str) -> String {
 pub use agent_drift::{agent_drift, rules_marker};
 pub use agents::agents_json;
 pub use board::{
-    ApproveFlags, Board, BuilderLast, ChecksPass, Draft, Job, JobTokens, LastReview, Lease,
-    ReviewState, SeriesPos, StageEntry, TaskSession, DRAFT_STAGES,
+    is_full_sha, ApproveFlags, Board, BuilderLast, ChecksPass, Draft, Job, JobTokens, LastReview,
+    Lease, ReviewState, SeriesPos, StageEntry, TaskSession, DRAFT_STAGES,
 };
 pub use budget::{budget_state, weighted_tokens, BudgetState};
 pub use cargo_lock::{

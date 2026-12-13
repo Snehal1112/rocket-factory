@@ -983,6 +983,66 @@ fn approve_waive_writes_waived_with_blockers() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn approve_with_the_right_head_merges() -> TestResult {
+    let sc = parked_with_changes()?;
+    let head = sc.job("1")?.head.expect("head");
+    let out = sc.run(&["approve", "1", "--waive", "ok", "--head", &head])?;
+    assert!(out.starts_with("merged"), "{out}");
+    assert_eq!(sc.stage("001")?, "merged");
+    Ok(())
+}
+
+#[test]
+fn a_refused_head_changes_nothing() -> TestResult {
+    let sc = parked_with_changes_config("gate_record = true")?;
+    let stale = "a".repeat(40);
+    let files = |name: &str| -> Result<Vec<Option<String>>, Box<dyn std::error::Error>> {
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(sc.root.join(".superpowers/sdd"))?.flatten() {
+            out.push(std::fs::read_to_string(entry.path().join(name)).ok());
+        }
+        Ok(out)
+    };
+    let before = (
+        ledgers(&sc)?,
+        files("gates.jsonl")?,
+        files("waivers.json")?,
+        sc.main_tip()?,
+    );
+    for args in [
+        &["approve", "1", "--head", &stale][..],
+        &["approve", "1", "--waive", "x", "--head", &stale],
+    ] {
+        let e = sc.run(args).expect_err("moved");
+        assert!(e.to_string().contains("moved from"), "{e}");
+    }
+    assert_eq!(sc.stage("001")?, "needs-human");
+    let after = (
+        ledgers(&sc)?,
+        files("gates.jsonl")?,
+        files("waivers.json")?,
+        sc.main_tip()?,
+    );
+    assert_eq!(before, after);
+    Ok(())
+}
+
+#[test]
+fn a_bad_head_is_refused() -> TestResult {
+    let sc = parked_with_changes()?;
+    let e = sc
+        .run(&["approve", "1", "--waive", "x", "--head", "abc"])
+        .expect_err("bad head");
+    assert!(
+        e.to_string()
+            .contains("head must be 40 hexadecimal characters"),
+        "{e}"
+    );
+    assert_eq!(sc.stage("001")?, "needs-human");
+    Ok(())
+}
+
 /// A job parked on failed checks, with `extra_config` appended to the config file.
 fn checks_failed_config(extra_config: &str) -> Result<Scenario, Box<dyn std::error::Error>> {
     let cfg = format!("fix_rounds = 0\nrisky_fix_rounds = 0\n{extra_config}");
