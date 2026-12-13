@@ -309,11 +309,97 @@ test("buildOverrideBody sends one reason", () => {
 
 test("overrideWarning says what was not reviewed", () => {
   const base = { stage: "needs-human", park_kind: "checks-failed", reason: "checks failed: cargo test", reviews: { code: "pass" } };
-  assert.equal(projects.overrideWarning(base), "checks failed: cargo test");
+  assert.equal(projects.overrideWarning(base), "checks failed: cargo test.");
   const open = { ...base, reviews: { code: "pending" }, last_review: { verdict: "changes", blockers: 2 } };
   const text = projects.overrideWarning(open);
-  assert.ok(text.startsWith("checks failed: cargo test"));
+  assert.ok(text.startsWith("checks failed: cargo test."));
   assert.ok(text.includes("The last fix was not reviewed."));
   assert.ok(text.includes("2 review blockers are still open."));
   assert.ok(projects.overrideWarning({ ...open, last_review: { verdict: "changes", blockers: 1 } }).includes("1 review blocker is still open."));
+});
+
+test("overrideWarning ends the reason with one mark", () => {
+  const job = (reason) => ({ stage: "needs-human", park_kind: "checks-failed", reason, reviews: {} });
+  assert.equal(projects.overrideWarning(job("checks failed")), "checks failed.");
+  for (const reason of ["done.", "what!", "why?", "failed:"]) {
+    assert.equal(projects.overrideWarning(job(reason)), reason);
+  }
+});
+
+const SHA = "a".repeat(40);
+const STUCK = { id: "007", stage: "needs-human", park_kind: "checks-failed", reason: "checks failed", reviews: {} };
+
+test("dialogView shows force on cancel only", () => {
+  const job = { id: "007", stage: "needs-human" };
+  for (const action of ["rework", "waive", "override"]) {
+    assert.equal(projects.dialogView(action, "007", job).force, false, action);
+  }
+  assert.equal(projects.dialogView("cancel", "007", job).force, true);
+  assert.equal(projects.dialogView("approve", "007", job), null);
+});
+
+test("dialogView names the action", () => {
+  const view = (action) => projects.dialogView(action, "007", STUCK);
+  const pick = ({ title, label, submit }) => ({ title, label, submit });
+  assert.deepEqual(pick(view("rework")), { title: "Rework job 007", label: "Note for the builder ", submit: "Confirm" });
+  assert.deepEqual(pick(view("cancel")), { title: "Cancel job 007", label: "Reason (optional) ", submit: "Confirm" });
+  assert.deepEqual(pick(view("waive")), { title: "Approve job 007 with open blockers", label: "Why merge with open blockers? ", submit: "Confirm" });
+  assert.deepEqual(pick(view("override")), { title: "Approve job 007 with failed checks", label: "Why merge with failed checks? ", submit: "Approve anyway" });
+  const series = { id: "007", series: { id: "s1", index: 1, total: 2 } };
+  assert.equal(projects.dialogView("cancel", "007", series).title, "Cancel job 007 and the later plans of s1");
+});
+
+test("dialogView warns on an override only", () => {
+  assert.equal(projects.dialogView("override", "007", STUCK).warning, projects.overrideWarning(STUCK));
+  for (const action of ["rework", "cancel", "waive"]) {
+    assert.equal(projects.dialogView(action, "007", STUCK).warning, "", action);
+  }
+});
+
+test("dialogView works without a job", () => {
+  assert.equal(projects.dialogView("cancel", "007", undefined).title, "Cancel job 007");
+  assert.equal(projects.dialogView("override", "007", undefined).warning, "");
+});
+
+test("dialogBody sends the commit the dialog opened with", () => {
+  assert.deepEqual(projects.dialogBody("approve", { head: SHA }), { head: SHA });
+  assert.deepEqual(projects.dialogBody("waive", { note: "ok", head: SHA }), { waive_reason: "ok", head: SHA });
+  assert.deepEqual(projects.dialogBody("override", { note: "ok", blockers: true, head: SHA }), {
+    override_reason: "ok",
+    waive_reason: "ok",
+    head: SHA,
+  });
+  assert.deepEqual(projects.dialogBody("override", { note: "ok", blockers: false, head: SHA }), { override_reason: "ok", head: SHA });
+});
+
+test("an approve without a commit sends no head", () => {
+  for (const action of ["approve", "waive", "override"]) {
+    for (const head of [undefined, null, ""]) {
+      const body = projects.dialogBody(action, { note: "ok", head });
+      assert.ok(!("head" in body), `${action} ${head}`);
+    }
+  }
+});
+
+test("rework and cancel never send a head", () => {
+  assert.deepEqual(projects.dialogBody("rework", { note: "fix it", head: SHA }), { note: "fix it" });
+  assert.deepEqual(projects.dialogBody("cancel", { note: "old", force: true, head: SHA }), { reason: "old", force: true });
+});
+
+test("dialogBody passes an error on", () => {
+  const same = [
+    ["waive", projects.buildWaiveBody("")],
+    ["override", projects.buildOverrideBody("", false)],
+    ["rework", projects.buildReworkBody("")],
+  ];
+  for (const [action, expected] of same) {
+    const body = projects.dialogBody(action, { note: "", head: SHA });
+    assert.equal(body.error, expected.error, action);
+    assert.ok(!("head" in body), action);
+  }
+});
+
+test("a hidden dialog label is hidden by the styles", () => {
+  const css = require("node:fs").readFileSync(require("node:path").join(__dirname, "../static/dashboard.css"), "utf8");
+  assert.ok(css.includes(".act-dialog label[hidden] { display: none; }"));
 });
