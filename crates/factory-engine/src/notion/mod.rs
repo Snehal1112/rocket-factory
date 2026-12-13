@@ -2,8 +2,10 @@
 
 mod blocks;
 mod client;
+mod pick;
 mod types;
 
 pub use blocks::{card_text, CardText};
 pub use client::{NotionClient, NotionError, Repeat};
+pub use pick::{is_trusted, order_ready, setup_problems};
 pub use types::{Choice, NewPage, OptionKind, Page, PropertyInfo, Schema};
