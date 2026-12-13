@@ -115,6 +115,58 @@ impl Drop for FakeNotion {
 
 pub fn no_sleep(_: Duration) {}
 
+/// A full page object, as a query or a page read gives it.
+pub fn page_json(id: &str, title: &str, status: &str, app: &str, editor: &str) -> Value {
+    json!({
+        "object": "page",
+        "id": id,
+        "url": format!("https://www.notion.so/{id}"),
+        "created_time": "2026-12-01T10:00:00.000Z",
+        "last_edited_time": "2026-12-01T10:00:00.000Z",
+        "last_edited_by": {"object": "user", "id": editor},
+        "in_trash": false,
+        "properties": {
+            "Name": {"type": "title", "title": [{"type": "text", "text": {"content": title}}]},
+            "Status": {"type": "status", "status": {"name": status}},
+            "App": {"type": "select", "select": {"name": app}},
+            "Priority": {"type": "select", "select": null}
+        }
+    })
+}
+
+/// A data source with the fields the factory needs.
+pub fn schema_json() -> Value {
+    let options =
+        |names: &[&str]| -> Vec<Value> { names.iter().map(|name| json!({"name": name})).collect() };
+    json!({
+        "object": "data_source",
+        "id": SOURCE,
+        "properties": {
+            "Name": {"type": "title", "title": {}},
+            "Status": {"type": "status", "status": {"options":
+                options(&["Backlog", "Ready", "Building", "Done", "Needs attention"])}},
+            "App": {"type": "select", "select": {"options": options(&["rocket", "rocketvault"])}},
+            "Priority": {"type": "select", "select": {"options": options(&["P0", "P1", "P2"])}}
+        }
+    })
+}
+
+/// A children reply with one paragraph.
+pub fn blocks_json(text: &str) -> Value {
+    json!({
+        "object": "list",
+        "results": [{
+            "object": "block",
+            "id": OTHER,
+            "type": "paragraph",
+            "has_children": false,
+            "paragraph": {"rich_text": [{"type": "text", "text": {"content": text}}]}
+        }],
+        "has_more": false,
+        "next_cursor": null
+    })
+}
+
 fn answer(server: &Server, seen: &Mutex<Vec<Seen>>, mut replies: VecDeque<Reply>) {
     for mut request in server.incoming_requests() {
         let mut text = String::new();

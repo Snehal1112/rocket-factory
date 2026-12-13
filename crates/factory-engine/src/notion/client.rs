@@ -1,12 +1,15 @@
 //! The HTTP rules of the Notion API: address, headers, limits and retries.
 //! No error holds the token or text from the server.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use factory_agent::Secret;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use ureq::http::Response;
 use ureq::{Agent, Body, RequestBuilder};
+
+use super::types::{bool_field, id, text_field, Choice, NewPage, Page, Schema};
 
 /// The token goes to this address, so no setting or variable changes it.
 const BASE: &str = "https://api.notion.com";
@@ -17,6 +20,8 @@ const TRIES: u32 = 3;
 /// The wait after a server or connection error, and after a 429 with no `Retry-After`.
 const PAUSE: Duration = Duration::from_secs(1);
 const MAX_PAUSE: Duration = Duration::from_secs(60);
+/// The most characters Notion takes in one text item.
+const TEXT_LIMIT: usize = 2000;
 /// The documented error codes. An error shows one of these texts and never the server's.
 const CODES: &[&str] = &[
     "invalid_json",
@@ -62,8 +67,6 @@ pub enum Repeat {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Method {
     Post,
-    // Status updates use it, and no call of the client makes one yet.
-    #[allow(dead_code)]
     Patch,
 }
 
@@ -113,6 +116,77 @@ impl NotionClient {
         }
     }
 
+    /// The fields of a data source.
+    pub fn schema(&self, data_source: &str) -> Result<Schema, NotionError> {
+        let path = format!("/v1/data_sources/{}", id(data_source)?);
+        Schema::parse(&self.get(&path)?)
+    }
+
+    /// The pages of a data source that have every one of the choices.
+    pub fn query(
+        &self,
+        data_source: &str,
+        all_of: &[Choice<'_>],
+    ) -> Result<Vec<Page>, NotionError> {
+        let path = format!("/v1/data_sources/{}/query", id(data_source)?);
+        let mut body = json!({"page_size": 100});
+        if !all_of.is_empty() {
+            let filters: Vec<Value> = all_of
+                .iter()
+                .map(|c| json!({"property": c.property, (c.kind.as_str()): {"equals": c.value}}))
+                .collect();
+            body["filter"] = json!({"and": filters});
+        }
+        let pages = self.list(usize::MAX, |cursor| {
+            if let Some(cursor) = cursor {
+                body["start_cursor"] = json!(cursor);
+            }
+            // A query only reads, so it is safe to repeat.
+            self.send(Method::Post, &path, &body, Repeat::Safe)
+        })?;
+        pages.iter().map(Page::parse).collect()
+    }
+
+    pub fn page(&self, page_id: &str) -> Result<Page, NotionError> {
+        Page::parse(&self.get(&format!("/v1/pages/{}", id(page_id)?))?)
+    }
+
+    /// The direct children of a page or block, at most `limit` of them and one more.
+    pub fn children(&self, block_id: &str, limit: usize) -> Result<Vec<Value>, NotionError> {
+        let path = format!("/v1/blocks/{}/children?page_size=100", id(block_id)?);
+        self.list(limit, |cursor| match cursor {
+            Some(cursor) => self.get(&format!("{path}&start_cursor={}", encode(cursor))),
+            None => self.get(&path),
+        })
+    }
+
+    /// Sets one select or status property of a page.
+    pub fn set_choice(&self, page: &str, choice: &Choice<'_>) -> Result<(), NotionError> {
+        let path = format!("/v1/pages/{}", id(page)?);
+        let body = json!({"properties": {(choice.property): option_value(choice)}});
+        self.send(Method::Patch, &path, &body, Repeat::Safe)?;
+        Ok(())
+    }
+
+    /// Adds a page with a plain text body, so nothing in it becomes a mention or an embed.
+    pub fn create_page(&self, data_source: &str, page: &NewPage<'_>) -> Result<(), NotionError> {
+        let mut properties = Map::new();
+        properties.insert(
+            page.title_property.to_string(),
+            json!({"title": text_items(page.title)}),
+        );
+        for choice in page.choices {
+            properties.insert(choice.property.to_string(), option_value(choice));
+        }
+        let body = json!({
+            "parent": {"type": "data_source_id", "data_source_id": id(data_source)?},
+            "properties": properties,
+            "children": [{"type": "paragraph", "paragraph": {"rich_text": text_items(page.body)}}],
+        });
+        self.send(Method::Post, "/v1/pages", &body, Repeat::OnlyWhenLimited)?;
+        Ok(())
+    }
+
     /// Adds a plain text comment to a page.
     pub fn add_comment(&self, page_id: &str, text: &str) -> Result<(), NotionError> {
         let body = json!({
@@ -141,6 +215,37 @@ impl NotionClient {
         repeat: Repeat,
     ) -> Result<Value, NotionError> {
         self.request(Some((method, body)), path, repeat)
+    }
+
+    /// Reads a list reply by reply until it ends or holds more than `limit` items.
+    fn list(
+        &self,
+        limit: usize,
+        mut read: impl FnMut(Option<&str>) -> Result<Value, NotionError>,
+    ) -> Result<Vec<Value>, NotionError> {
+        let mut items = Vec::new();
+        let mut cursors = HashSet::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut reply = read(cursor.as_deref())?;
+            match reply.get_mut("results").map(Value::take) {
+                Some(Value::Array(more)) => items.extend(more),
+                _ => return Err(NotionError::Reply("results")),
+            }
+            if items.len() > limit {
+                items.truncate(limit.saturating_add(1));
+                return Ok(items);
+            }
+            if !bool_field(&reply, "has_more")? {
+                return Ok(items);
+            }
+            let next = text_field(&reply, "next_cursor")?.to_string();
+            // A cursor that comes back would loop forever.
+            if !cursors.insert(next.clone()) {
+                return Err(NotionError::Reply("next_cursor"));
+            }
+            cursor = Some(next);
+        }
     }
 
     fn request(
@@ -213,6 +318,33 @@ impl NotionClient {
             .header("Authorization", format!("Bearer {}", self.token.expose()))
             .header("Notion-Version", VERSION)
     }
+}
+
+/// The value of a select or status property.
+fn option_value(choice: &Choice<'_>) -> Value {
+    json!({(choice.kind.as_str()): {"name": choice.value}})
+}
+
+/// Plain text items, cut at the length Notion takes in one item.
+fn text_items(text: &str) -> Vec<Value> {
+    let chars: Vec<char> = text.chars().collect();
+    chars
+        .chunks(TEXT_LIMIT)
+        .map(|part| json!({"text": {"content": part.iter().collect::<String>()}}))
+        .collect()
+}
+
+/// A query value with every byte encoded that could end it.
+fn encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 /// The settings both constructors share. A reply with an error status is read like any other.
