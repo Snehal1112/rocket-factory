@@ -778,10 +778,30 @@ fn refuse_if_moved(
         return Ok(());
     };
     let board = store.load()?;
-    match board.find(id)?.moved_refusal(seen) {
+    let job = board.find(id)?;
+    // The first check saw a head, so a job that lost it since has moved too.
+    if job.head.is_none() {
+        return Err(CliError::Refused(format!(
+            "job {id} lost its head since you approved it, look at it again"
+        )));
+    }
+    match job.moved_refusal(seen) {
         Some(refusal) => Err(CliError::Refused(refusal)),
         None => Ok(()),
     }
+}
+
+/// Takes the leases with `take`, then checks the head again, because the job can move while the
+/// approve waits. The leases are dropped when the check refuses.
+fn take_leases_then_recheck<T>(
+    take: impl FnOnce() -> Result<T, CliError>,
+    store: &factory_engine::BoardStore,
+    id: &str,
+    seen: Option<&str>,
+) -> Result<T, CliError> {
+    let held = take()?;
+    refuse_if_moved(store, id, seen)?;
+    Ok(held)
 }
 
 fn approve(
@@ -842,16 +862,22 @@ fn approve(
     }) {
         return Err(CliError::Refused(refusal));
     }
-    // The project lease is held through the merge and released on every exit path.
-    let _project = d.hold_project(id)?;
-    // The driver takes the job lease and its heartbeat renews it until the guard below releases it.
-    d.renew_lease(id)?;
-    let _guard = LeaseGuard {
-        driver: &d,
-        id: id.to_string(),
-    };
-    // The job can move while the approve waits for the leases, so the head is checked again.
-    refuse_if_moved(d.store(), id, head)?;
+    // The project lease is held through the merge and released on every exit path. The driver takes
+    // the job lease and its heartbeat renews it until the guard releases it.
+    let (_project, _guard) = take_leases_then_recheck(
+        || {
+            let project = d.hold_project(id)?;
+            d.renew_lease(id)?;
+            let guard = LeaseGuard {
+                driver: &d,
+                id: id.to_string(),
+            };
+            Ok((project, guard))
+        },
+        d.store(),
+        id,
+        head,
+    )?;
     let now = now_secs();
     // The waiver is written first, so a failed write leaves the job where it was.
     let waived = if let Some(reason) = waive {
@@ -1579,6 +1605,51 @@ mod tests {
             "{err}"
         );
         refuse_if_moved(&store, "012", Some(&b)).expect("new head");
+        store
+            .update_job("012", |j| {
+                j.head = None;
+                Ok(())
+            })
+            .expect("clear head");
+        let err = refuse_if_moved(&store, "012", Some(&b)).expect_err("no head");
+        assert!(err.to_string().contains("lost its head"), "{err}");
+    }
+
+    #[test]
+    fn a_head_that_moves_while_the_leases_are_taken_is_refused() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store =
+            factory_engine::BoardStore::new(&dir.path().join("board.json"), DEFAULT_LOCK_WAIT);
+        let a = "a".repeat(40);
+        let mut job = factory_core::Job::new("012", "d", "s", "2026-10-16", "f", 1.0);
+        job.head = Some(a.clone());
+        store
+            .update(|board| {
+                board.jobs.push(job);
+                Ok(())
+            })
+            .expect("store job");
+        let held = take_leases_then_recheck(|| Ok(7), &store, "012", Some(&a)).expect("unmoved");
+        assert_eq!(held, 7);
+        let err = take_leases_then_recheck(
+            || {
+                store
+                    .update_job("012", |j| {
+                        j.head = Some("b".repeat(40));
+                        Ok(())
+                    })
+                    .expect("move job while waiting");
+                Ok(())
+            },
+            &store,
+            "012",
+            Some(&a),
+        )
+        .expect_err("moved");
+        assert!(
+            err.to_string().contains("moved from aaaaaaa to bbbbbbb"),
+            "{err}"
+        );
     }
 
     #[test]

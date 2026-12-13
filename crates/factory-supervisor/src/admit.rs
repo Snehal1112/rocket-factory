@@ -180,6 +180,12 @@ pub fn queue_approve(
     }
     // The head that was sent, else the board's head now, so every queued approve covers one commit.
     if let Some(head) = head.or(job.head.as_deref()) {
+        // A head from the caller was checked above, so only the board's head can fail here.
+        if !factory_core::is_full_sha(head) {
+            return Err(Refusal::Failed(format!(
+                "the head of job {id} on the board is not a commit id"
+            )));
+        }
         req = req.at_head(head).map_err(bad)?;
     }
     enqueue(home, &req)?;
@@ -407,6 +413,13 @@ mod tests {
         parked(&home, r#""cancelled":false"#);
         queue_approve(&home, "good", "1", true, None, None, None, 1).expect("queued");
         assert_eq!(stored_head(&home), None);
+
+        let (_t, home) = fixture();
+        parked(&home, r#""head":"--force""#);
+        let err =
+            queue_approve(&home, "good", "1", true, None, None, None, 1).expect_err("bad board");
+        assert!(matches!(err, Refusal::Failed(_)), "{err:?}");
+        assert!(queue::list(&home).is_empty());
     }
 
     #[test]
