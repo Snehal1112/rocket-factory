@@ -125,6 +125,7 @@ pub fn queue_approve(
     raw_id: &str,
     without_review: bool,
     waive_reason: Option<&str>,
+    override_reason: Option<&str>,
     now_ms: u64,
 ) -> Result<String, Refusal> {
     let layout = project_layout(home, name)?;
@@ -149,7 +150,7 @@ pub fn queue_approve(
     if let Some(why) = job.approve_refusal(factory_core::ApproveFlags {
         without_review,
         waive: waive_reason.is_some(),
-        ..Default::default()
+        override_checks: override_reason.is_some(),
     }) {
         return Err(Refusal::Conflict(why));
     }
@@ -161,6 +162,9 @@ pub fn queue_approve(
     }
     if let Some(reason) = waive_reason {
         req = req.waive(reason).map_err(bad)?;
+    }
+    if let Some(reason) = override_reason {
+        req = req.override_checks(reason).map_err(bad)?;
     }
     enqueue(home, &req)?;
     Ok(req.id)
@@ -262,8 +266,8 @@ mod tests {
     fn queue_approve_pads_and_refuses_a_second_approve() {
         let (_t, home) = fixture();
         board(&home, "approve", false, "pass");
-        queue_approve(&home, "good", "1", false, None, 1).expect("queued");
-        let err = queue_approve(&home, "good", "001", false, None, 2).expect_err("refused");
+        queue_approve(&home, "good", "1", false, None, None, 1).expect("queued");
+        let err = queue_approve(&home, "good", "001", false, None, None, 2).expect_err("refused");
         assert_eq!(err, Refusal::Conflict(TWICE.into()));
         assert_eq!(jobs(&home), vec![(Action::Approve, "001".to_string())]);
     }
@@ -272,7 +276,7 @@ mod tests {
     fn queue_retry_refuses_after_an_unpadded_approve() {
         let (_t, home) = fixture();
         parked(&home, RESUME_MERGE);
-        queue_approve(&home, "good", "1", true, None, 1).expect("queued");
+        queue_approve(&home, "good", "1", true, None, None, 1).expect("queued");
         let err = queue_retry(&home, "good", "1", 2).expect_err("refused");
         assert_eq!(err, Refusal::Conflict(TWICE.into()));
         assert_eq!(queue::list(&home).len(), 1);
@@ -283,7 +287,7 @@ mod tests {
         let (_t, home) = fixture();
         parked(&home, RESUME_MERGE);
         queue_retry(&home, "good", "1", 1).expect("queued");
-        let err = queue_approve(&home, "good", "1", true, None, 2).expect_err("refused");
+        let err = queue_approve(&home, "good", "1", true, None, None, 2).expect_err("refused");
         assert_eq!(err, Refusal::Conflict(TWICE.into()));
         assert_eq!(queue::list(&home).len(), 1);
     }
@@ -293,12 +297,12 @@ mod tests {
         let (_t, home) = fixture();
         board(&home, "approve", false, "pass");
         queue_run(&home, "good", "1", false, 1).expect("queued");
-        queue_approve(&home, "good", "1", false, None, 2).expect("queued");
+        queue_approve(&home, "good", "1", false, None, None, 2).expect("queued");
         assert_eq!(queue::list(&home).len(), 2);
 
         let (_t2, home2) = fixture();
         board(&home2, "approve", false, "pass");
-        queue_approve(&home2, "good", "1", false, None, 1).expect("queued");
+        queue_approve(&home2, "good", "1", false, None, None, 1).expect("queued");
         queue_run(&home2, "good", "1", false, 2).expect("queued");
         assert_eq!(queue::list(&home2).len(), 2);
     }
@@ -308,19 +312,19 @@ mod tests {
         let (_t, home) = fixture();
         board(&home, "build", false, "pass");
         assert_eq!(
-            queue_approve(&home, "good", "1", false, None, 1),
+            queue_approve(&home, "good", "1", false, None, None, 1),
             Err(Refusal::Conflict(
                 "job 001 is in stage build, approve needs needs-human or approve".into()
             ))
         );
         board(&home, "approve", true, "pass");
         assert_eq!(
-            queue_approve(&home, "good", "1", false, None, 1),
+            queue_approve(&home, "good", "1", false, None, None, 1),
             Err(Refusal::Conflict("job 001 was cancelled".into()))
         );
         board(&home, "approve", false, "pass");
         assert_eq!(
-            queue_approve(&home, "good", "2", false, None, 1),
+            queue_approve(&home, "good", "2", false, None, None, 1),
             Err(Refusal::NotFound("no job 002 in project good".into()))
         );
         board(&home, "needs-human", false, "pending");
@@ -330,7 +334,7 @@ mod tests {
             .approve_refusal(factory_core::ApproveFlags::default())
             .expect("refused");
         assert_eq!(
-            queue_approve(&home, "good", "1", false, None, 1),
+            queue_approve(&home, "good", "1", false, None, None, 1),
             Err(Refusal::Conflict(why))
         );
         assert!(queue::list(&home).is_empty());
@@ -340,7 +344,7 @@ mod tests {
     fn queue_approve_passes_the_flags() {
         let (_t, home) = fixture();
         board(&home, "needs-human", false, "pending");
-        queue_approve(&home, "good", "1", true, None, 1).expect("queued");
+        queue_approve(&home, "good", "1", true, None, None, 1).expect("queued");
         match &queue::list(&home)[0] {
             queue::QueueItem::Ok(r) => assert!(r.without_review),
             other => panic!("{other:?}"),

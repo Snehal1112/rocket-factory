@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use factory_agent::{AgentRunner, ApiKeySource, Caps, ClaudeRunner, CodexRunner, EventSink};
-use factory_core::gate_record::{GateKey, GateResult};
+use factory_core::gate_record::{ApprovedBy, GateResult};
 use factory_core::{
     ignored_keys_in, outcome_lines, resolve, AgentFile, Config, CostsFile, Home, Layout,
     ParkRecord, Stage,
@@ -424,7 +424,14 @@ pub fn dispatch(cli: Cli, ctx: &CliCtx) -> Result<String, CliError> {
             id,
             without_review,
             waive,
-        } => approve(ctx, &norm(&id)?, without_review, waive.as_deref()),
+            override_reason,
+        } => approve(
+            ctx,
+            &norm(&id)?,
+            without_review,
+            waive.as_deref(),
+            override_reason.as_deref(),
+        ),
         Command::Retry { id } => retry(ctx, &norm(&id)?),
         Command::Rework { id, note, force } => rework(ctx, &norm(&id)?, &note, force),
         Command::Cancel {
@@ -764,9 +771,13 @@ fn approve(
     id: &str,
     without_review: bool,
     waive: Option<&str>,
+    override_reason: Option<&str>,
 ) -> Result<String, CliError> {
     if let Some(reason) = waive {
         validate_one_line(reason, "waive reason")?;
+    }
+    if let Some(reason) = override_reason {
+        validate_one_line(reason, "override reason")?;
     }
     ctx.runnable()?;
     let _span = factory_engine::job_span(id).entered();
@@ -799,7 +810,7 @@ fn approve(
     if let Some(refusal) = job.approve_refusal(factory_core::ApproveFlags {
         without_review,
         waive: waive.is_some(),
-        ..Default::default()
+        override_checks: override_reason.is_some(),
     }) {
         return Err(CliError::Refused(refusal));
     }
@@ -847,12 +858,36 @@ fn approve(
         }
     })?;
     let without_a_review = without_review && job.stage == Stage::NeedsHuman && job.review_missing();
-    let gate = match waived {
-        Some((reason, count)) => (GateResult::Waived, format!("{reason}, {count} blockers")),
-        None if without_a_review => (GateResult::Note, "approved without a review".to_string()),
-        None => (GateResult::Pass, "approved by the user".to_string()),
+    let gate = match (override_reason, waived) {
+        (Some(why), Some((_, count))) => (
+            GateResult::Waived,
+            format!("checks failed, waived {count} blockers: {why}"),
+        ),
+        (Some(why), None) => (GateResult::Waived, format!("checks failed: {why}")),
+        (None, Some((reason, count))) => {
+            (GateResult::Waived, format!("{reason}, {count} blockers"))
+        }
+        (None, None) if without_a_review => {
+            (GateResult::Note, "approved without a review".to_string())
+        }
+        (None, None) => (GateResult::Pass, "approved by the user".to_string()),
     };
-    let ruling = if let Some((reason, count)) = waived {
+    let ruling = if let Some(why) = override_reason {
+        tracing::info!(
+            event = "operator.approve",
+            without_review,
+            overridden = true,
+            override_reason = %factory_telemetry::cap_message(why),
+            waived = waived.is_some(),
+            msg = "approved by the user"
+        );
+        match waived {
+            Some((_, count)) => {
+                format!("approved by the user, checks failed, waived {count} blockers: {why}")
+            }
+            None => format!("approved by the user, checks failed: {why}"),
+        }
+    } else if let Some((reason, count)) = waived {
         tracing::info!(
             event = "operator.approve",
             without_review,
@@ -874,7 +909,7 @@ fn approve(
         }
     };
     d.ledger(&job).ruling(&ruling)?;
-    factory_engine::record_gate(&d, &job, GateKey::Approve, gate.0, &gate.1);
+    factory_engine::record_approve(&d, &job, gate.0, &gate.1, ApprovedBy::User);
     Ok(match merge_stage(&d, id)? {
         MergeResult::Merged(sha) => outcome_lines::merged_line(Some(&sha)),
         MergeResult::Parked(reason) => outcome_lines::parked_line(&reason),

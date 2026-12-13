@@ -124,6 +124,16 @@ pub enum GateResult {
     Waiting,
 }
 
+/// Who approved a merge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ApprovedBy {
+    /// The driver merged on its own.
+    Auto,
+    /// A person approved.
+    User,
+}
+
 /// One line of `gates.jsonl`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GateLine {
@@ -135,6 +145,9 @@ pub struct GateLine {
     pub head: Option<String>,
     pub at: u64,
     pub detail: String,
+    /// Who approved, on an approve line. Absent in older lines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<ApprovedBy>,
 }
 
 impl GateLine {
@@ -155,7 +168,14 @@ impl GateLine {
             head,
             at,
             detail: cut_detail(detail),
+            by: None,
         }
+    }
+
+    /// The same line, marked with who approved.
+    pub fn approved_by(mut self, by: ApprovedBy) -> GateLine {
+        self.by = Some(by);
+        self
     }
 }
 
@@ -294,6 +314,21 @@ mod tests {
         assert_eq!(cut.chars().count(), 300);
         assert!(cut.ends_with('…'));
         assert_eq!(cut_detail("a\nb"), "a b");
+    }
+
+    #[test]
+    fn old_gate_lines_parse_without_by() {
+        let old = r#"{"v":1,"gate":"approve","result":"pass","round":1,"at":1,"detail":"x"}"#;
+        let line: GateLine = serde_json::from_str(old).expect("parse");
+        assert_eq!(line.by, None);
+        assert!(!serde_json::to_string(&line).expect("json").contains("by"));
+        let user = line.approved_by(ApprovedBy::User);
+        let json = serde_json::to_string(&user).expect("json");
+        assert!(json.contains(r#""by":"user""#), "{json}");
+        let back: GateLine = serde_json::from_str(&json).expect("parse");
+        assert_eq!(back, user);
+        let auto = serde_json::to_string(&ApprovedBy::Auto).expect("json");
+        assert_eq!(auto, "\"auto\"");
     }
 
     #[test]

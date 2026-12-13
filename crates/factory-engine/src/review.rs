@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use factory_checks::ChecksReport;
-use factory_core::gate_record::{GateKey, GateResult};
+use factory_core::gate_record::{ApprovedBy, GateKey, GateResult};
 use factory_core::{
     budget_state, combine_verdicts, open_blockers, parse_verdict, DiffClass, LastReview, ParkKind,
     ResumeAt, ReviewState, Stage, Verdict, REVIEW_ROLES,
@@ -442,7 +442,7 @@ impl Engine<'_> {
                 }
                 self.set_stage(Stage::Approve, None, false)?;
                 self.ruling("auto-merge approved, checks green, reviewer approved")?;
-                self.gate(GateKey::Approve, GateResult::Pass, "auto-merge");
+                self.gate_approve(GateResult::Pass, "auto-merge", ApprovedBy::Auto);
                 Ok(StageOutcome::Advanced(Stage::Approve))
             }
         }

@@ -111,7 +111,8 @@ pub enum Command {
     ///
     /// The job must be in needs-human or approve. A job whose review did not run, or asked for
     /// changes, needs --without-review or --waive. A job with open changes and a review that has no
-    /// verdict cannot be approved: retry or rework it.
+    /// verdict cannot be approved: retry or rework it. A job that stopped on failed checks needs
+    /// --override. A failed setup or a tampered builder cannot be approved.
     Approve {
         /// The job id, for example 7 or 007.
         id: String,
@@ -122,6 +123,14 @@ pub enum Command {
         /// required review has no verdict.
         #[arg(long, conflicts_with = "without_review")]
         waive: Option<String>,
+        /// Merge a job that stopped on failed checks, with a one-line reason. It also needs --waive
+        /// when the last review left open blockers. It covers one head only.
+        #[arg(
+            long = "override",
+            value_name = "REASON",
+            conflicts_with = "without_review"
+        )]
+        override_reason: Option<String>,
     },
     /// Continue a parked job at the stage that parked it.
     ///
@@ -453,6 +462,23 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn override_and_without_review_conflict() {
+        let err = Cli::try_parse_from([
+            "factory",
+            "approve",
+            "1",
+            "--override",
+            "flaky",
+            "--without-review",
+        ])
+        .expect_err("conflict");
+        assert_eq!(err.kind(), ErrorKind::ArgumentConflict);
+        let ok =
+            Cli::try_parse_from(["factory", "approve", "1", "--override", "x", "--waive", "y"]);
+        assert!(ok.is_ok());
     }
 
     #[test]

@@ -20,6 +20,10 @@ pub enum RequestError {
     WaiveNotAllowed,
     #[error("waive_reason and without_review cannot be combined")]
     WaiveWithoutReview,
+    #[error("override_reason is only valid for an approve request")]
+    OverrideNotAllowed,
+    #[error("override_reason and without_review cannot be combined")]
+    OverrideWithoutReview,
     #[error("bad request id {0:?}")]
     Id(String),
 }
@@ -65,6 +69,9 @@ pub struct Request {
     /// For an approve: merge with open review blockers and record this reason. Absent in older request files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waive_reason: Option<String>,
+    /// For an approve: merge a job that stopped on failed checks and record this reason. Absent in older request files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub override_reason: Option<String>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -116,6 +123,7 @@ impl Request {
             ts_ms: now_ms,
             without_review: false,
             waive_reason: None,
+            override_reason: None,
         };
         req.validate()?;
         Ok(req)
@@ -131,6 +139,14 @@ impl Request {
     /// The same request with a waiver reason. Only an approve may carry it, and not with the other flag.
     pub fn waive(mut self, reason: &str) -> Result<Request, RequestError> {
         self.waive_reason = Some(reason.to_string());
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// The same request with an override reason. Only an approve may carry it, and not with the other
+    /// flag. It may come with a waiver reason.
+    pub fn override_checks(mut self, reason: &str) -> Result<Request, RequestError> {
+        self.override_reason = Some(reason.to_string());
         self.validate()?;
         Ok(self)
     }
@@ -153,6 +169,14 @@ impl Request {
             }
             if self.without_review {
                 return Err(RequestError::WaiveWithoutReview);
+            }
+        }
+        if self.override_reason.is_some() {
+            if self.action != Action::Approve {
+                return Err(RequestError::OverrideNotAllowed);
+            }
+            if self.without_review {
+                return Err(RequestError::OverrideWithoutReview);
             }
         }
         validate_id_chars(&self.id)?;
@@ -274,6 +298,38 @@ mod tests {
             .without_review()
             .expect("approve");
         assert_eq!(both.waive("x"), Err(RequestError::WaiveWithoutReview));
+    }
+
+    #[test]
+    fn old_request_without_override_reason_parses() {
+        let old: Request = serde_json::from_str(GOOD_JSON).expect("parse");
+        assert_eq!(old.override_reason, None);
+        assert!(!serde_json::to_string(&old)
+            .expect("json")
+            .contains("override_reason"));
+        let approve = Request::new("p", Action::Approve, "1", false, 1).expect("ok");
+        let r = approve
+            .clone()
+            .override_checks("flaky test")
+            .expect("approve");
+        let back: Request =
+            serde_json::from_str(&serde_json::to_string(&r).expect("json")).expect("parse");
+        assert_eq!(back.override_reason.as_deref(), Some("flaky test"));
+        let with_waiver = approve.waive("x").expect("waive").override_checks("y");
+        assert!(with_waiver.is_ok());
+        let run = Request::new("p", Action::Run, "1", false, 1).expect("ok");
+        assert_eq!(
+            run.override_checks("x"),
+            Err(RequestError::OverrideNotAllowed)
+        );
+        let without = Request::new("p", Action::Approve, "1", false, 1)
+            .expect("ok")
+            .without_review()
+            .expect("approve");
+        assert_eq!(
+            without.override_checks("x"),
+            Err(RequestError::OverrideWithoutReview)
+        );
     }
 
     #[test]

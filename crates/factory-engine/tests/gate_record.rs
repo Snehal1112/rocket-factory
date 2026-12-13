@@ -650,6 +650,97 @@ fn an_auto_merge_writes_only_passes_notes_and_skips() {
     assert!(review.detail.contains("review-code-r"), "{}", review.detail);
 }
 
+#[test]
+fn an_auto_merge_is_marked_auto() {
+    use factory_core::gate_record::ApprovedBy;
+    let fx = recording_merge_fixture(common::approving_runner(3));
+    force_stage(&fx, factory_core::Stage::Review);
+    fx.driver.checks(&fx.id).expect("checks");
+    let outcome = fx.driver.review(&fx.id).expect("review");
+    fx.driver.apply(&fx.id, &outcome).expect("apply");
+    let lines = merge_lines(&fx);
+    let approve = lines
+        .iter()
+        .find(|l| l.gate == GateKey::Approve)
+        .expect("approve line");
+    assert_eq!(approve.result, GateResult::Pass);
+    assert_eq!(approve.detail, "auto-merge");
+    assert_eq!(approve.by, Some(ApprovedBy::Auto));
+}
+
+#[test]
+fn a_retried_line_has_no_by() {
+    let fx = recording_merge_fixture(common::approving_runner(3));
+    let job = fx.driver.job(&fx.id).expect("job");
+    factory_engine::record_gate(
+        &fx.driver,
+        &job,
+        GateKey::Approve,
+        GateResult::Waiting,
+        "waits",
+    );
+    factory_engine::merge_stage(&fx.driver, &fx.id).expect("merge");
+    let lines = merge_lines(&fx);
+    let retried = lines
+        .iter()
+        .find(|l| l.detail == "retried")
+        .expect("retried line");
+    assert_eq!((retried.gate, retried.by), (GateKey::Approve, None));
+}
+
+/// Records a user's override on a job whose `reviewed_head` is `reviewed`, and returns the lines.
+fn override_lines(reviewed: Option<&str>) -> Vec<factory_core::gate_record::GateLine> {
+    use factory_core::gate_record::ApprovedBy;
+    let fx = recording_merge_fixture(common::approving_runner(3));
+    let head = fx.driver.job(&fx.id).expect("job").head.expect("head");
+    fx.driver
+        .store()
+        .update_job(&fx.id, |j| {
+            j.reviewed_head = match reviewed {
+                Some("head") => Some(head.clone()),
+                other => other.map(str::to_string),
+            };
+            Ok(())
+        })
+        .expect("reviewed head");
+    let job = fx.driver.job(&fx.id).expect("job");
+    factory_engine::record_approve(
+        &fx.driver,
+        &job,
+        GateResult::Waived,
+        "checks failed: flaky",
+        ApprovedBy::User,
+    );
+    merge_lines(&fx)
+}
+
+#[test]
+fn an_override_writes_waived_and_skipped_review() {
+    use factory_core::gate_record::ApprovedBy;
+    for (reviewed, review_detail) in [
+        (Some("0123456"), Some("last fix not reviewed")),
+        (None, Some("not reviewed")),
+        (Some("head"), None),
+    ] {
+        let lines = override_lines(reviewed);
+        let approve = lines
+            .iter()
+            .find(|l| l.gate == GateKey::Approve)
+            .expect("approve line");
+        assert_eq!(approve.result, GateResult::Waived);
+        assert_eq!(approve.by, Some(ApprovedBy::User));
+        let skipped: Vec<_> = lines.iter().filter(|l| l.gate == GateKey::Review).collect();
+        match review_detail {
+            Some(detail) => {
+                assert_eq!(skipped.len(), 1, "{lines:?}");
+                assert_eq!(skipped[0].result, GateResult::Skipped);
+                assert_eq!(skipped[0].detail, detail);
+            }
+            None => assert!(skipped.is_empty(), "{lines:?}"),
+        }
+    }
+}
+
 const TWO_BLOCKERS: &str = "- [blocker] fix a\n- [blocker] fix b\nVERDICT: CHANGES";
 
 fn reply(text: &'static str) -> Effect {

@@ -80,7 +80,7 @@ pub use costs::{costs_path, estimate_for_plan, gather_costs, refresh_costs};
 pub use decide::{decide, risk_summary, DecideInput, Decision};
 pub use drafts::{find_draft, remove_draft, set_draft_stage, start_draft};
 pub use followups::{follow_ups, FollowUp};
-pub use gate_record::{record_gate, GateTarget};
+pub use gate_record::{record_approve, record_gate, GateTarget};
 pub use intake::{
     pick_next, run_intake, GithubSource, IntakeOutcome, STATE_DONE, STATE_NEEDS_HUMAN,
     STATE_RUNNING,
