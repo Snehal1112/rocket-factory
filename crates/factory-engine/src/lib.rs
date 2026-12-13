@@ -95,6 +95,7 @@ pub use merge::{
 pub use message::{driver_footers, fixed_message, MessageKind, MessageRequest};
 pub use minors::{minor_tickets_step, MINORS_FILE};
 pub use notes::{read_notes, Notes, NOTES_DIR};
+pub use notion::NotionSource;
 pub use one_job::{
     create_one_job, create_one_job_accepting, one_job_estimate, OneJob, ONE_JOB_OVERHEAD_WEIGHTED,
     ONE_JOB_PER_TASK_WEIGHTED,
