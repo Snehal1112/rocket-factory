@@ -187,13 +187,14 @@ pub fn run_intake(driver: &Driver, source: &dyn WorkSource, dry_run: bool) -> Re
 /// Writes one reason file and returns its path. A name that exists moves the seconds up by one.
 /// Keeps the newest 20 files of the folder.
 pub(crate) fn write_reason(dir: &Path, secs: u64, code: &str, text: &str) -> std::io::Result<PathBuf>;
-/// The text without control characters other than `\n` and without hidden format characters, cut at 2000 characters.
+/// The text as a person may see it. It keeps `\n`, printable ASCII (`' '..='~'`) and non-ASCII characters
+/// that are alphanumeric. Every other character becomes a space. Trimmed, then cut at 2000 characters.
 pub(crate) fn clean_detail(text: &str) -> String;
 ```
 
 - `fail_intake_draft(driver, key, code, detail: &Detail, now)` fills the two `Draft` fields.
 
-- [ ] **Step 1: Read** `draft_jobs`, `Failure`, `settle_failure` and `run_intake` in `intake.rs`, `drafts.rs`, `Draft` in `board.rs`, `drafts_round_trip_with_every_field` in `board_roundtrip.rs`, and `is_hidden_format` in `notion/check.rs`, which `clean_detail` reuses as `pub(crate)`.
+- [ ] **Step 1: Read** `draft_jobs`, `Failure`, `settle_failure` and `run_intake` in `intake.rs`, `drafts.rs`, `Draft` in `board.rs`, and `drafts_round_trip_with_every_field` in `board_roundtrip.rs`.
 
 - [ ] **Step 2: Write the failing unit tests** in `intake_state.rs`:
 
@@ -210,7 +211,12 @@ fn a_reason_file_is_never_overwritten() {
 
 #[test]
 fn detail_drops_control_characters() {
-    assert_eq!(clean_detail("a\u{1b}[31mb\r\nc\u{202e}d\u{7}"), "a[31mb\ncd");
+    assert_eq!(clean_detail("a\u{1b}[31mb\r\nc\u{202e}d\u{7}"), "a [31mb \nc d");
+    // Hidden characters and other line breaks are not on the list of kept ones.
+    for c in ['\u{ad}', '\u{180e}', '\u{85}', '\u{2028}', '\u{fff9}', '\u{e0041}'] {
+        assert_eq!(clean_detail(&format!("a{c}b")), "a b", "{c:?}");
+    }
+    assert_eq!(clean_detail("caf\u{e9} \u{65e5}"), "caf\u{e9} \u{65e5}");
     assert_eq!(clean_detail(&"x".repeat(2500)).chars().count(), 2000);
 }
 ```
@@ -234,7 +240,7 @@ In `board_roundtrip.rs` extend `drafts_round_trip_with_every_field` with both fi
 
 - [ ] **Step 4: Run** `cargo test -j4 -p factory-engine intake` and `cargo test -j4 -p factory-core drafts`. Expected: neither compiles, `cannot find function write_reason` and `no field detail`.
 
-- [ ] **Step 5: Implement.** `Failure` carries the detail text (the refusal paragraph, else the cause) and the refusal of the first draft. `draft_jobs` keeps that refusal from its `findings`. `settle_failure` writes the file first, then the card when no job exists, then calls the source, and returns the report. The file holds, in order: the item label and code, the job if any, the cause, the detail when it differs from the cause, and `First draft refused:` with that text. A failed write is logged with `tracing::warn!(event = "intake.reason", ...)`.
+- [ ] **Step 5: Implement.** `Detail.text` is always the result of `clean_detail`, and the reason file gets the raw text. `Failure` carries the detail text (the refusal paragraph, else the cause) and the refusal of the first draft. `draft_jobs` keeps that refusal from its `findings`. `settle_failure` writes the file first, then the card when no job exists, then calls the source, and returns the report. The file holds, in order: the item label and code, the job if any, the cause, the detail when it differs from the cause, and `First draft refused:` with that text. A failed write is logged with `tracing::warn!(event = "intake.reason", ...)`.
 
 - [ ] **Step 6: Run** `cargo test -j4 -p factory-engine`, `cargo test -j4 -p factory-core` and `cargo test -j4 -p factory-cli --test intake_cmd --test notion_cmd`. Expected: all pass, with 4 new unit tests and 5 new integration tests.
 
@@ -301,7 +307,7 @@ In `model.rs`, `a_draft_keeps_its_detail_and_drops_a_bad_one`: `detail: "x"` is 
 
 - [ ] **Step 4: Run** `cargo test -j4 -p factory-cli --test intake_cmd`, `cargo test -j4 -p factory-cli --lib status` and `node --test dashboard/tests/board.test.js`. Expected: the new tests fail, because the output has only the last line and the card has no details. `classify_reads_the_last_intake_line` may pass already, because it pins behaviour that must stay.
 
-- [ ] **Step 5: Implement.** The command quotes the detail with `quote_untrusted`. Status folds it to one line, cuts it at 200 characters and puts `> ` before it. Without a detail or a file the matching line is left out. The card uses `escapeHtml` for the detail and `copyChip` for the file, with `white-space: pre-wrap` and `overflow-wrap: anywhere` in the style.
+- [ ] **Step 5: Implement.** Everything shown comes from the cleaned `Detail.text` or `Draft.detail`. The CLI and the card never read the reason file or `refused.md`. The command quotes the detail with `quote_untrusted`. Status folds it to one line, cuts it at 200 characters and puts `> ` before it. Without a detail or a file the matching line is left out. The card uses `escapeHtml` for the detail and `copyChip` for the file, with `white-space: pre-wrap` and `overflow-wrap: anywhere` in the style.
 
 - [ ] **Step 6: Run** `cargo test -j4 -p factory-cli`, `cargo test -j4 -p factory-supervisor`, `node --test dashboard/tests/*.test.js` and `cargo test -j4 --manifest-path dashboard/Cargo.toml`. Expected: all pass, with 3 new CLI tests, 1 supervisor test, 1 model test and 1 dashboard test.
 

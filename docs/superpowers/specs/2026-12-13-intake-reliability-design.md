@@ -133,7 +133,10 @@ refusal of the first draft when there was a redraft. A later pass never overwrit
 exists the seconds go up by one. The newest 20 files per item are kept.
 
 **The draft card** gets two optional `Draft` fields. `detail` is the drafter's paragraph, else the
-cause, with control characters other than `\n` removed and cut at 2000 characters. `detail_file` is
+cause, cleaned and cut at 2000 characters. Cleaning keeps only `\n`, printable ASCII (`' '..='~'`) and
+non-ASCII characters that are alphanumeric, and turns every other character into a space. So an
+invisible or unknown character is refused by default, and `\n` is the only line break left. The card, the
+command and `factory status` show only this cleaned text. The raw text stays in the reason file. `detail_file` is
 the path of the reason file. The dashboard shows `detail` as escaped text in a closed `<details>`
 under the note. Cards without the fields look as they do now.
 
@@ -307,4 +310,5 @@ clause, and decisions outside the first section.
 - How does intake report a labelled issue it skipped? Options: local lines plus one fixed comment on an edited issue; local lines only; move the issue to `factory: needs-human`. Chosen: one line per skipped issue with its remedy in the command output and in `factory status`, and one fixed comment on an issue edited after labelling, not repeated until it is labelled and edited again. An untrusted label and a failed read stay local. The last output line stays `no issue`, which `factoryd` matches. Decided by: user
 - How are two passes at once prevented? Options: hold the project lease for the whole pass; a separate intake lock while drafting and the project lease only while building. Chosen: the project lease, from before the pick to the end of the pass, although a manual run or approve is refused as busy while intake drafts. When it is held, intake exits as busy and changes no label or card. Decided by: user
 - What happens to an item left as running by a crash? Options: move it to `factory: needs-human` with the code `interrupted`; put it back in the queue once; only report it locally. Chosen: needs-human with `interrupted`, found through a local claim record, so a claim of another machine is never touched. Re-adding the label would approve an edit made during the crashed pass. Decided by: user
+- How is the drafter's text made safe to show? Options: keep only known safe characters; remove a list of bad ones. Chosen: keep only safe ones, as the spec review asked, because a list of bad ones misses some. Punctuation outside ASCII becomes a space, and the reason file keeps the raw text. Decided by: call
 - Does the GitHub comment still name the local draft folder? Options: keep it, drop it. Chosen: drop it, because the repository is public and `factory status` names the reason file. Decided by: user
