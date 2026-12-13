@@ -6,9 +6,10 @@ use factory_core::{
     budget_state, combine_verdicts, open_blockers, parse_verdict, DiffClass, LastReview, ParkKind,
     ResumeAt, ReviewState, Stage, Verdict, REVIEW_ROLES,
 };
+use factory_git::GitError;
 
 use crate::decide::{decide, risk_summary, DecideInput, Decision};
-use crate::ports::{git_err, io_err};
+use crate::ports::{git_err, io_err, JobView};
 use crate::specs::{ReviewerExtra, SECURITY_AGENT};
 use crate::tasks::{plan_outline, review_focus};
 use crate::{Engine, EngineError, StageOutcome};
@@ -65,7 +66,7 @@ impl Engine<'_> {
             .head
             .clone()
             .ok_or_else(|| EngineError::Msg("job has no head".into()))?;
-        // The reviewer sees only the new work of this round. Risk and size judge the whole job diff.
+        // The reviewer sees the work since the last review that every role judged. Risk and size judge the whole job diff.
         // A review with no floor covers the whole branch, so it starts at the merge base with main.
         let whole_base = self.range_start(&base, &head)?;
         // A round whose builder changed nothing has no new work, so its review covers the whole branch.
@@ -73,7 +74,7 @@ impl Engine<'_> {
         let round_base = if no_change {
             whole_base.clone()
         } else {
-            job.prev_head.clone().unwrap_or_else(|| whole_base.clone())
+            self.review_start(&job, &whole_base, &head)?
         };
         // The file names carry both short shas, so the round diff and the whole diff never overwrite each other.
         let round_diff = self
@@ -297,8 +298,13 @@ impl Engine<'_> {
             file,
             source: source.clone(),
         };
+        // A review counts only when every role that ran gave a verdict.
+        let counted = !verdicts.contains(&Verdict::Missing);
         self.update(|j| {
             j.last_review = Some(last.clone());
+            if counted {
+                j.reviewed_head = Some(head.clone());
+            }
             Ok(())
         })?;
         self.ruling(&format!(
@@ -352,6 +358,24 @@ impl Engine<'_> {
             decision,
             resume,
         })
+    }
+
+    /// Where this review's diff starts: the last head every role judged when it is an older
+    /// ancestor of `head`, else `whole_base`. A commit that is gone from the repo counts as no ancestor.
+    fn review_start(
+        &self,
+        job: &JobView,
+        whole_base: &str,
+        head: &str,
+    ) -> Result<String, EngineError> {
+        let Some(reviewed) = job.reviewed_head.as_deref().filter(|r| *r != head) else {
+            return Ok(whole_base.to_string());
+        };
+        match self.repo.is_ancestor(reviewed, head) {
+            Ok(true) => Ok(reviewed.to_string()),
+            Ok(false) | Err(GitError::NotFound(_)) => Ok(whole_base.to_string()),
+            Err(e) => Err(git_err(e)),
+        }
     }
 
     /// True when the effective agent files hold the security reviewer. A file tracked only on the

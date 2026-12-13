@@ -139,6 +139,7 @@ impl Engine<'_> {
             j.base = None;
             j.head = None;
             j.prev_head = None;
+            j.reviewed_head = None;
             j.builder_id = None;
             j.task_session = None;
             j.builder_last = None;

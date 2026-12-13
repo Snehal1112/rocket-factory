@@ -97,7 +97,7 @@ pub(crate) struct JobView {
     pub worktree: Option<PathBuf>,
     pub base: Option<String>,
     pub head: Option<String>,
-    pub prev_head: Option<String>,
+    pub reviewed_head: Option<String>,
     pub session_id: Option<String>,
     pub round: u32,
     pub task_index: u32,
@@ -146,7 +146,7 @@ impl Engine<'_> {
             worktree: job.worktree.as_ref().map(PathBuf::from),
             base: job.base.clone(),
             head: job.head.clone(),
-            prev_head: job.prev_head.clone(),
+            reviewed_head: job.reviewed_head.clone(),
             session_id: job.builder_id.clone(),
             // Plan 01 starts a job at round 0. The engine counts rounds from 1.
             round: job.round.max(1),

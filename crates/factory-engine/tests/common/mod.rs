@@ -549,6 +549,8 @@ fn approved_job_built(
     job.branch = wt.branch.clone();
     job.base = Some(wt.base.clone());
     job.head = Some(head.clone());
+    // An approved job was reviewed.
+    job.reviewed_head = Some(head.clone());
     job.set_stage(factory_core::Stage::Approve, None, false, 1.0)
         .expect("stage");
     let dir = driver.job_dir(&job);
@@ -616,6 +618,8 @@ pub fn approved_scoped_job_with(files: &[&str], config: Config) -> MergeFixture 
     job.branch = wt.branch.clone();
     job.base = Some(wt.base.clone());
     job.head = Some(head.clone());
+    // An approved job was reviewed.
+    job.reviewed_head = Some(head.clone());
     job.set_stage(factory_core::Stage::Approve, None, false, 1.0)
         .expect("stage");
     let dir = driver.job_dir(&job);

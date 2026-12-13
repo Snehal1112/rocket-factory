@@ -487,6 +487,41 @@ fn a_failed_role_with_an_approving_role_parks() {
     assert!(file.contains("run failed (stalled)"), "{file}");
 }
 
+fn diff_name(from: &str, to: &str) -> String {
+    format!("review-{}..{}.diff", &from[..7], &to[..7])
+}
+
+#[test]
+fn one_missing_role_keeps_the_old_start() {
+    let fx = reviewed_fixture(&["code", "security"]);
+    let runner = scripted_roles(vec![
+        ("reviewer", reply("- [blocker] bad\nVERDICT: CHANGES")),
+        ("security-review", reply("I looked at it.")),
+        (
+            "builder",
+            Box::new(|spec| {
+                std::fs::write(spec.cwd.join("b.txt"), "y\n").expect("write");
+                "done".to_string()
+            }),
+        ),
+        ("reviewer", reply(CODE_OK)),
+        ("security-review", reply(SECURITY_OK)),
+    ]);
+    let e = engine(&fx, &runner);
+    let outcome = e.review_stage().expect("review");
+    e.apply_decision(&outcome).expect("apply");
+    assert_eq!(fx.job().reviewed_head, None);
+    e.build_stage().expect("build r2");
+    e.checks_stage().expect("checks r2");
+    let job = fx.job();
+    let name = diff_name(&job.base.expect("base"), &job.head.expect("head"));
+    e.review_stage().expect("review r2");
+    for role in ["reviewer", "security-review"] {
+        let prompt = runner.specs_for(role).pop().expect("spec").prompt;
+        assert!(prompt.contains(&name), "{role}: {prompt}");
+    }
+}
+
 /// A scripted runner that calls a hook before it plays the reply.
 struct Hooked {
     inner: ScriptedRunner,

@@ -61,7 +61,7 @@ fn probe_job_view() -> JobView {
         worktree: None,
         base: None,
         head: None,
-        prev_head: None,
+        reviewed_head: None,
         session_id: None,
         round: 1,
         task_index: 0,

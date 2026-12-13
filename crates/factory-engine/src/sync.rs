@@ -112,6 +112,7 @@ pub fn sync_requested_by(
         driver.store().update_job(id, |j| {
             j.head = Some(tip.clone());
             j.prev_head = None;
+            j.reviewed_head = None;
             j.reset_reviews();
             crate::ports::set_stage_logged(j, Stage::Review, None, true, now)
         })?;
