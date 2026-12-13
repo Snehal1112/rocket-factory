@@ -696,6 +696,25 @@ fn a_late_created_plan_job_keeps_the_card_marker() {
 }
 
 #[test]
+fn a_late_plan_job_is_refused_when_the_card_id_is_unreadable() {
+    let fx = common::SeriesFixture::new("fine\nVERDICT: APPROVE");
+    let a = fx.plan_file("plan-01-a.md", 1, "plan-02-b.md");
+    fx.plan_file("plan-02-b.md", 1, "none");
+    let job = create_job(&fx.driver, "late", "two plans", Some(&a), None).expect("create");
+    fx.driver
+        .store()
+        .update(|board| {
+            board.jobs.truncate(1);
+            board.jobs[0].intake_card = Some("../x".to_string());
+            Ok(())
+        })
+        .expect("rewrite board");
+    let err = run_series(&fx.driver, &job.id).expect_err("unreadable marker");
+    assert!(err.to_string().contains("intake marker"), "{err}");
+    assert_eq!(fx.driver.store().load().expect("board").jobs.len(), 1);
+}
+
+#[test]
 fn a_job_that_ends_needs_human_labels_the_issue_with_its_job_id() {
     // No fix rounds, so the first changes verdict parks the job.
     let cfg = Config {

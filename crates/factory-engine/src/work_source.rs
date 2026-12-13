@@ -45,7 +45,8 @@ pub trait WorkSource {
 pub enum WorkKey {
     /// A GitHub issue number.
     Issue(u32),
-    /// A Notion page id, 32 lowercase hex characters.
+    /// A Notion page id, 32 lowercase hex characters. Build it with `WorkKey::card` only, because
+    /// the id becomes a folder name.
     Card(String),
 }
 
@@ -61,6 +62,19 @@ impl WorkKey {
             Some(number) => Some(WorkKey::Issue(number)),
             None => job.intake_card.as_deref().and_then(WorkKey::card),
         }
+    }
+
+    /// The marker a new job takes over from `job`. A marker that cannot be read is an error, because
+    /// a job without it could write to GitHub.
+    pub(crate) fn inherited(job: &Job) -> Result<Option<WorkKey>, EngineError> {
+        let key = WorkKey::of_job(job);
+        if key.is_none() && job.is_intake() {
+            return Err(EngineError::Invalid(format!(
+                "job {} has an unreadable intake marker",
+                job.id
+            )));
+        }
+        Ok(key)
     }
 
     pub fn slug(&self) -> String {

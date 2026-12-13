@@ -1,5 +1,6 @@
 mod common;
 use common::{approved_job, with_tracker, FakeTracker, MergeFixture};
+use factory_core::Job;
 use factory_engine::{
     merge_stage, read_waivers, record_waiver, supersede_waivers, waived_blockers,
     waiver_tickets_step, MergeResult, Waiver,
@@ -305,15 +306,27 @@ fn superseded_waivers_say_so() {
 
 #[test]
 fn a_waived_approve_of_an_intake_job_posts_nothing() {
+    assert_waived_merge_posts_nothing(|j| j.intake_issue = Some(7));
+}
+
+#[test]
+fn a_waived_approve_of_a_card_job_posts_nothing() {
+    assert_waived_merge_posts_nothing(|j| {
+        j.intake_card = Some("d9824bdc84454327be8b5b47500af6ce".to_string());
+    });
+}
+
+/// Merges a job that `mark` made an intake job and that has a waiver, and asserts no tracker write.
+fn assert_waived_merge_posts_nothing(mark: impl FnOnce(&mut Job)) {
     let t = FakeTracker::new("o/r");
     let fx = with_tracker(approved_job(), t.clone());
     fx.driver
         .store()
         .update_job(&fx.id, |j| {
-            j.intake_issue = Some(7);
+            mark(j);
             Ok(())
         })
-        .expect("intake issue");
+        .expect("intake marker");
     record_waiver(&job_dir(&fx), two_blockers()).expect("record");
     assert!(matches!(
         merge_stage(&fx.driver, &fx.id).expect("merge"),

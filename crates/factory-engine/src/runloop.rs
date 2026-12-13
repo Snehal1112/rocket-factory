@@ -868,6 +868,7 @@ pub fn create_replacement(driver: &Driver, r: &Replacement<'_>) -> Result<Job, E
     if crate::lease_is_live(&target, now_secs()) {
         return Err(EngineError::Invalid(format!("job {id} has a live lease")));
     }
+    let intake = WorkKey::inherited(&target)?;
     // The frozen copy is the reference, because the usual fix edits the working file in place.
     let target_dir = driver.job_dir(&target);
     let expected = crate::series::frozen_next(
@@ -912,7 +913,7 @@ pub fn create_replacement(driver: &Driver, r: &Replacement<'_>) -> Result<Job, E
         plan_file: crate::series::canon(r.plan).to_string_lossy().into_owned(),
         ..pos
     };
-    let mut new = add_job(
+    let mut new = add_job_marked(
         driver,
         r.slug,
         r.feature,
@@ -920,6 +921,7 @@ pub fn create_replacement(driver: &Driver, r: &Replacement<'_>) -> Result<Job, E
         Some(new_pos),
         Stage::Build,
         r.model.or(target.model.as_deref()),
+        intake.as_ref(),
     )?;
     // The board may have changed while the spec was checked, so the new job goes if the swap fails.
     if let Err(e) = swap_in(driver, id, &new, spec_text.as_deref()) {
@@ -1135,7 +1137,7 @@ pub fn run_series(driver: &Driver, id: &str) -> Result<RunEnd, EngineError> {
                     Some(next_pos),
                     Stage::Build,
                     job.model.as_deref(),
-                    WorkKey::of_job(&job).as_ref(),
+                    WorkKey::inherited(&job)?.as_ref(),
                 )?;
                 created.id
             }
