@@ -62,7 +62,7 @@ fn retry_inner(driver: &Driver, id: &str) -> Result<RunEnd, EngineError> {
         ResumeAt::Merge => {
             // An approval given before the park carries over. Any other park gets the plain approve rules.
             if job.stage_before_park() != Some(Stage::Approve) {
-                if let Some(refusal) = job.approve_refusal(false, false) {
+                if let Some(refusal) = job.approve_refusal(factory_core::ApproveFlags::default()) {
                     return Err(EngineError::Refused(refusal));
                 }
             }
@@ -88,7 +88,7 @@ fn retry_inner(driver: &Driver, id: &str) -> Result<RunEnd, EngineError> {
         }
         ResumeAt::Sync => {
             if job.stage_before_park() != Some(Stage::Approve) {
-                if let Some(refusal) = job.approve_refusal(false, false) {
+                if let Some(refusal) = job.approve_refusal(factory_core::ApproveFlags::default()) {
                     return Err(EngineError::Refused(refusal));
                 }
             }

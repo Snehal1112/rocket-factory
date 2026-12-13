@@ -796,7 +796,11 @@ fn approve(
         }
     }
     // A parked job whose review never ran must not merge unseen, unless the user says so.
-    if let Some(refusal) = job.approve_refusal(without_review, waive.is_some()) {
+    if let Some(refusal) = job.approve_refusal(factory_core::ApproveFlags {
+        without_review,
+        waive: waive.is_some(),
+        ..Default::default()
+    }) {
         return Err(CliError::Refused(refusal));
     }
     // The project lease is held through the merge and released on every exit path.

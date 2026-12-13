@@ -146,7 +146,11 @@ pub fn queue_approve(
         )));
     }
     // The review rules inside apply to needs-human only, the open-changes rule to both stages.
-    if let Some(why) = job.approve_refusal(without_review, waive_reason.is_some()) {
+    if let Some(why) = job.approve_refusal(factory_core::ApproveFlags {
+        without_review,
+        waive: waive_reason.is_some(),
+        ..Default::default()
+    }) {
         return Err(Refusal::Conflict(why));
     }
     refuse_if_queued(home, name, &id)?;
@@ -203,7 +207,7 @@ pub fn queue_retry(home: &Home, name: &str, raw_id: &str, now_ms: u64) -> Result
     if matches!(resume, ResumeAt::Merge | ResumeAt::Sync)
         && job.stage_before_park() != Some(Stage::Approve)
     {
-        if let Some(why) = job.approve_refusal(false, false) {
+        if let Some(why) = job.approve_refusal(factory_core::ApproveFlags::default()) {
             return Err(conflict(why));
         }
     }
@@ -323,7 +327,7 @@ mod tests {
         let layout = project_layout(&home, "good").expect("layout");
         let loaded = Board::load(&layout.board_file()).expect("board");
         let why = loaded.jobs[0]
-            .approve_refusal(false, false)
+            .approve_refusal(factory_core::ApproveFlags::default())
             .expect("refused");
         assert_eq!(
             queue_approve(&home, "good", "1", false, None, 1),

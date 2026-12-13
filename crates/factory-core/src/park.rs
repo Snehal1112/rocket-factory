@@ -165,9 +165,21 @@ impl ParkKind {
     /// Like `next`, but a park that offers approve says what a plain approve would hit: while the
     /// review has not run or did not finish it offers `approve --without-review`, while changes are open
     /// `approve --waive`, and while changes are open and a review has no verdict no approve at all.
+    /// A failed-checks park offers `approve --override`, with `--waive` while changes are open.
     /// `verdict` is the word of the last review, if any.
     pub fn next_for(self, id: &str, review_missing: bool, verdict: Option<&str>) -> Vec<String> {
         let mut next = self.next(id);
+        if self == ParkKind::ChecksFailed {
+            let waive = if verdict == Some("changes") {
+                " --waive \"<reason>\""
+            } else {
+                ""
+            };
+            next.push(format!(
+                "factory approve {id} --override \"<reason>\"{waive}"
+            ));
+            return next;
+        }
         let approve = format!("factory approve {id}");
         let Some(at) = next.iter().position(|n| *n == approve) else {
             return next;
@@ -543,7 +555,6 @@ mod tests {
         }
         // Parks without an approve option, and parks with a review, stay as they were.
         for kind in [
-            ParkKind::ChecksFailed,
             ParkKind::NothingChanged,
             ParkKind::BuilderStopped,
             ParkKind::BuilderBlocked,
@@ -564,6 +575,33 @@ mod tests {
                 kind.next("012"),
                 "{kind:?}"
             );
+        }
+    }
+
+    #[test]
+    fn next_for_checks_failed_lists_rework_then_the_override() {
+        let want = vec![
+            "factory rework 012 <note>".to_string(),
+            "factory approve 012 --override \"<reason>\"".to_string(),
+        ];
+        for (review_missing, verdict) in [
+            (true, None),
+            (false, Some("approve")),
+            (true, Some("missing")),
+        ] {
+            assert_eq!(
+                ParkKind::ChecksFailed.next_for("012", review_missing, verdict),
+                want
+            );
+        }
+        for review_missing in [true, false] {
+            let next = ParkKind::ChecksFailed.next_for("012", review_missing, Some("changes"));
+            assert_eq!(next[0], want[0]);
+            assert_eq!(
+                next[1],
+                "factory approve 012 --override \"<reason>\" --waive \"<reason>\""
+            );
+            assert_eq!(next.len(), 2);
         }
     }
 

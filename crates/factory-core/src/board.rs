@@ -240,6 +240,14 @@ pub struct ChecksPass {
     pub commands: Vec<String>,
 }
 
+/// The flags of an approve request, as far as the approve rule reads them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ApproveFlags {
+    pub without_review: bool,
+    pub waive: bool,
+    pub override_checks: bool,
+}
+
 /// The latest code review of a job. New in the act-on-review-findings series, absent in older boards.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastReview {
@@ -404,14 +412,42 @@ impl Job {
     }
 
     /// The reason approve is refused for this job, or `None` when it is allowed. CLI and API share it.
-    pub fn approve_refusal(&self, without_review: bool, waive: bool) -> Option<String> {
-        if self.stage == Stage::NeedsHuman
+    pub fn approve_refusal(&self, flags: ApproveFlags) -> Option<String> {
+        let ApproveFlags {
+            without_review,
+            waive,
+            override_checks,
+        } = flags;
+        let parked = self.stage == Stage::NeedsHuman;
+        let park_kind = self.park_kind.as_deref().filter(|_| parked);
+        if parked
             && self.park_resume == Some(crate::park::ResumeAt::Build)
-            && self.park_kind.as_deref() == Some("series-waiting")
+            && park_kind == Some("series-waiting")
         {
             return Some(format!(
                 "job {} waits for an earlier plan of its series: use factory retry {} after it merges, or cancel",
                 self.id, self.id
+            ));
+        }
+        if park_kind == Some("setup-failed") {
+            return Some(format!(
+                "job {} stopped on a failed setup and has no work to merge: use factory retry {}, rework, or cancel",
+                self.id, self.id
+            ));
+        }
+        if park_kind == Some("builder-tampered") {
+            return Some(format!(
+                "job {} stopped because the builder changed a protected file, and that work was not committed: use rework, or cancel",
+                self.id
+            ));
+        }
+        if park_kind == Some("checks-failed") {
+            return self.checks_failed_refusal(override_checks, waive);
+        }
+        if override_checks {
+            return Some(format!(
+                "job {} did not stop on failed checks, so there is nothing to override",
+                self.id
             ));
         }
         // A waiver covers code findings only, never a review that has no verdict.
@@ -441,6 +477,36 @@ impl Job {
             }
         }
         None
+    }
+
+    /// The approve rule for a job parked on failed checks. An override accepts the failed checks and
+    /// a review that has not run, but open review blockers also need a waiver.
+    fn checks_failed_refusal(&self, override_checks: bool, waive: bool) -> Option<String> {
+        let open = self.changes_open();
+        if !override_checks {
+            let both = if open { " --waive \"<reason>\"" } else { "" };
+            return Some(format!(
+                "job {} stopped on failed checks: use rework, or approve --override \"<reason>\"{both} to merge anyway",
+                self.id
+            ));
+        }
+        match (open, waive) {
+            (true, true) | (false, false) => None,
+            (false, true) => Some(format!(
+                "job {} has no open review findings to waive",
+                self.id
+            )),
+            (true, false) => {
+                let (blockers, round, file) = self
+                    .last_review
+                    .as_ref()
+                    .map_or((0, 0, ""), |r| (r.blockers, r.round, r.file.as_str()));
+                Some(format!(
+                    "job {} has {blockers} open review blockers from round {round} ({file}): add --waive \"<reason>\" to approve --override, or use rework",
+                    self.id
+                ))
+            }
+        }
     }
 
     /// The refusal that approve gives for a needs-human job without a review verdict. CLI and API share it.
@@ -1130,11 +1196,11 @@ mod tests {
         j.set_stage(Stage::NeedsHuman, Some("parked"), false, 1.0)
             .expect("stage");
         j.set_review("code", ReviewState::Pass);
-        let refusal = j.approve_refusal(false, false).expect("refused");
+        let refusal = j.approve_refusal(ApproveFlags::default()).expect("refused");
         assert!(refusal.contains("has no security review yet"), "{refusal}");
-        assert_eq!(j.approve_refusal(true, false), None);
+        assert_eq!(j.approve_refusal(flags(true, false)), None);
         j.set_review("security", ReviewState::Pass);
-        assert_eq!(j.approve_refusal(false, false), None);
+        assert_eq!(j.approve_refusal(ApproveFlags::default()), None);
     }
 
     #[test]
@@ -1301,6 +1367,119 @@ mod tests {
         j
     }
 
+    fn flags(without_review: bool, waive: bool) -> ApproveFlags {
+        ApproveFlags {
+            without_review,
+            waive,
+            ..ApproveFlags::default()
+        }
+    }
+
+    fn overriding(waive: bool) -> ApproveFlags {
+        ApproveFlags {
+            waive,
+            override_checks: true,
+            ..ApproveFlags::default()
+        }
+    }
+
+    fn parked_on(kind: &str) -> Job {
+        let mut j = job();
+        j.stage = Stage::NeedsHuman;
+        j.park_kind = Some(kind.into());
+        j
+    }
+
+    fn checks_failed_with_open_changes() -> Job {
+        let mut j = with_last_review("changes");
+        j.park_kind = Some("checks-failed".into());
+        j.set_review("code", ReviewState::Pending);
+        j
+    }
+
+    #[test]
+    fn failed_checks_need_an_override() {
+        let want = "job 001 stopped on failed checks: use rework, or approve --override \"<reason>\" to merge anyway";
+        let mut j = parked_on("checks-failed");
+        for f in [ApproveFlags::default(), flags(true, false)] {
+            assert_eq!(j.approve_refusal(f).as_deref(), Some(want));
+        }
+        assert_eq!(j.approve_refusal(overriding(false)), None);
+        j.last_review = Some(LastReview {
+            round: 1,
+            verdict: "missing".into(),
+            blockers: 0,
+            file: "review-code-r1.md".into(),
+            source: "review".into(),
+        });
+        j.set_review("code", ReviewState::Changes);
+        assert_eq!(j.approve_refusal(overriding(false)), None);
+    }
+
+    #[test]
+    fn an_override_needs_a_waiver_for_open_blockers() {
+        let j = checks_failed_with_open_changes();
+        let want = "job 001 stopped on failed checks: use rework, or approve --override \"<reason>\" --waive \"<reason>\" to merge anyway";
+        assert_eq!(
+            j.approve_refusal(ApproveFlags::default()).as_deref(),
+            Some(want)
+        );
+        let m = j.approve_refusal(overriding(false)).expect("refused");
+        assert!(
+            m.contains("open review blockers") && m.contains("--waive"),
+            "{m}"
+        );
+        assert_eq!(j.approve_refusal(overriding(true)), None);
+
+        let mut no_changes = parked_on("checks-failed");
+        no_changes.set_review("code", ReviewState::Pending);
+        assert_eq!(
+            no_changes.approve_refusal(overriding(true)).as_deref(),
+            Some("job 001 has no open review findings to waive")
+        );
+    }
+
+    #[test]
+    fn failed_setup_and_tampering_are_never_approved() {
+        let all = [
+            ApproveFlags::default(),
+            flags(true, false),
+            flags(false, true),
+            overriding(false),
+        ];
+        for (kind, want) in [
+            (
+                "setup-failed",
+                "job 001 stopped on a failed setup and has no work to merge: use factory retry 001, rework, or cancel",
+            ),
+            (
+                "builder-tampered",
+                "job 001 stopped because the builder changed a protected file, and that work was not committed: use rework, or cancel",
+            ),
+        ] {
+            let j = parked_on(kind);
+            for f in all {
+                assert_eq!(j.approve_refusal(f).as_deref(), Some(want), "{kind} {f:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_override_needs_failed_checks() {
+        let want = "job 001 did not stop on failed checks, so there is nothing to override";
+        let risky = parked_on("risky-diff");
+        assert_eq!(
+            risky.approve_refusal(overriding(false)).as_deref(),
+            Some(want)
+        );
+        let mut approve = job();
+        approve.stage = Stage::Approve;
+        assert_eq!(
+            approve.approve_refusal(overriding(false)).as_deref(),
+            Some(want)
+        );
+    }
+
     #[test]
     fn approve_refusal_blocks_every_flag_while_a_role_has_no_verdict() {
         for state in [
@@ -1314,7 +1493,9 @@ mod tests {
                 j.set_review("security", state);
                 j.park_resume = resume;
                 for (without_review, waive) in [(false, false), (true, false), (false, true)] {
-                    let m = j.approve_refusal(without_review, waive).expect("refused");
+                    let m = j
+                        .approve_refusal(flags(without_review, waive))
+                        .expect("refused");
                     assert!(
                         m.contains("3 open review blockers from round 2 (review-code-r2.md)"),
                         "{m}"
@@ -1339,11 +1520,14 @@ mod tests {
     fn waive_still_works_when_every_role_has_a_verdict() {
         let mut j = with_last_review("changes");
         j.set_review("code", ReviewState::Changes);
-        assert!(j.approve_refusal(false, true).is_none(), "no security role");
+        assert!(
+            j.approve_refusal(flags(false, true)).is_none(),
+            "no security role"
+        );
         j.set_review("security", ReviewState::Pass);
-        assert!(j.approve_refusal(false, true).is_none());
+        assert!(j.approve_refusal(flags(false, true)).is_none());
         j.set_review("security", ReviewState::Skipped);
-        assert!(j.approve_refusal(false, true).is_none());
+        assert!(j.approve_refusal(flags(false, true)).is_none());
     }
 
     #[test]
@@ -1352,7 +1536,7 @@ mod tests {
         j.stage = Stage::NeedsHuman;
         j.park_resume = Some(crate::park::ResumeAt::Build);
         j.park_kind = Some("machine-waiting".into());
-        let m = j.approve_refusal(true, false);
+        let m = j.approve_refusal(flags(true, false));
         assert!(!m.unwrap_or_default().contains("earlier plan"));
     }
 
@@ -1375,7 +1559,9 @@ mod tests {
         j.park_resume = Some(crate::park::ResumeAt::Build);
         j.park_kind = Some("series-waiting".into());
         for without_review in [true, false] {
-            let m = j.approve_refusal(without_review, false).expect("refused");
+            let m = j
+                .approve_refusal(flags(without_review, false))
+                .expect("refused");
             assert!(m.contains("factory retry 001"), "{m}");
             assert!(m.contains("earlier plan"), "{m}");
         }
@@ -1390,18 +1576,18 @@ mod tests {
             let mut j = with_last_review("changes");
             j.set_review("code", ReviewState::Changes);
             j.park_resume = Some(resume);
-            let m = j.approve_refusal(false, false).expect("refused");
+            let m = j.approve_refusal(ApproveFlags::default()).expect("refused");
             assert!(m.contains("use factory retry 001, cancel"), "{m}");
             let mut j = with_last_review("missing");
             j.set_review("code", ReviewState::Changes);
             j.park_resume = Some(resume);
-            let m = j.approve_refusal(false, false).expect("refused");
+            let m = j.approve_refusal(ApproveFlags::default()).expect("refused");
             assert!(m.contains("use factory retry 001, cancel"), "{m}");
             let mut j = job();
             j.stage = Stage::NeedsHuman;
             j.set_review("code", ReviewState::Pending);
             j.park_resume = Some(resume);
-            let m = j.approve_refusal(false, false).expect("refused");
+            let m = j.approve_refusal(ApproveFlags::default()).expect("refused");
             assert!(m.contains("use factory retry 001, or approve"), "{m}");
         }
     }
@@ -1412,7 +1598,7 @@ mod tests {
             let mut j = with_last_review("changes");
             j.set_review("code", ReviewState::Changes);
             j.park_resume = Some(resume);
-            let m = j.approve_refusal(false, false).expect("refused");
+            let m = j.approve_refusal(ApproveFlags::default()).expect("refused");
             assert!(
                 m.contains("use factory rework 001 --force <note>, cancel"),
                 "{m}"
@@ -1422,7 +1608,7 @@ mod tests {
             j.stage = Stage::NeedsHuman;
             j.set_review("code", ReviewState::Pending);
             j.park_resume = Some(resume);
-            let m = j.approve_refusal(false, false).expect("refused");
+            let m = j.approve_refusal(ApproveFlags::default()).expect("refused");
             assert!(
                 m.contains("use factory rework 001 --force <note>, or approve"),
                 "{m}"
@@ -1436,38 +1622,38 @@ mod tests {
         let mut j = job();
         j.stage = Stage::NeedsHuman;
         j.set_review("code", ReviewState::Pending);
-        assert!(j.approve_refusal(false, false).is_some());
-        assert!(j.approve_refusal(true, false).is_none());
+        assert!(j.approve_refusal(ApproveFlags::default()).is_some());
+        assert!(j.approve_refusal(flags(true, false)).is_none());
         assert!(j
-            .approve_refusal(false, true)
+            .approve_refusal(flags(false, true))
             .expect("refused")
             .contains("no open review findings to waive"));
         j.set_review("code", ReviewState::Pass);
-        assert!(j.approve_refusal(false, false).is_none());
+        assert!(j.approve_refusal(ApproveFlags::default()).is_none());
 
         // Approve verdict: plain is allowed, waive is refused.
         let mut j = with_last_review("approve");
         j.set_review("code", ReviewState::Pass);
-        assert!(j.approve_refusal(false, false).is_none());
-        assert!(j.approve_refusal(true, false).is_none());
-        assert!(j.approve_refusal(false, true).is_some());
+        assert!(j.approve_refusal(ApproveFlags::default()).is_none());
+        assert!(j.approve_refusal(flags(true, false)).is_none());
+        assert!(j.approve_refusal(flags(false, true)).is_some());
 
         // Changes verdict: only waive is allowed.
         let mut j = with_last_review("changes");
         j.set_review("code", ReviewState::Changes);
-        let m = j.approve_refusal(false, false).expect("refused");
+        let m = j.approve_refusal(ApproveFlags::default()).expect("refused");
         assert!(
             m.contains("3 open review blockers from round 2 (review-code-r2.md)")
                 && m.contains("approve --waive"),
             "{m}"
         );
-        assert!(j.approve_refusal(true, false).is_some());
-        assert!(j.approve_refusal(false, true).is_none());
+        assert!(j.approve_refusal(flags(true, false)).is_some());
+        assert!(j.approve_refusal(flags(false, true)).is_none());
 
         // Missing verdict: stored as changes on the board, so the review is not pending.
         let mut j = with_last_review("missing");
         j.set_review("code", ReviewState::Changes);
-        let m = j.approve_refusal(false, false).expect("refused");
+        let m = j.approve_refusal(ApproveFlags::default()).expect("refused");
         assert!(
             m.contains("did not finish")
                 && m.contains("rework")
@@ -1475,19 +1661,19 @@ mod tests {
                 && m.contains("--without-review"),
             "{m}"
         );
-        assert!(j.approve_refusal(true, false).is_none());
-        assert!(j.approve_refusal(false, true).is_some());
+        assert!(j.approve_refusal(flags(true, false)).is_none());
+        assert!(j.approve_refusal(flags(false, true)).is_some());
     }
 
     #[test]
     fn without_review_is_refused_while_changes_are_open() {
         let mut j = with_last_review("changes");
         j.set_review("code", ReviewState::Changes);
-        let m = j.approve_refusal(true, false).expect("refused");
+        let m = j.approve_refusal(flags(true, false)).expect("refused");
         assert!(m.contains("--waive"), "{m}");
         // With the code review itself unfinished, no flag is offered at all.
         j.set_review("code", ReviewState::Pending);
-        let m = j.approve_refusal(true, false).expect("refused");
+        let m = j.approve_refusal(flags(true, false)).expect("refused");
         assert!(
             m.contains("no code review yet") && !m.contains("--waive"),
             "{m}"
