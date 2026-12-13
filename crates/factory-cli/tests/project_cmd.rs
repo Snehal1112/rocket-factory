@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{error::ErrorKind, Parser};
 use factory_cli::{project, Cli, Command};
-use factory_core::{classify_paths, has_test_path, resolve, DiffClass, Home};
+use factory_core::{added_test_files, classify_paths, resolve, DiffClass, Home};
 use factory_engine::RepoTip;
 use factory_git::Repo;
 use git2::{Repository, RepositoryInitOptions, Signature};
@@ -136,7 +136,8 @@ fn add_with_the_python_preset_gives_the_uv_gates() {
         classify_paths(&["services/api/uv.lock"], &config),
         DiffClass::Risky
     );
-    assert!(has_test_path(&["src/pkg/test_x.py"], &config));
+    let diff = "diff --git a/src/pkg/test_x.py b/src/pkg/test_x.py\n--- a/src/pkg/test_x.py\n+++ b/src/pkg/test_x.py\n@@ -1,1 +1,2 @@\n+x = 1\n";
+    assert_eq!(added_test_files(diff, &config), ["src/pkg/test_x.py"]);
 }
 
 #[test]

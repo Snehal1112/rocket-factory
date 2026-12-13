@@ -184,8 +184,8 @@ With `intake = true` and `intake_source = "notion"`, the token file, the data so
 | `setup` | string list | `[]` | Commands that prepare a job worktree, such as `uv sync --locked`. The driver runs them before the first build and before every checks run. They run like check commands: split on whitespace, no shell, in the job workdir, in their own process group, with a 900 s time limit each, in list order, stopping at the first failure. The cargo rules of "Checks" apply. A project value replaces the preset's list. The repo override file cannot set it. |
 | `checks` | list of tables | `[]` | Maps changed paths to check commands. See "Checks". |
 | `code_paths` | string list | `[]` | What counts as code. Empty means every path that is not a doc path. A non-empty list replaces the default. |
-| `test_paths` | string list | `[]` | Paths that count as tests. Empty means the built-in list. |
-| `test_markers` | string list | `[]` | Substrings of an added line that mark a test. Empty means the built-in list. |
+| `test_paths` | string list | `[]` | Paths that count as tests, when the file has at least one added line. Empty means the built-in list. |
+| `test_markers` | string list | `[]` | Substrings of an added line in a code file that mark a test. A marker that starts with a letter, a digit or `_` must not follow one of those or a dot, so `spec(` does not match `inspec(`. A marker in a comment still counts. Empty means the built-in list. |
 | `require_tests` | bool | false | `true` parks a code diff that adds no test, as `no-tests`. `false` writes a ledger note and tells the reviewer to treat missing tests as a blocker. |
 
 Built-in values when the lists are empty (`factory-core/src/gate.rs`, `risk.rs`):

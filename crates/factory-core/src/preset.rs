@@ -625,6 +625,14 @@ mod tests {
         assert_eq!(cfg.checks[0].lint, ["uv run --locked ruff check"]);
     }
 
+    /// The files with an added test when `path` gets one added line.
+    fn added(path: &str, line: &str, cfg: &crate::config::Config) -> Vec<String> {
+        let diff = format!(
+            "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1,1 +1,2 @@\n+{line}\n"
+        );
+        crate::gate::added_test_files(&diff, cfg)
+    }
+
     #[test]
     fn the_python_preset_recognises_pytest_tests() {
         let cfg = python_config();
@@ -634,13 +642,13 @@ mod tests {
             "src/pkg/test_x.py",
             "src/x_test.py",
         ] {
-            assert!(crate::gate::has_test_path(&[path], &cfg), "{path}");
+            assert_eq!(added(path, "x = 1", &cfg), [path], "{path}");
         }
-        assert!(!crate::gate::has_test_path(&["src/contest_utils.py"], &cfg));
-        for line in ["+def test_x():", "+async def test_x():", "+class TestX:"] {
-            assert!(crate::gate::has_test_marker(line, &cfg), "{line}");
+        assert!(added("src/contest_utils.py", "x = 1", &cfg).is_empty());
+        for line in ["def test_x():", "async def test_x():", "class TestX:"] {
+            assert_eq!(added("src/a.py", line, &cfg), ["src/a.py"], "{line}");
         }
-        assert!(!crate::gate::has_test_marker("+def contest():", &cfg));
+        assert!(added("src/a.py", "def contest():", &cfg).is_empty());
     }
 
     #[test]
