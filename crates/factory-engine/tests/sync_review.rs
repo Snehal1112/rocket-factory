@@ -178,6 +178,7 @@ fn a_second_sync_after_a_stopped_first_one_still_reviews_the_whole_branch() {
         .store()
         .update_job(&fx.id, |j| {
             j.prev_head = None;
+            j.reviewed_head = None;
             j.reset_reviews();
             j.set_stage(factory_core::Stage::Review, None, true, 2.0)
         })
@@ -321,6 +322,49 @@ fn an_up_to_date_job_with_tip_equal_head_changes_nothing_in_every_stage() {
         assert_eq!(job.head.as_deref(), Some(fx.head.as_str()));
         assert!(fx.runner.last_spec().is_none(), "{stage}");
     }
+}
+
+#[test]
+fn a_fix_after_a_failed_sync_covers_the_merge() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let marker = tmp.path().join("fail-checks");
+    let builder: common::Effect = Box::new(|spec| {
+        std::fs::write(spec.cwd.join("fix.txt"), "fix\n").expect("write");
+        "done".to_string()
+    });
+    let fx = fixture_with_check_rounds(
+        &format!("test ! -e {}", marker.display()),
+        0,
+        vec![builder, reply(APPROVE)],
+    );
+    let approved = fx.head.clone();
+    common::commit_file(&fx.main, "other.md", "o");
+    std::fs::write(&marker, "").expect("marker");
+    assert!(matches!(
+        sync_stage(&fx.driver, &fx.id).expect("sync"),
+        SyncOutcome::Parked(..)
+    ));
+    // The rework of `factory rework` for the next round: the findings file, then back to build.
+    std::fs::write(job_file(&fx, "changes-r2.md"), "fix the checks\n").expect("findings");
+    fx.driver
+        .store()
+        .update_job(&fx.id, |j| {
+            j.resume(factory_core::Stage::Build, 3.0)?;
+            j.round = 2;
+            j.fix_source = Some("rework".to_string());
+            j.reset_reviews();
+            Ok(())
+        })
+        .expect("rework");
+    std::fs::remove_file(&marker).expect("remove marker");
+    fx.driver.build(&fx.id).expect("build");
+    fx.driver.checks(&fx.id).expect("checks");
+    fx.driver.review(&fx.id).expect("review");
+    let job = fx.driver.job(&fx.id).expect("job");
+    let head = job.head.expect("head");
+    let name = format!("review-{}..{}.diff", &approved[..7], &head[..7]);
+    let prompt = fx.runner.specs_for("reviewer").pop().expect("spec").prompt;
+    assert!(prompt.contains(&name), "{prompt}");
 }
 
 #[test]

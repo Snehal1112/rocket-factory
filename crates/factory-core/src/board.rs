@@ -84,6 +84,9 @@ pub struct Job {
     /// The head before the latest fix round. New in v3, absent in v1 boards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prev_head: Option<String>,
+    /// The last head that every reviewer gave a verdict on. Absent in older boards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_head: Option<String>,
     /// Summed agent token usage. New in v3, absent in v1 boards.
     #[serde(default, skip_serializing_if = "JobTokens::is_zero")]
     pub tokens: JobTokens,
@@ -289,6 +292,7 @@ impl Job {
             reviews,
             model: None,
             prev_head: None,
+            reviewed_head: None,
             tokens: JobTokens::default(),
             syncs: 0,
             series: None,

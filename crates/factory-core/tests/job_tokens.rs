@@ -35,6 +35,19 @@ fn prev_head_and_tokens_round_trip() {
 }
 
 #[test]
+fn reviewed_head_is_optional_and_round_trips() {
+    let mut job = Job::new("001", "d", "s", "2026-12-13", "f", 1.0);
+    let text = serde_json::to_string(&job).expect("json");
+    assert!(!text.contains("reviewed_head"), "{text}");
+    let old: Job = serde_json::from_str(&text).expect("parse");
+    assert_eq!(old.reviewed_head, None);
+    job.reviewed_head = Some("abc".to_string());
+    let back: Job =
+        serde_json::from_str(&serde_json::to_string(&job).expect("json")).expect("parse");
+    assert_eq!(back, job);
+}
+
+#[test]
 fn tokens_add_and_weigh() {
     let mut t = JobTokens::default();
     t.add(100, 50, 25, 1000);

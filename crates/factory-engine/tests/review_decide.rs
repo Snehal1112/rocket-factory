@@ -779,6 +779,7 @@ fn round_two_still_carries_review_focus() {
         plan_outline: String::new(),
         no_tests: false,
         no_change: false,
+        wider: false,
     };
     let prompt = direct_prompt(2, &extra);
     assert!(prompt.contains("Check the lease handling."), "{prompt}");
@@ -804,6 +805,7 @@ fn rereview_uses_the_latest_review_file() {
         plan_outline: String::new(),
         no_tests: false,
         no_change: false,
+        wider: false,
     };
     let prompt = direct_prompt_with(3, &extra, &["review-code-r1.md"]);
     assert!(prompt.contains("scoped re-review"), "{prompt}");
@@ -1429,4 +1431,226 @@ fn a_risky_approve_reuses_the_checks_and_parks() {
     approve_and_apply(&fx);
     assert_eq!(runs(&count), 1);
     assert_eq!(fx.job().park_kind.as_deref(), Some("risky-diff"));
+}
+
+fn diff_name(from: &str, to: &str) -> String {
+    format!("review-{}..{}.diff", &from[..7], &to[..7])
+}
+
+/// One builder run that writes `file`, then the checks stage.
+fn build_checks_round(fx: &Fixture, file: &'static str) -> StageOutcome {
+    let builder: Effect = Box::new(move |spec| {
+        std::fs::write(spec.cwd.join(file), "z\n").expect("write");
+        "done".to_string()
+    });
+    let runner = scripted(vec![builder]);
+    fx.engine(&runner).build_stage().expect("build");
+    fx.engine(&runner).checks_stage().expect("checks")
+}
+
+/// Reviews the job with `reply` and applies the decision. Returns the reviewer's prompt.
+fn review_and_apply(fx: &Fixture, reply: &'static str) -> String {
+    let rr = reviewer(reply);
+    let e = fx.engine(&rr);
+    let out = e.review_stage().expect("review");
+    e.apply_decision(&out).expect("apply");
+    rr.last_spec_for("reviewer").expect("spec").prompt
+}
+
+fn head_of(fx: &Fixture) -> String {
+    fx.job().head.expect("head")
+}
+
+fn base_of(fx: &Fixture) -> String {
+    fx.job().base.expect("base")
+}
+
+fn passing_check() -> Vec<factory_core::CheckRule> {
+    Fixture::new().config.checks
+}
+
+fn names_of(fx: &Fixture, diff: &str) -> String {
+    std::fs::read_to_string(fx.job_dir.join(diff.replace(".diff", ".names"))).expect("names")
+}
+
+#[test]
+fn a_round_with_failed_checks_is_reviewed_later() {
+    let mut fx = Fixture::new();
+    fx.config.checks = failing_check();
+    assert_eq!(
+        build_checks_round(&fx, "a.txt"),
+        StageOutcome::Advanced(Stage::Build)
+    );
+    fx.config.checks = passing_check();
+    build_checks_round(&fx, "b.txt");
+    let head = head_of(&fx);
+    let prompt = review_and_apply(&fx, "ok\nVERDICT: APPROVE");
+    let name = diff_name(&base_of(&fx), &head);
+    assert!(prompt.contains(&name), "{prompt}");
+    let names = names_of(&fx, &name);
+    assert!(
+        names.contains("a.txt") && names.contains("b.txt"),
+        "{names}"
+    );
+}
+
+#[test]
+fn a_fix_after_a_review_is_reviewed_alone() {
+    let fx = Fixture::new();
+    build_and_pass_checks(&fx, &["a.txt"]);
+    let h1 = head_of(&fx);
+    review_and_apply(&fx, TWO_BLOCKERS);
+    assert_eq!(fx.job().reviewed_head.as_deref(), Some(h1.as_str()));
+    build_checks_round(&fx, "b.txt");
+    let h2 = head_of(&fx);
+    let prompt = review_and_apply(&fx, "ok\nVERDICT: APPROVE");
+    assert!(prompt.contains(&diff_name(&h1, &h2)), "{prompt}");
+    assert_eq!(fx.job().reviewed_head.as_deref(), Some(h2.as_str()));
+}
+
+#[test]
+fn two_failed_rounds_after_a_review_are_both_reviewed() {
+    let mut fx = Fixture::new();
+    fx.config.fix_rounds = 4;
+    build_and_pass_checks(&fx, &["a.txt"]);
+    let h1 = head_of(&fx);
+    review_and_apply(&fx, TWO_BLOCKERS);
+    fx.config.checks = failing_check();
+    build_checks_round(&fx, "b.txt");
+    build_checks_round(&fx, "c.txt");
+    fx.config.checks = passing_check();
+    build_checks_round(&fx, "d.txt");
+    let h4 = head_of(&fx);
+    let prompt = review_and_apply(&fx, "ok\nVERDICT: APPROVE");
+    let name = diff_name(&h1, &h4);
+    assert!(prompt.contains(&name), "{prompt}");
+    let names = names_of(&fx, &name);
+    for f in ["b.txt", "c.txt", "d.txt"] {
+        assert!(names.contains(f), "{names}");
+    }
+    assert!(!names.contains("a.txt"), "{names}");
+}
+
+#[test]
+fn the_ledger_names_the_review_range() {
+    let fx = Fixture::new();
+    build_and_pass_checks(&fx, &["a.txt"]);
+    let h1 = head_of(&fx);
+    review_and_apply(&fx, TWO_BLOCKERS);
+    build_checks_round(&fx, "b.txt");
+    let h2 = head_of(&fx);
+    review_and_apply(&fx, "ok\nVERDICT: APPROVE");
+    let ledger = ledger_of(&fx);
+    let range = format!("Ruling: review range round 2: {}..{}", &h1[..7], &h2[..7]);
+    assert!(ledger.lines().any(|l| l == range), "{ledger}");
+    assert!(
+        ledger
+            .lines()
+            .any(|l| l == "Ruling: review round 2 (review) verdict Approve, 0 blockers"),
+        "{ledger}"
+    );
+}
+
+#[test]
+fn a_wider_review_asks_for_every_change() {
+    let mut fx = Fixture::new();
+    fx.config.fix_rounds = 4;
+    build_and_pass_checks(&fx, &["a.txt"]);
+    review_and_apply(&fx, TWO_BLOCKERS);
+    fx.config.checks = failing_check();
+    build_checks_round(&fx, "b.txt");
+    fx.config.checks = passing_check();
+    build_checks_round(&fx, "c.txt");
+    let prompt = review_and_apply(&fx, "ok\nVERDICT: APPROVE");
+    assert!(
+        prompt.starts_with("Review the changes since the last review for the job."),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains(
+            "The diff holds every change since the last review, not only the last fix. Inspect all of it."
+        ),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("Inspect the fix diff only."), "{prompt}");
+}
+
+#[test]
+fn a_plain_fix_review_keeps_its_prompt() {
+    let fx = Fixture::new();
+    build_and_pass_checks(&fx, &["a.txt"]);
+    review_and_apply(&fx, TWO_BLOCKERS);
+    build_checks_round(&fx, "b.txt");
+    let prompt = review_and_apply(&fx, "ok\nVERDICT: APPROVE");
+    assert!(
+        prompt.starts_with("Review this round's diff for the job."),
+        "{prompt}"
+    );
+    assert!(prompt.contains("Inspect the fix diff only."), "{prompt}");
+}
+
+#[test]
+fn a_review_without_a_verdict_is_covered_again() {
+    let fx = Fixture::new();
+    build_and_pass_checks(&fx, &["a.txt"]);
+    review_and_apply(&fx, "I could not decide");
+    assert_eq!(fx.job().reviewed_head, None);
+    build_checks_round(&fx, "b.txt");
+    let head = head_of(&fx);
+    let prompt = review_and_apply(&fx, "ok\nVERDICT: APPROVE");
+    assert!(
+        prompt.contains(&diff_name(&base_of(&fx), &head)),
+        "{prompt}"
+    );
+}
+
+/// Plays a CHANGES review and a second round, sets the board field to `reviewed` and reviews again.
+/// Returns the head and the reviewer's prompt of that last review.
+fn second_review_with_reviewed_head(fx: &Fixture, reviewed: Option<String>) -> (String, String) {
+    build_and_pass_checks(fx, &["a.txt"]);
+    review_and_apply(fx, TWO_BLOCKERS);
+    build_checks_round(fx, "b.txt");
+    factory_engine::BoardStore::new(&fx.board_path, std::time::Duration::from_secs(5))
+        .update_job("001", |j| {
+            j.reviewed_head = reviewed;
+            Ok(())
+        })
+        .expect("set reviewed head");
+    let head = head_of(fx);
+    (head, review_and_apply(fx, "ok\nVERDICT: APPROVE"))
+}
+
+#[test]
+fn a_job_without_the_field_is_reviewed_whole() {
+    let fx = Fixture::new();
+    let (head, prompt) = second_review_with_reviewed_head(&fx, None);
+    assert!(fx.job().prev_head.is_some());
+    assert!(
+        prompt.contains(&diff_name(&base_of(&fx), &head)),
+        "{prompt}"
+    );
+}
+
+#[test]
+fn an_unknown_reviewed_head_reviews_the_whole_job() {
+    let fx = Fixture::new();
+    let (head, prompt) = second_review_with_reviewed_head(&fx, Some("0".repeat(40)));
+    assert!(
+        prompt.contains(&diff_name(&base_of(&fx), &head)),
+        "{prompt}"
+    );
+}
+
+#[test]
+fn a_second_review_of_one_head_is_whole() {
+    let fx = Fixture::new();
+    build_and_pass_checks(&fx, &["a.txt"]);
+    let name = diff_name(&base_of(&fx), &head_of(&fx));
+    for _ in 0..2 {
+        let rr = reviewer(TWO_BLOCKERS);
+        fx.engine(&rr).review_stage().expect("review");
+        let prompt = rr.last_spec_for("reviewer").expect("spec").prompt;
+        assert!(prompt.contains(&name), "{prompt}");
+    }
+    assert_eq!(fx.job().reviewed_head, Some(head_of(&fx)));
 }

@@ -533,6 +533,8 @@ pub struct ReviewerExtra {
     /// True when the builder changed nothing this round, so the diff is the whole branch. Only a plain review
     /// run sets it, never a sync or rebase review.
     pub no_change: bool,
+    /// True when the diff holds more than the last round, because earlier rounds were never judged.
+    pub wider: bool,
 }
 
 impl Engine<'_> {
@@ -652,8 +654,15 @@ impl Engine<'_> {
         let scope = if extra.no_change {
             "The builder changed nothing this round and says why in its reply. The diff is the whole branch. \
              Judge each earlier finding against it and the reply."
+        } else if extra.wider {
+            "The diff holds every change since the last review, not only the last fix. Inspect all of it."
         } else {
             "Inspect the fix diff only."
+        };
+        let opening = if extra.wider {
+            "Review the changes since the last review for the job."
+        } else {
+            "Review this round's diff for the job."
         };
         let rereview = if earlier.is_some() {
             format!(
@@ -715,7 +724,7 @@ impl Engine<'_> {
         let prompt = if self.slim_prompt(agent) {
             // The agent file carries the paging, check, grading and verdict rules.
             format!(
-                "Review this round's diff for the job.\n\
+                "{opening}\n\
                  Inputs: the diff at {diff}, the list of changed files at {names}, the plan at {plan} (read it only to look up one step), and the worktree at {cwd}. \
                  Round {round}.\n{spec_line}{earlier_line}{reply_line}{rereview}{context}\
                  {rules_line}{kb}",
@@ -728,7 +737,7 @@ impl Engine<'_> {
             )
         } else {
             format!(
-                "Review this round's diff for the job.\n\
+                "{opening}\n\
                  Inputs: the diff at {diff}, the list of changed files at {names}, the plan at {plan} (read it only to look up one step), and the worktree at {cwd}. \
                  Round {round}.\n{spec_line}{earlier_line}{reply_line}{rereview}{context}\
                  Read the diff in pages: use the Read tool with offset and limit 1500 lines per call. Do not read the whole file at once. \
