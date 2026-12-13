@@ -240,6 +240,11 @@ pub struct ChecksPass {
     pub commands: Vec<String>,
 }
 
+/// True when `text` is a full commit id: 40 hexadecimal characters, in either case.
+pub fn is_full_sha(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// The flags of an approve request, as far as the approve rule reads them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ApproveFlags {
@@ -409,6 +414,22 @@ impl Job {
         self.last_review
             .as_ref()
             .is_some_and(|r| r.verdict == "missing")
+    }
+
+    /// The refusal for an approve made on the commit `seen`, or `None` when the job still has it.
+    /// A job with no head cannot have moved. The heads compare without case.
+    pub fn moved_refusal(&self, seen: &str) -> Option<String> {
+        let head = self.head.as_deref()?;
+        if head.eq_ignore_ascii_case(seen) {
+            return None;
+        }
+        let short = |sha: &str| sha.get(..7).unwrap_or(sha).to_string();
+        Some(format!(
+            "job {} moved from {} to {} since you approved it, look at it again",
+            self.id,
+            short(seen),
+            short(head)
+        ))
     }
 
     /// The reason approve is refused for this job, or `None` when it is allowed. CLI and API share it.
@@ -762,6 +783,41 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn is_full_sha_takes_forty_hex_characters() {
+        let a = "a".repeat(40);
+        assert!(is_full_sha(&a));
+        assert!(is_full_sha(&a.to_uppercase()));
+        assert!(!is_full_sha(&"a".repeat(39)));
+        assert!(!is_full_sha(&"a".repeat(41)));
+        assert!(!is_full_sha(&format!("{}g", "a".repeat(39))));
+        assert!(!is_full_sha(""));
+        assert!(!is_full_sha("--force"));
+    }
+
+    fn job_with_head(head: Option<String>) -> Job {
+        let mut j = Job::new("012", "d", "s", "2026-10-16", "f", 1.0);
+        j.head = head;
+        j
+    }
+
+    #[test]
+    fn moved_refusal_names_both_commits() {
+        let j = job_with_head(Some("b".repeat(40)));
+        assert_eq!(
+            j.moved_refusal(&"a".repeat(40)).as_deref(),
+            Some("job 012 moved from aaaaaaa to bbbbbbb since you approved it, look at it again")
+        );
+    }
+
+    #[test]
+    fn a_head_compares_without_case() {
+        let j = job_with_head(Some("a".repeat(40)));
+        assert_eq!(j.moved_refusal(&"A".repeat(40)), None);
+        let none = job_with_head(None);
+        assert_eq!(none.moved_refusal(&"a".repeat(40)), None);
+    }
 
     fn at(id: &str, sid: &str, index: u32, cancelled: bool) -> Job {
         let mut j = in_series(id, sid, 3);
