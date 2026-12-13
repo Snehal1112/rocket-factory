@@ -603,18 +603,46 @@ fn a_partly_linted_change_gives_a_note() {
     let lint = lines_of(&fx, GateKey::Lint);
     assert_eq!(lint.len(), 1, "{lint:?}");
     assert_eq!(lint[0].result, GateResult::Note);
-    assert!(
-        lint[0]
-            .detail
-            .ends_with("; not covered: crates/b/src/lib.rs"),
-        "{:?}",
-        lint[0]
+    assert_eq!(
+        lint[0].detail,
+        "not covered: crates/b/src/lib.rs; echo lint"
     );
     let job = fx.job();
     assert_eq!(
         job.reviews.get("lint"),
         Some(&factory_core::ReviewState::Pass)
     );
+}
+
+#[test]
+fn a_long_lint_line_keeps_the_uncovered_paths() {
+    let long = format!("echo {}", "x".repeat(400));
+    let fx = two_crates(&[], &[long.as_str()], "crates/a/**");
+    run_two_crates(&fx);
+    let lint = lines_of(&fx, GateKey::Lint);
+    assert_eq!(lint.len(), 1, "{lint:?}");
+    assert_eq!(lint[0].result, GateResult::Note);
+    assert!(
+        lint[0]
+            .detail
+            .starts_with("not covered: crates/b/src/lib.rs; echo x"),
+        "{:?}",
+        lint[0]
+    );
+    assert_eq!(lint[0].detail.chars().count(), 300, "{:?}", lint[0]);
+}
+
+#[test]
+fn a_diff_close_to_the_cap_gives_a_note() {
+    let mut fx = recording_fixture(true);
+    fx.config.diff_cap_lines = 10;
+    let text = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+    let runner = scripted(vec![write_effect(vec![("a.txt", text)])]);
+    fx.engine(&runner).build_stage().expect("build");
+    let lines = lines_of(&fx, GateKey::DiffCap);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0].result, GateResult::Note);
+    assert_eq!(lines[0].detail, "9 / 10 lines, close to the cap");
 }
 
 #[test]

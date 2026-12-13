@@ -218,7 +218,8 @@ impl Engine<'_> {
                 if uncovered.is_empty() {
                     GateResult::Pass
                 } else {
-                    detail.push_str(&format!("; not covered: {}", capped_list(&uncovered)));
+                    // The reason comes first, so a long command list is the part that gets cut.
+                    detail = format!("not covered: {}; {detail}", capped_list(&uncovered));
                     GateResult::Note
                 }
             };

@@ -242,13 +242,13 @@ The builder runs only per-crate cargo commands (`cargo check -j4 -p <crate>`), n
 
 A `[[checks]]` rule can also list `format` and `lint` commands, planned after `commands` with the same templating. After each checks run, the job gets a `format` and a `lint` entry in its reviews: `pass` when every command of that gate passed, else `changes`. A gate with no command has no entry, and a new round clears both. `factory status` shows them next to the reviewers, for example `code:pass format:pass lint:pass security:pass`. A failed gate command is a failed check as before.
 
-In the gate record the `format` and `lint` lines also say what the gate left out. A code path is not covered by a gate when no command of that gate was planned for it. Doc files and `unchecked_paths` never count.
+In the gate record the `format` and `lint` lines also say what the gate left out. A code path is not covered by a gate when no command of that gate was planned for it. A `{dependents}` command covers only the crates it runs on, never the changed crate it was taken from. Doc files and `unchecked_paths` never count.
 
 | Commands of the gate | Uncovered paths | Gate line |
 |---|---|---|
 | none | any | `skipped`, `no <gate> command` |
 | all passed | none | `pass`, the commands |
-| all passed | some | `note`, `<commands>; not covered: a, b (+N more)` |
+| all passed | some | `note`, `not covered: a, b (+N more); <commands>` |
 | one failed | any | `fail`, the commands |
 
 The `note` is only in the gate record. The `format` and `lint` entries in the job's reviews do not change, so a partly covered gate parks nothing.
