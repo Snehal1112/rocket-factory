@@ -174,7 +174,7 @@ pub fn plan_checks_in(changed_paths: &[String], cfg: &Config, ws: Option<&Worksp
                     for path in changed_paths {
                         let linted = owner_of(path).is_some_and(|c| {
                             dependents.contains(&c)
-                                && validate_command(&template.replace("{dependents}", &c)).is_ok()
+                                && valid.contains(&template.replace("{dependents}", &c))
                         });
                         if linted {
                             gate_paths

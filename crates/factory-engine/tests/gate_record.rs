@@ -615,6 +615,56 @@ fn a_partly_linted_change_gives_a_note() {
 }
 
 #[test]
+fn a_dependents_only_lint_gives_a_note_and_the_job_moves_on() {
+    let mut fx = Fixture::new();
+    fx.config.gate_record = true;
+    fx.config.checks = vec![CheckRule {
+        paths: vec!["crates/core/**".into()],
+        commands: vec!["true".into()],
+        lint: vec!["echo lint {dependents}".into()],
+        ..CheckRule::default()
+    }];
+    let files = [
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/core\", \"crates/app\"]\n",
+        ),
+        (
+            "crates/core/Cargo.toml",
+            "[package]\nname = \"core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("crates/core/src/lib.rs", "pub fn f() {}\n"),
+        (
+            "crates/app/Cargo.toml",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ncore = { path = \"../core\" }\n",
+        ),
+        ("crates/app/src/lib.rs", "pub fn g() {}\n"),
+    ];
+    for (name, body) in files {
+        common::commit_file(&fx.main, name, body);
+    }
+    let change: Effect = Box::new(|spec| {
+        std::fs::write(spec.cwd.join("crates/core/src/lib.rs"), "pub fn f() { }\n")
+            .expect("write file");
+        "done".to_string()
+    });
+    let runner: ScriptedRunner = scripted(vec![change]);
+    fx.engine(&runner).build_stage().expect("build");
+    let out = fx.engine(&runner).checks_stage().expect("checks");
+    assert_eq!(out, StageOutcome::Advanced(factory_core::Stage::Review));
+    let lint = lines_of(&fx, GateKey::Lint);
+    assert_eq!(lint.len(), 1, "{lint:?}");
+    assert_eq!(lint[0].result, GateResult::Note);
+    assert!(
+        lint[0]
+            .detail
+            .starts_with("not covered: crates/core/src/lib.rs"),
+        "{:?}",
+        lint[0]
+    );
+}
+
+#[test]
 fn a_long_lint_line_keeps_the_uncovered_paths() {
     let long = format!("echo {}", "x".repeat(400));
     let fx = two_crates(&[], &[long.as_str()], "crates/a/**");
