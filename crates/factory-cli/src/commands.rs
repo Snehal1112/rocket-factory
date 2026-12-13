@@ -958,6 +958,11 @@ fn rework(ctx: &CliCtx, id: &str, note: &str, force: bool) -> Result<String, Cli
     validate_rework_note(note)?;
     let _span = factory_engine::job_span(id).entered();
     let d = ctx.driver()?;
+    // A job that is not on the board is refused first, so a typo never reads as a lease problem.
+    d.job(id)?;
+    // The job lease alone, so a parked job can be reworked while another job of the project runs.
+    // It is held until the command returns, and the job is read and judged only under it.
+    let _lease = d.hold_job(id)?;
     let job = d.job(id)?;
     if let Some(new) = d.store().load()?.replacement_of(id) {
         return Err(CliError::Refused(format!(

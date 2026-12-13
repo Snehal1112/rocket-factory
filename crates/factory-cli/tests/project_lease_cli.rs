@@ -174,6 +174,61 @@ fn an_unknown_job_is_named_in_a_busy_project() {
     hold_project(&fx, "someone-else", now_secs());
     let e = fx.run(&["approve", "99"]).expect_err("unknown job");
     assert!(e.to_string().contains("no job with id 099"), "{e}");
+    let e = fx.run(&["rework", "99", "note"]).expect_err("unknown job");
+    assert!(e.to_string().contains("no job with id 099"), "{e}");
+}
+
+/// A job that `run` parked in needs-human.
+fn parked_job() -> Fixture {
+    let fx = Fixture::with_risk_path("docs/**");
+    new_job(&fx);
+    assert!(fx
+        .run(&["run", "1"])
+        .expect("run")
+        .starts_with("needs-human"));
+    fx
+}
+
+#[test]
+fn rework_is_refused_while_the_job_is_leased() {
+    let fx = parked_job();
+    fx.hold_lease("001", &format!("driver-{}-1", std::process::id()));
+    let (board, files) = (board_text(&fx), job_files(&fx));
+    let e = fx.run(&["rework", "1", "note"]).expect_err("leased");
+    assert!(e.to_string().contains("leased by driver-"), "{e}");
+    assert_eq!(board_text(&fx), board);
+    assert_eq!(job_files(&fx), files);
+}
+
+#[test]
+fn rework_judges_the_job_only_under_the_lease() {
+    // The job is in stage build, so a check before the lease would name the stage.
+    let fx = Fixture::new();
+    new_job(&fx);
+    fx.hold_lease("001", &format!("driver-{}-1", std::process::id()));
+    let e = fx.run(&["rework", "1", "note"]).expect_err("leased");
+    assert!(e.to_string().contains("leased by driver-"), "{e}");
+}
+
+#[test]
+fn rework_works_in_a_busy_project_and_releases_its_lease() {
+    let fx = parked_job();
+    hold_project(&fx, "someone-else", now_secs());
+    let out = fx.run(&["rework", "1", "note"]).expect("rework");
+    assert!(out.contains("back to build"), "{out}");
+    assert!(job_lease(&fx).is_none());
+    assert!(fx
+        .run(&["status"])
+        .expect("status")
+        .starts_with("project: busy, job 003 (owner someone-else, "));
+}
+
+#[test]
+fn rework_takes_over_a_dead_owner_lease() {
+    let fx = parked_job();
+    fx.hold_lease("001", DEAD_OWNER);
+    let out = fx.run(&["rework", "1", "note"]).expect("rework");
+    assert!(out.contains("back to build"), "{out}");
 }
 
 #[test]

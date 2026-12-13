@@ -528,6 +528,7 @@ factory rework 028 "Handle the empty list case and add a test for it"
 
 - The note must not be empty, must be one line, and must be at most 200 characters.
 - The job must be in `needs-human`.
+- It takes the job lease before it reads the job. While another command works on this job, for example an approve, it is refused with `job is leased by <owner> for another <n> seconds` and changes nothing. Another running job of the project does not block it, because it takes no project lease.
 - It also revives a cancelled job. A job that was replaced with `new --replaces` is refused: `job N was replaced by job M, rework that one`.
 - A `machine-waiting`, `builder-stopped`, `checks-failed` or `setup-failed` park accepts `rework` without `--force`, because a note helps the builder there.
 - A job whose park `retry` can resume (any other) is refused with `job N parked outside the builder (<reason>); run factory retry N, or factory rework N --force <note> to send it to the builder anyway`. Add `--force` to send it to the builder anyway: `factory rework --force N "<note>"`. A cancelled job is revived without `--force`.

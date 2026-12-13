@@ -1297,6 +1297,30 @@ fn tickets_with_minor_tickets_off_says_so() -> TestResult {
 }
 
 #[test]
+fn a_refused_rework_keeps_the_waiver() -> TestResult {
+    let sc = parked_with_changes()?;
+    // A dirty main parks the waived approve as main busy.
+    std::fs::write(sc.root.join("README.md"), "dirty\n")?;
+    let out = sc.run(&["approve", "1", "--waive", "accepted for now"])?;
+    assert!(out.contains("main busy"), "{out}");
+    std::fs::write(sc.root.join("README.md"), "demo\n")?;
+    let store = factory_engine::BoardStore::new(
+        &factory_core::Layout::in_repo(&sc.root).board_file(),
+        std::time::Duration::from_secs(15),
+    );
+    let owner = format!("driver-{}-1", std::process::id());
+    factory_engine::acquire_lease(&store, "001", &owner, 600.0, factory_engine::now_secs())?;
+    let e = sc
+        .run(&["rework", "--force", "--", "1", "fix it"])
+        .expect_err("leased");
+    assert!(e.to_string().contains("leased by driver-"), "{e}");
+    let waivers: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(job_file(&sc, "waivers.json"))?)?;
+    assert_ne!(waivers[0]["superseded"], true, "{waivers}");
+    Ok(())
+}
+
+#[test]
 fn a_rework_supersedes_a_waiver_that_never_merged() -> TestResult {
     let tracker = std::sync::Arc::new(CountCreates::default());
     let sc = reworkable(
