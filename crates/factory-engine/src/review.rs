@@ -94,9 +94,8 @@ impl Engine<'_> {
 
         let cwd = self.worktree()?;
         let plan = std::fs::read_to_string(&self.plan_file).unwrap_or_default();
-        let whole_text = std::fs::read_to_string(&whole.diff).ok();
-        let no_tests =
-            crate::checks_stage::no_tests_added(&paths, whole_text.as_deref(), &self.config);
+        let tests = self.added_tests(&whole_base, &head)?;
+        let no_tests = crate::checks_stage::no_tests_added(&paths, &tests, &self.config);
         let extra = ReviewerExtra {
             focus: review_focus(&plan),
             notes: self.builder_notes(),

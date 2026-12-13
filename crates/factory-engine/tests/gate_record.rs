@@ -465,6 +465,100 @@ fn uncovered_code_writes_no_tests_note() {
     assert!(lines[0].detail.contains("a.txt"), "{:?}", lines[0]);
 }
 
+const MISSING_TEST_LINE: &str = "No test was added in this job.";
+
+/// A builder that writes each file, with parent folders, and leaves it uncommitted.
+fn write_bytes_effect(files: Vec<(&'static str, &'static [u8])>) -> Effect {
+    Box::new(move |spec| {
+        for (name, body) in &files {
+            let path = spec.cwd.join(name);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, body).expect("write file");
+        }
+        "done".to_string()
+    })
+}
+
+/// Runs build, checks and review with the builder effect. Returns the no-tests line and the reviewer prompt.
+fn no_tests_run(fx: &Fixture, builder: Effect) -> (factory_core::gate_record::GateLine, String) {
+    let runner = scripted(vec![builder]);
+    fx.engine(&runner).build_stage().expect("build");
+    fx.engine(&runner).checks_stage().expect("checks");
+    let mut lines = lines_of(fx, GateKey::NoTests);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let reviewer = scripted(vec![Box::new(|_| "fine\nVERDICT: APPROVE".to_string())]);
+    fx.engine(&reviewer).review_stage().expect("review");
+    let prompt = reviewer.last_spec().expect("reviewer spec").prompt;
+    (lines.remove(0), prompt)
+}
+
+fn recording_fixture_without_require() -> Fixture {
+    let mut fx = Fixture::new();
+    fx.config.gate_record = true;
+    fx.config.require_tests = false;
+    fx
+}
+
+#[test]
+fn a_moved_test_is_not_an_added_test() {
+    let fx = recording_fixture_without_require();
+    common::commit_file(&fx.main, "tests/a.rs", "#[test]\nfn a() {}\n");
+    let effect: Effect = Box::new(|spec| {
+        let at = |p: &str| spec.cwd.join(p);
+        std::fs::rename(at("tests/a.rs"), at("tests/b.rs")).expect("move");
+        std::fs::create_dir_all(at("src")).expect("mkdir");
+        std::fs::write(at("src/l.rs"), "fn l() {}\n").expect("write");
+        "done".to_string()
+    });
+    let (line, prompt) = no_tests_run(&fx, effect);
+    assert_eq!(line.result, GateResult::Note);
+    assert!(prompt.contains(MISSING_TEST_LINE), "{prompt}");
+}
+
+#[test]
+fn a_moved_test_with_a_new_line_is_an_added_test() {
+    let fx = recording_fixture_without_require();
+    common::commit_file(&fx.main, "tests/a.rs", "#[test]\nfn a() {}\n");
+    let effect: Effect = Box::new(|spec| {
+        let at = |p: &str| spec.cwd.join(p);
+        std::fs::rename(at("tests/a.rs"), at("tests/b.rs")).expect("move");
+        std::fs::write(at("tests/b.rs"), "#[test]\nfn a() {}\n// more\n").expect("edit");
+        "done".to_string()
+    });
+    let (line, _) = no_tests_run(&fx, effect);
+    assert_eq!(line.result, GateResult::Pass);
+    assert_eq!(line.detail, "test added in tests/b.rs");
+}
+
+#[test]
+fn a_latin1_file_does_not_hide_a_test() {
+    let fx = recording_fixture_without_require();
+    let effect = write_bytes_effect(vec![
+        ("src/l.rs", b"fn l() {}\n"),
+        ("tests/b.rs", b"#[test]\nfn b() {}\n"),
+        ("src/f.csv", b"caf\xe9\n"),
+    ]);
+    let (line, prompt) = no_tests_run(&fx, effect);
+    assert_eq!(line.result, GateResult::Pass);
+    assert_eq!(line.detail, "test added in tests/b.rs");
+    assert!(!prompt.contains(MISSING_TEST_LINE), "{prompt}");
+}
+
+#[test]
+fn a_subfolder_project_matches_its_own_test_paths() {
+    let mut fx = recording_fixture_without_require();
+    common::commit_file(&fx.main, "apps/web/index.txt", "web\n");
+    fx.repo = factory_git::Repo::open(&fx.main)
+        .expect("open")
+        .with_scope("web", std::path::Path::new("apps/web"));
+    fx.config.test_paths = vec!["spec/**".into()];
+    let effect = write_bytes_effect(vec![("lib/a.rb", b"x = 1\n"), ("spec/a.rb", b"y = 2\n")]);
+    let (line, prompt) = no_tests_run(&fx, effect);
+    assert_eq!(line.result, GateResult::Pass);
+    assert_eq!(line.detail, "test added in spec/a.rb");
+    assert!(!prompt.contains(MISSING_TEST_LINE), "{prompt}");
+}
+
 /// A fixture with two changed crates and one rule per gate command list.
 fn two_crates(format: &[&str], lint: &[&str], lint_glob: &str) -> Fixture {
     let mut fx = Fixture::new();

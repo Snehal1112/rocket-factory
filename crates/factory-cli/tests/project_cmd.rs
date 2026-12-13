@@ -136,8 +136,8 @@ fn add_with_the_python_preset_gives_the_uv_gates() {
         classify_paths(&["services/api/uv.lock"], &config),
         DiffClass::Risky
     );
-    let diff = "diff --git a/src/pkg/test_x.py b/src/pkg/test_x.py\n--- a/src/pkg/test_x.py\n+++ b/src/pkg/test_x.py\n@@ -1,1 +1,2 @@\n+x = 1\n";
-    assert_eq!(added_test_files(diff, &config), ["src/pkg/test_x.py"]);
+    let added = [("src/pkg/test_x.py".to_string(), vec!["x = 1".to_string()])];
+    assert_eq!(added_test_files(&added, &config), ["src/pkg/test_x.py"]);
 }
 
 #[test]

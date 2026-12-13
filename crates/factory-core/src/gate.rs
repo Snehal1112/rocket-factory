@@ -9,9 +9,18 @@ const DEFAULT_TEST_PATHS: &[&str] = &[
     "**/__tests__/**",
     "**/*.test.ts",
     "**/*.test.tsx",
+    "**/*.test.js",
+    "**/*.test.jsx",
+    "**/*.test.mjs",
     "**/*.spec.ts",
+    "**/*.spec.tsx",
+    "**/*.spec.js",
+    "**/*.spec.jsx",
+    "**/*.spec.mjs",
     "**/*_test.rs",
     "**/*_test.go",
+    "**/*_test.ts",
+    "**/tests.rs",
 ];
 
 const DEFAULT_TEST_MARKERS: &[&str] = &[
@@ -21,6 +30,9 @@ const DEFAULT_TEST_MARKERS: &[&str] = &[
     "describe(",
     "it(",
     "test(",
+    "test.describe(",
+    "Deno.test(",
+    "QUnit.test(",
     "func Test",
 ];
 
@@ -95,55 +107,33 @@ pub fn gate_uncovered(
         .collect()
 }
 
-/// The files that hold an added test, in diff order, each once.
+/// The files that hold an added test, in input order. Each entry is a project path and its added lines.
 /// A file counts when it is a test path with an added line, or a code path with an added line that holds a marker.
+/// A doc path is a test path only when `code_paths` is set and matches it.
 /// An empty `test_paths` or `test_markers` means the built-in list.
-pub fn added_test_files(diff_text: &str, config: &Config) -> Vec<String> {
+pub fn added_test_files(added: &[(String, Vec<String>)], config: &Config) -> Vec<String> {
     let markers: Vec<&str> = if config.test_markers.is_empty() {
         DEFAULT_TEST_MARKERS.to_vec()
     } else {
         config.test_markers.iter().map(String::as_str).collect()
     };
-    let mut files: Vec<String> = Vec::new();
-    let mut path: Option<String> = None;
-    // Lines left in the current hunk on the old and the new side.
-    let (mut old_left, mut new_left) = (0usize, 0usize);
-    for line in diff_text.lines() {
-        if old_left > 0 || new_left > 0 {
-            match line.as_bytes().first() {
-                Some(b'+') => {
-                    new_left = new_left.saturating_sub(1);
-                    if let Some(p) = path.as_deref() {
-                        if !files.iter().any(|f| f == p)
-                            && is_test_line(p, &line[1..], &markers, config)
-                        {
-                            files.push(p.to_string());
-                        }
-                    }
-                }
-                Some(b'-') => old_left = old_left.saturating_sub(1),
-                Some(b'\\') => {}
-                _ => {
-                    old_left = old_left.saturating_sub(1);
-                    new_left = new_left.saturating_sub(1);
-                }
-            }
-        } else if line.starts_with("diff --git ") {
-            path = None;
-        } else if let Some(header) = line.strip_prefix("+++ ") {
-            path = header_path(header);
-        } else if let Some(range) = line.strip_prefix("@@ ") {
-            (old_left, new_left) = hunk_sizes(range);
-        }
-    }
-    files
+    added
+        .iter()
+        .filter(|(path, lines)| !lines.is_empty() && is_test_file(path, lines, &markers, config))
+        .map(|(path, _)| path.clone())
+        .collect()
 }
 
-/// True when an added line of `path` makes the file count as holding a test.
-fn is_test_line(path: &str, added: &str, markers: &[&str], config: &Config) -> bool {
-    (matches_any(&config.test_paths, DEFAULT_TEST_PATHS, path) && !is_doc_path(&normalize(path)))
-        || (!code_paths_of(&[path], config).is_empty()
-            && markers.iter().any(|m| holds_marker(added, m)))
+/// True when a file with these added lines counts as holding a test.
+fn is_test_file(path: &str, lines: &[String], markers: &[&str], config: &Config) -> bool {
+    let is_code = !code_paths_of(&[path], config).is_empty();
+    let doc_listed_as_code = !config.code_paths.is_empty() && is_code;
+    (matches_any(&config.test_paths, DEFAULT_TEST_PATHS, path)
+        && (!is_doc_path(&normalize(path)) || doc_listed_as_code))
+        || (is_code
+            && lines
+                .iter()
+                .any(|l| markers.iter().any(|m| holds_marker(l, m))))
 }
 
 /// True when `line` holds `marker`. A marker that starts with a word character must not follow one or a dot.
@@ -157,59 +147,6 @@ fn holds_marker(line: &str, marker: &str) -> bool {
                 .next_back()
                 .is_some_and(|c| word(c) || c == '.')
     })
-}
-
-/// The old and new line counts of a hunk header such as `-1,9 +1,9 @@`. A missing count means one line.
-fn hunk_sizes(range: &str) -> (usize, usize) {
-    let count = |sign: char| {
-        range
-            .split_whitespace()
-            .find_map(|part| part.strip_prefix(sign))
-            .map(|r| r.split_once(',').map_or(r, |(_, n)| n))
-            .and_then(|n| n.parse().ok())
-            .unwrap_or(0)
-    };
-    (count('-'), count('+'))
-}
-
-/// The path of a `+++ ` header, without the `b/` prefix and without git's quotes. None for `/dev/null`.
-fn header_path(header: &str) -> Option<String> {
-    let header = header.trim_end_matches('\t');
-    let path = match header.strip_prefix('"').and_then(|h| h.strip_suffix('"')) {
-        Some(quoted) => unquote(quoted),
-        None => header.to_string(),
-    };
-    (path != "/dev/null").then(|| path.strip_prefix("b/").unwrap_or(&path).to_string())
-}
-
-/// Undoes git's C-style quoting: an escaped quote, backslash, tab or newline, and three-digit octal bytes.
-fn unquote(quoted: &str) -> String {
-    let bytes = quoted.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] != b'\\' || i + 1 >= bytes.len() {
-            out.push(bytes[i]);
-            i += 1;
-            continue;
-        }
-        let octal = bytes
-            .get(i + 1..i + 4)
-            .and_then(|d| std::str::from_utf8(d).ok())
-            .and_then(|d| u8::from_str_radix(d, 8).ok());
-        if let Some(byte) = octal {
-            out.push(byte);
-            i += 4;
-            continue;
-        }
-        out.push(match bytes[i + 1] {
-            b't' => b'\t',
-            b'n' => b'\n',
-            other => other,
-        });
-        i += 2;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[cfg(test)]
@@ -318,18 +255,55 @@ mod tests {
         assert!(found("src/A.java", "#[test]", &c).is_empty());
     }
 
-    /// A diff of one file with one hunk. `body` holds whole lines with their prefix.
-    fn one_file(path: &str, body: &str) -> String {
-        let old = body.lines().filter(|l| !l.starts_with('+')).count();
-        let new = body.lines().filter(|l| !l.starts_with('-')).count();
-        format!(
-            "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1,{old} +1,{new} @@\n{body}"
-        )
-    }
-
     /// The files that hold an added test, for one added line in `path`.
     fn found(path: &str, line: &str, c: &Config) -> Vec<String> {
-        added_test_files(&one_file(path, &format!("+{line}\n")), c)
+        added_test_files(&[(path.to_string(), vec![line.to_string()])], c)
+    }
+
+    #[test]
+    fn a_dotted_test_call_from_the_list_counts() {
+        for line in [
+            "Deno.test(\"x\", () => {});",
+            "test.describe(\"x\", () => {});",
+            "QUnit.test('x', f);",
+        ] {
+            assert_eq!(found("src/a.ts", line, &cfg()), ["src/a.ts"], "{line}");
+        }
+    }
+
+    #[test]
+    fn a_regex_test_call_does_not_count() {
+        for line in ["regex.test(x);", "/a/.test(x);", "MyDeno.test(x);"] {
+            assert!(found("src/a.ts", line, &cfg()).is_empty(), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_doc_folder_listed_as_code_can_hold_tests() {
+        let mut c = cfg();
+        assert!(found(".claude/tests/h.py", "x", &c).is_empty());
+        c.code_paths = vec![".claude/**".into()];
+        assert_eq!(found(".claude/tests/h.py", "x", &c), [".claude/tests/h.py"]);
+        assert!(found("docs/tests/a.md", "x", &c).is_empty());
+    }
+
+    #[test]
+    fn the_default_test_paths_cover_javascript_and_tests_rs() {
+        for path in [
+            "web/a.test.js",
+            "web/a.test.jsx",
+            "web/a.test.mjs",
+            "web/a.spec.js",
+            "web/a.spec.jsx",
+            "web/a.spec.mjs",
+            "web/a.spec.tsx",
+            "main_test.ts",
+            "src/agent/tests.rs",
+        ] {
+            assert_eq!(found(path, "x", &cfg()), [path], "{path}");
+        }
+        assert!(found("src/contests.rs", "x", &cfg()).is_empty());
+        assert!(found("web/latest.js", "x", &cfg()).is_empty());
     }
 
     #[test]
@@ -352,8 +326,10 @@ mod tests {
             "a.test(x);",
             "my_it(x);",
         ] {
-            let diff = one_file("src/a.ts", &format!("+  {line}\n"));
-            assert!(added_test_files(&diff, &cfg()).is_empty(), "{line}");
+            assert!(
+                found("src/a.ts", &format!("  {line}"), &cfg()).is_empty(),
+                "{line}"
+            );
         }
         for line in [
             "it(\"works\", () => {});",
@@ -363,8 +339,11 @@ mod tests {
             "a #[test]",
             "func TestThing(t *testing.T) {",
         ] {
-            let diff = one_file("src/a.ts", &format!("+  {line}\n"));
-            assert_eq!(added_test_files(&diff, &cfg()), ["src/a.ts"], "{line}");
+            assert_eq!(
+                found("src/a.ts", &format!("  {line}"), &cfg()),
+                ["src/a.ts"],
+                "{line}"
+            );
         }
     }
 
@@ -380,10 +359,8 @@ mod tests {
 
     #[test]
     fn a_test_file_needs_an_added_line() {
-        let removed = one_file("a/tests/b.rs", "-let x = 1;\n");
-        assert!(added_test_files(&removed, &cfg()).is_empty());
-        let renamed = "diff --git a/a/x.rs b/a/tests/b.rs\nsimilarity index 100%\nrename from a/x.rs\nrename to a/tests/b.rs\n";
-        assert!(added_test_files(renamed, &cfg()).is_empty());
+        let none = [("a/tests/b.rs".to_string(), Vec::new())];
+        assert!(added_test_files(&none, &cfg()).is_empty());
     }
 
     #[test]
@@ -392,25 +369,6 @@ mod tests {
             found("a/tests/b.rs", "let x = 1;", &cfg()),
             ["a/tests/b.rs"]
         );
-    }
-
-    #[test]
-    fn removed_and_context_lines_never_count() {
-        let diff = one_file("src/a.rs", "-#[test]\n #[test]\n");
-        assert!(added_test_files(&diff, &cfg()).is_empty());
-    }
-
-    #[test]
-    fn content_that_looks_like_a_header_is_read() {
-        let diff = one_file("src/a.ts", "+++it(\"x\")\n");
-        assert_eq!(added_test_files(&diff, &cfg()), ["src/a.ts"]);
-    }
-
-    #[test]
-    fn quoted_and_spaced_paths_are_read() {
-        assert_eq!(found("src/a b.ts", "it(\"x\")", &cfg()), ["src/a b.ts"]);
-        let quoted = "diff --git \"a/src/\\303\\251.ts\" \"b/src/\\303\\251.ts\"\n--- \"a/src/\\303\\251.ts\"\n+++ \"b/src/\\303\\251.ts\"\n@@ -1,1 +1,1 @@\n+it(\"x\")\n";
-        assert_eq!(added_test_files(quoted, &cfg()), ["src/é.ts"]);
     }
 
     #[test]
@@ -423,20 +381,12 @@ mod tests {
 
     #[test]
     fn every_file_is_listed_once_in_order() {
-        let body = "+it(\"a\")\n+it(\"b\")\n";
-        let diff = format!(
-            "{}{}",
-            one_file("src/b.ts", body),
-            one_file("src/a.ts", body)
-        );
-        assert_eq!(added_test_files(&diff, &cfg()), ["src/b.ts", "src/a.ts"]);
-    }
-
-    #[test]
-    fn a_hunk_without_a_count_still_ends() {
-        let second = "diff --git a/src/b.ts b/src/b.ts\n--- a/src/b.ts\n+++ b/src/b.ts\n@@ -1 +1 @@\n-a\n+it(\"x\")\n";
-        let diff = format!("{}{second}", one_file("src/a.rs", "+let x = 1;\n"));
-        assert_eq!(added_test_files(&diff, &cfg()), ["src/b.ts"]);
+        let lines = vec!["it(\"a\")".to_string(), "it(\"b\")".to_string()];
+        let added = [
+            ("src/b.ts".to_string(), lines.clone()),
+            ("src/a.ts".to_string(), lines),
+        ];
+        assert_eq!(added_test_files(&added, &cfg()), ["src/b.ts", "src/a.ts"]);
     }
 
     fn rule(glob: &str) -> CheckRule {
