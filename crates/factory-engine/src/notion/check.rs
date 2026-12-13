@@ -8,8 +8,8 @@ use factory_core::config::Config;
 use super::{is_trusted, setup_problems, NotionClient, NotionSource};
 use crate::ports::one_line;
 
-/// The most characters of a card title in the report.
-const TITLE_LIMIT: usize = 80;
+/// The most characters of a card title or a user name in the report.
+const TEXT_LIMIT: usize = 80;
 
 /// The lines to print. `ok` is false when a line names a problem.
 pub struct CheckReport {
@@ -32,11 +32,9 @@ pub fn missing_settings(cfg: &Config) -> Option<CheckReport> {
 }
 
 /// Checks the database against the settings and lists the ready cards. It needs no trusted id,
-/// because this is how a user finds them.
+/// because this is how a user finds them. The caller first makes sure that `missing_settings`
+/// reports nothing.
 pub fn check_setup(cfg: &Config, client: &NotionClient) -> CheckReport {
-    if let Some(report) = missing_settings(cfg) {
-        return report;
-    }
     match ready_lines(cfg, client) {
         Ok(lines) => CheckReport { lines, ok: true },
         Err(problems) => problem_report(problems),
@@ -72,30 +70,46 @@ fn ready_lines(cfg: &Config, client: &NotionClient) -> Result<Vec<String>, Vec<S
     for card in &cards {
         let id = card.last_edited_by.as_str();
         let editor = editors.entry(id).or_insert_with(|| editor(client, id));
-        let title: String = clean(&card.title).chars().take(TITLE_LIMIT).collect();
+        let title = clean(&card.title);
         let verdict = if is_trusted(id, cfg) {
             "would be taken"
         } else {
             "last editor is not trusted"
         };
-        lines.push(format!("- {title}: last edited by {editor}, {verdict}"));
+        lines.push(format!("- \"{title}\": last edited by {editor}, {verdict}"));
     }
     Ok(lines)
 }
 
-/// `name (id)`, or the id alone when Notion gives this token no name.
+/// `"name" (id)`, or the id alone when Notion gives this token no name.
 fn editor(client: &NotionClient, id: &str) -> String {
     let name = client.user_name(id).ok().flatten();
     match name
         .map(|name| clean(&name))
         .filter(|name| !name.is_empty())
     {
-        Some(name) => format!("{name} ({id})"),
+        Some(name) => format!("\"{name}\" ({id})"),
         None => id.to_string(),
     }
 }
 
-/// Text from Notion as one line with no control characters, so it cannot change a terminal.
+/// Text from Notion as one short line that cannot change a terminal or imitate the report. It has
+/// no control or hidden format characters and no double quote, so it cannot close its quotes.
 fn clean(text: &str) -> String {
-    one_line(&text.replace(char::is_control, " "))
+    let shown = text
+        .replace(|c: char| c.is_control() || is_hidden_format(c), " ")
+        .replace('"', "'");
+    one_line(&shown).chars().take(TEXT_LIMIT).collect()
+}
+
+/// The characters with no width of their own that reorder, join or break the text around them.
+fn is_hidden_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{feff}'
+    )
 }

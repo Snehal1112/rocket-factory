@@ -87,23 +87,33 @@ It only reads. No card, board or file changes. You should see something like thi
 ```
 setup: ok
 ready cards for rocket: 1
-- Fix the typo in the README: last edited by Your Name (6794760a-1f15-45cd-9c65-0dfe42f5135a), last editor is not trusted
+- "Fix the typo in the README": last edited by "Your Name" (6794760a1f1545cd9c650dfe42f5135a), last editor is not trusted
 ```
 
-A line that starts with `problem:` names what to fix: a missing setting, property or option. A token that Notion refuses is reported the same way. If Notion gives no name for a user, only the id is printed.
+When something needs fixing, the command exits non-zero and prints one `problem:` line for each thing instead. The first line carries the `factory:` prefix of every error:
 
-Copy your id into `notion_trusted`, add the ids of other people you trust, and set `intake = true`. Run `--check` again. Your card should now end with `would be taken`.
+```
+factory: problem: property "Status" has no option "Building"
+problem: property "Status" has no option "Done"
+```
+
+A problem can be a setting, the token file, a token that Notion refuses, a property or an option. If Notion gives no name for a user, only the id is printed.
+
+Copy your id into `notion_trusted` and add the ids of other people you trust. Leave `intake = false` for now. Run `--check` again. Your card should now end with `would be taken`.
 
 Intake needs `agent_cli = "claude"`, which is the default. It does not run under Codex.
 
 ## 7. Test with one small card
 
+Do the first three steps while `intake = false`, so that nothing takes a card before the trust check is proven.
+
 1. Keep your small card at `Ready`.
 2. Make a second ready card for the same app. Then ask a person who is not in `notion_trusted` to edit its text.
-3. Run `factory --project <name> intake --check`. It must show that person as the last editor of the second card, with `last editor is not trusted`. If it shows you instead, set `intake = false` and do not use the queue: the trust check does not protect this database.
-4. Run `factory --project <name> intake --dry-run`. It prints `would pick card <12 hex>: ...` for your card and changes nothing.
-5. Run `factory --project <name> intake --once`. Watch the card go to `Building`, then `Done` or `Needs attention`.
-6. When that works, run `factoryd run` to have cards built on a timer.
+3. Run `factory --project <name> intake --check`. It must show that person as the last editor of the second card, with `last editor is not trusted`. If it shows you instead, leave `intake = false` and do not use the queue: the trust check does not protect this database.
+4. Set `intake = true`.
+5. Run `factory --project <name> intake --dry-run`. It prints `would pick card <12 hex>: ...` for your card and changes nothing.
+6. Run `factory --project <name> intake --once`. Watch the card go to `Building`, then `Done` or `Needs attention`.
+7. When that works, run `factoryd run` to have cards built on a timer.
 
 ## 8. What happens between Ready and Done
 

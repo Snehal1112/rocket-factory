@@ -261,8 +261,8 @@ fn intake_check_lists_ready_cards_and_editors() {
         out,
         format!(
             "setup: ok\nready cards for rocket: 2\n\
-             - Add a button: last edited by Alice ({EDITOR}), would be taken\n\
-             - Export to CSV: last edited by Bob ({STRANGER}), last editor is not trusted"
+             - \"Add a button\": last edited by \"Alice\" ({EDITOR}), would be taken\n\
+             - \"Export to CSV\": last edited by \"Bob\" ({STRANGER}), last editor is not trusted"
         )
     );
     assert!(server.seen().iter().all(is_read), "{:?}", server.seen());
@@ -280,7 +280,7 @@ fn intake_check_looks_up_each_editor_once() {
     ]);
     let fx = notion_fixture(&server, "");
     let out = fx.run(&["intake", "--check"]).expect("check");
-    assert_eq!(out.matches("by Alice (").count(), 2, "{out}");
+    assert_eq!(out.matches("by \"Alice\" (").count(), 2, "{out}");
     assert_eq!(server.seen().len(), 3, "{:?}", server.seen());
 }
 
@@ -289,7 +289,7 @@ fn intake_check_works_with_no_trusted_ids() {
     let server = one_card("Add a button", named("Alice"));
     let fx = notion_fixture(&server, "intake = false\nnotion_trusted");
     let out = fx.run(&["intake", "--check"]).expect("check");
-    let line = format!("by Alice ({EDITOR}), last editor is not trusted");
+    let line = format!("by \"Alice\" ({EDITOR}), last editor is not trusted");
     assert!(out.ends_with(&line), "{out}");
 }
 
@@ -309,6 +309,68 @@ fn intake_check_names_a_missing_token_file() {
         check_error(&fx),
         "problem: notion_token_file is not set\nproblem: notion_data_source is not set"
     );
+}
+
+/// The check's error for the fixture's settings with `extra`, after asserting it sent no request.
+fn rejected_settings(extra: &str) -> String {
+    let server = FakeNotion::start(Vec::new());
+    let fx = notion_fixture(&server, extra);
+    let err = check_error(&fx);
+    assert!(server.seen().is_empty(), "{:?}", server.seen());
+    err
+}
+
+#[test]
+fn intake_check_names_an_empty_trusted_list_with_intake_on() {
+    let err = rejected_settings("notion_trusted");
+    assert!(err.starts_with("problem: "), "{err}");
+    assert!(err.contains("notion_trusted"), "{err}");
+}
+
+#[test]
+fn intake_check_names_an_invalid_id() {
+    let err = rejected_settings("notion_data_source = \"nope\"");
+    assert!(err.starts_with("problem: "), "{err}");
+    assert!(
+        err.contains("notion_data_source must be a Notion id"),
+        "{err}"
+    );
+}
+
+#[test]
+fn intake_check_names_why_a_registered_project_is_blocked() {
+    let (mut fx, _, _) = fixture(true, "/nonexistent/notion.key");
+    fx.ctx.config = Some(factory_core::Config::fail_closed());
+    fx.ctx.blocked = Some("project.toml does not parse".to_string());
+    assert_eq!(check_error(&fx), "problem: project.toml does not parse");
+}
+
+#[test]
+fn intake_check_reports_an_absent_token_file_as_a_problem() {
+    let (fx, _, _) = fixture(false, "/nonexistent/notion.key");
+    let err = check_error(&fx);
+    assert!(
+        err.starts_with("problem: cannot read notion_token_file /nonexistent/notion.key"),
+        "{err}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn intake_check_reports_a_token_file_others_can_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let (fx, _, _) = fixture(false, "/nonexistent/notion.key");
+    let key = fx.root.join("notion.key");
+    std::fs::write(&key, "ntn_secret\n").expect("key");
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).expect("mode");
+    write_config(
+        &fx,
+        &format!("intake = false\nnotion_token_file = \"{}\"", key.display()),
+    );
+    let err = check_error(&fx);
+    assert!(err.starts_with("problem: notion_token_file "), "{err}");
+    assert!(err.ends_with("run chmod 600 on it"), "{err}");
+    assert!(!err.contains("ntn_secret"), "{err}");
 }
 
 #[test]
@@ -367,7 +429,7 @@ fn an_unreadable_user_name_prints_the_id() {
     let server = one_card("Add a button", refused);
     let fx = notion_fixture(&server, "");
     let out = fx.run(&["intake", "--check"]).expect("check");
-    let line = format!("- Add a button: last edited by {EDITOR}, would be taken");
+    let line = format!("- \"Add a button\": last edited by {EDITOR}, would be taken");
     assert!(out.ends_with(&line), "{out}");
 }
 
@@ -377,17 +439,45 @@ fn a_card_title_is_printed_without_control_characters() {
     let server = one_card("Red\u{1b}[31m\nline", named("\u{7}\n"));
     let fx = notion_fixture(&server, "");
     let out = fx.run(&["intake", "--check"]).expect("check");
-    let line = format!("- Red [31m line: last edited by {EDITOR}, would be taken");
+    let line = format!("- \"Red [31m line\": last edited by {EDITOR}, would be taken");
     assert!(out.ends_with(&line), "{out}");
 }
 
 #[test]
-fn intake_check_cuts_a_long_title() {
-    let server = one_card(&"é".repeat(90), named("Alice"));
+fn a_card_title_is_printed_without_hidden_format_characters() {
+    // Bidirectional and zero width characters can reorder or hide what the line shows.
+    let title = "one\u{202e}two\u{2066}three\u{200b}four\u{feff}five\u{2028}six";
+    let server = one_card(title, named("Al\u{202d}ice"));
     let fx = notion_fixture(&server, "");
     let out = fx.run(&["intake", "--check"]).expect("check");
-    let title = format!("- {}: last edited", "é".repeat(80));
-    assert!(out.contains(&title), "{out}");
+    let line = format!(
+        "- \"one two three four five six\": last edited by \"Al ice\" ({EDITOR}), would be taken"
+    );
+    assert!(out.ends_with(&line), "{out}");
+}
+
+#[test]
+fn a_title_or_name_cannot_close_its_quotes() {
+    let server = one_card("x\": last edited by \"y", named("z\" (0), would be taken"));
+    let fx = notion_fixture(&server, "");
+    let out = fx.run(&["intake", "--check"]).expect("check");
+    let line = format!(
+        "- \"x': last edited by 'y\": last edited by \"z' (0), would be taken\" ({EDITOR}), would be taken"
+    );
+    assert!(out.ends_with(&line), "{out}");
+}
+
+#[test]
+fn intake_check_cuts_a_long_title_and_name() {
+    let server = one_card(&"é".repeat(90), named(&"ü".repeat(90)));
+    let fx = notion_fixture(&server, "");
+    let out = fx.run(&["intake", "--check"]).expect("check");
+    let line = format!(
+        "- \"{}\": last edited by \"{}\" ({EDITOR}), would be taken",
+        "é".repeat(80),
+        "ü".repeat(80)
+    );
+    assert!(out.ends_with(&line), "{out}");
 }
 
 #[test]
