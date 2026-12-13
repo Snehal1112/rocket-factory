@@ -2,7 +2,7 @@ mod common;
 
 use common::{scripted, Effect, Fixture, ScriptedRunner};
 use factory_core::gate_record::{read, GateKey, GateResult, GATES_FILE};
-use factory_core::{ParkKind, ParkRecord};
+use factory_core::{CheckRule, ParkKind, ParkRecord};
 use factory_engine::{park_with_parts, StageOutcome};
 
 /// A builder that writes each file with the given body and leaves it uncommitted.
@@ -463,6 +463,85 @@ fn uncovered_code_writes_no_tests_note() {
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert_eq!(lines[0].result, GateResult::Note);
     assert!(lines[0].detail.contains("a.txt"), "{:?}", lines[0]);
+}
+
+/// A fixture with two changed crates and one rule per gate command list.
+fn two_crates(format: &[&str], lint: &[&str], lint_glob: &str) -> Fixture {
+    let mut fx = Fixture::new();
+    fx.config.gate_record = true;
+    let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    fx.config.checks = vec![
+        CheckRule {
+            paths: vec!["crates/*/**".into()],
+            commands: vec!["true".into()],
+            format: own(format),
+            ..CheckRule::default()
+        },
+        CheckRule {
+            paths: vec![lint_glob.into()],
+            lint: own(lint),
+            ..CheckRule::default()
+        },
+    ];
+    fx
+}
+
+/// Builds the two crate files and runs the checks stage.
+fn run_two_crates(fx: &Fixture) -> StageOutcome {
+    let effect: Effect = Box::new(|spec| {
+        for name in ["crates/a/src/lib.rs", "crates/b/src/lib.rs"] {
+            let path = spec.cwd.join(name);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, "x\n").expect("write file");
+        }
+        "done".to_string()
+    });
+    let runner: ScriptedRunner = scripted(vec![effect]);
+    fx.engine(&runner).build_stage().expect("build");
+    fx.engine(&runner).checks_stage().expect("checks")
+}
+
+#[test]
+fn a_partly_linted_change_gives_a_note() {
+    let fx = two_crates(&[], &["echo lint"], "crates/a/**");
+    let out = run_two_crates(&fx);
+    assert!(!matches!(out, StageOutcome::NeedsHuman(_)), "{out:?}");
+    let lint = lines_of(&fx, GateKey::Lint);
+    assert_eq!(lint.len(), 1, "{lint:?}");
+    assert_eq!(lint[0].result, GateResult::Note);
+    assert!(
+        lint[0]
+            .detail
+            .ends_with("; not covered: crates/b/src/lib.rs"),
+        "{:?}",
+        lint[0]
+    );
+    let job = fx.job();
+    assert_eq!(
+        job.reviews.get("lint"),
+        Some(&factory_core::ReviewState::Pass)
+    );
+}
+
+#[test]
+fn full_coverage_stays_pass_and_no_command_stays_skipped() {
+    let fx = two_crates(&["echo fmt"], &[], "crates/a/**");
+    run_two_crates(&fx);
+    let format = lines_of(&fx, GateKey::Format);
+    assert_eq!(format[0].result, GateResult::Pass);
+    assert_eq!(format[0].detail, "echo fmt");
+    let lint = lines_of(&fx, GateKey::Lint);
+    assert_eq!(lint[0].result, GateResult::Skipped);
+    assert_eq!(lint[0].detail, "no lint command");
+}
+
+#[test]
+fn a_failed_lint_stays_fail_when_paths_are_uncovered() {
+    let fx = two_crates(&[], &["false"], "crates/a/**");
+    run_two_crates(&fx);
+    let lint = lines_of(&fx, GateKey::Lint);
+    assert_eq!(lint[0].result, GateResult::Fail);
+    assert!(!lint[0].detail.contains("not covered"), "{:?}", lint[0]);
 }
 
 #[test]
@@ -1074,5 +1153,161 @@ fn checks_failing_after_a_requested_sync_write_checks_fail() {
             .iter()
             .any(|l| l.gate == GateKey::Review && l.result == GateResult::Fail),
         "{lines:?}"
+    );
+}
+
+/// Runs the build and the checks for a builder that writes `files`, then returns the no-tests line.
+fn no_tests_line(files: Vec<(&'static str, &'static str)>) -> factory_core::gate_record::GateLine {
+    let fx = recording_fixture(true);
+    let runner = scripted(vec![write_effect(files)]);
+    fx.engine(&runner).build_stage().expect("build");
+    let out = fx.engine(&runner).checks_stage().expect("checks");
+    assert!(matches!(out, StageOutcome::Advanced(_)), "{out:?}");
+    let mut lines = lines_of(&fx, GateKey::NoTests);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    lines.remove(0)
+}
+
+#[test]
+fn a_commit_call_is_not_a_test_marker() {
+    let mut fx = Fixture::new();
+    fx.config.gate_record = true;
+    fx.config.require_tests = false;
+    let effect: Effect = Box::new(|spec| {
+        std::fs::create_dir_all(spec.cwd.join("src")).expect("mkdir");
+        std::fs::write(spec.cwd.join("src/a.rs"), "commit(x);\n").expect("write file");
+        "done".to_string()
+    });
+    let runner: ScriptedRunner = scripted(vec![effect]);
+    fx.engine(&runner).build_stage().expect("build");
+    fx.engine(&runner).checks_stage().expect("checks");
+    let lines = lines_of(&fx, GateKey::NoTests);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0].result, GateResult::Note);
+    assert!(lines[0].detail.contains("src/a.rs"), "{:?}", lines[0]);
+}
+
+#[test]
+fn the_no_tests_gate_names_what_it_found() {
+    let one = no_tests_line(vec![("a.txt", "x\n"), ("a_test.rs", "x\n")]);
+    assert_eq!(one.result, GateResult::Pass);
+    assert_eq!(one.detail, "test added in a_test.rs");
+    let two = no_tests_line(vec![
+        ("a.txt", "x\n"),
+        ("a_test.rs", "x\n"),
+        ("b_test.rs", "x\n"),
+    ]);
+    assert_eq!(two.result, GateResult::Pass);
+    assert_eq!(two.detail, "test added in a_test.rs, +1 more");
+    let docs = no_tests_line(vec![("README.md", "x\n")]);
+    assert_eq!(docs.result, GateResult::Pass);
+    assert_eq!(docs.detail, "no code changed");
+}
+
+/// The detail of the only line of a gate.
+fn only_detail(fx: &Fixture, gate: GateKey) -> String {
+    let lines = lines_of(fx, gate);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    lines[0].detail.clone()
+}
+
+fn builder_details(fx: &Fixture) -> Vec<String> {
+    lines_of(fx, GateKey::Builder)
+        .into_iter()
+        .map(|l| l.detail)
+        .collect()
+}
+
+#[test]
+fn a_fix_round_names_itself() {
+    let mut fx = with_rule(recording_fixture(true), &["test -f ok.txt"], &[]);
+    fx.config.require_tests = false;
+    let runner: ScriptedRunner = scripted(vec![
+        write_effect(vec![("a.txt", "x\n")]),
+        write_effect(vec![("ok.txt", "ok\n")]),
+    ]);
+    fx.engine(&runner).build_stage().expect("build 1");
+    fx.engine(&runner).checks_stage().expect("checks 1");
+    fx.engine(&runner).build_stage().expect("build 2");
+    assert_eq!(builder_details(&fx), ["whole plan", "fix round 2"]);
+}
+
+#[test]
+fn a_resumed_first_round_is_not_a_fix_round() {
+    let fx = recording_fixture(true);
+    std::fs::write(
+        &fx.plan_file,
+        "# P\n\n### Task 1: a\n\nx\n\n### Task 2: b\n\ny\n\n### Task 3: c\n\nz\n",
+    )
+    .expect("plan");
+    let runner: ScriptedRunner = scripted(vec![
+        write_effect(vec![("a.txt", "x\n")]),
+        write_effect(vec![("b.txt", "x\n")]),
+        write_effect(vec![("c.txt", "x\n")]),
+    ]);
+    for n in 1..=3 {
+        fx.engine(&runner)
+            .build_stage()
+            .unwrap_or_else(|e| panic!("build {n}: {e:?}"));
+    }
+    // Only the last task writes the line, as the builder finishes the plan.
+    assert_eq!(builder_details(&fx), ["task 3 of 3"]);
+}
+
+/// Builds one file, with `spec.md` in the job folder only when asked for.
+fn guard_detail(with_spec: bool) -> String {
+    let fx = recording_fixture(true);
+    std::fs::write(fx.job_dir.join("progress.md"), "# ledger\n").expect("ledger");
+    if with_spec {
+        std::fs::write(fx.job_dir.join("spec.md"), "# spec\n").expect("spec");
+    }
+    let runner: ScriptedRunner = scripted(vec![write_effect(vec![("a.txt", "x\n")])]);
+    fx.engine(&runner).build_stage().expect("build");
+    only_detail(&fx, GateKey::BuilderGuard)
+}
+
+#[test]
+fn the_builder_guard_counts_the_files_that_exist() {
+    assert_eq!(guard_detail(true), "3 guarded files unchanged");
+    assert_eq!(guard_detail(false), "2 guarded files unchanged");
+}
+
+/// The detail of the machine line when the disk has 9000 MiB free and the setting is `limit`.
+fn machine_detail(limit: u64) -> String {
+    let mut fx = recording_fixture(true);
+    fx.config.min_free_disk_mb = limit;
+    let runner: ScriptedRunner = scripted(vec![write_effect(vec![("a.txt", "x\n")])]);
+    let wait = factory_engine::MachineWait {
+        free_mb: std::sync::Arc::new(|_| Some(9000)),
+        ..factory_engine::MachineWait::default()
+    };
+    fx.engine(&runner)
+        .with_machine_wait(wait)
+        .build_stage()
+        .expect("build");
+    only_detail(&fx, GateKey::Machine)
+}
+
+#[test]
+fn the_machine_gate_shows_the_limit() {
+    assert_eq!(machine_detail(2048), "free 9000 MiB, limit 2048 MiB");
+    assert_eq!(machine_detail(0), "");
+}
+
+#[test]
+fn a_reused_final_gate_names_the_head() {
+    let mut fx = with_rule(recording_fixture(true), &["true"], &[]);
+    fx.config.require_tests = false;
+    let runner: ScriptedRunner = scripted(vec![write_effect(vec![("a.txt", "x\n")])]);
+    fx.engine(&runner).build_stage().expect("build");
+    fx.engine(&runner).checks_stage().expect("checks");
+    let approver = scripted(vec![Box::new(|_| "ok\nVERDICT: APPROVE".to_string())]);
+    let e = fx.engine(&approver);
+    let out = e.review_stage().expect("review");
+    e.apply_decision(&out).expect("apply");
+    let head = fx.job().head.expect("head");
+    assert_eq!(
+        only_detail(&fx, GateKey::FinalGate),
+        format!("reused the checks run on {}", &head[..7])
     );
 }

@@ -4,10 +4,10 @@ use factory_checks::{
     append_notes, plan_checks_in, run_checks, write_checks_md, CheckPlan, ChecksReport, Workspace,
 };
 use factory_core::{
-    code_paths_of,
+    added_test_files, code_paths_of,
     gate_record::{GateKey, GateResult},
-    has_test_marker, has_test_path, uncovered_paths, write_atomic, ChecksPass, Config, ParkKind,
-    ParkPart, ReviewState, Stage,
+    gate_uncovered, uncovered_paths, write_atomic, ChecksPass, Config, ParkKind, ParkPart,
+    ReviewState, Stage,
 };
 
 use crate::decide::fix_rounds_used;
@@ -59,13 +59,23 @@ pub(crate) fn capped_list(names: &[String]) -> String {
     text
 }
 
-/// True when the diff has a code path and neither a test path nor an added test marker.
-/// `diff_text` is None when the diff file could not be read, which counts as no marker.
+/// The files with an added test. `diff_text` is None when the diff file could not be read, which finds none.
+fn test_files_of(diff_text: Option<&str>, config: &Config) -> Vec<String> {
+    diff_text.map_or_else(Vec::new, |t| added_test_files(t, config))
+}
+
+/// True when the diff has a code path and no added test.
 pub(crate) fn no_tests_added(paths: &[String], diff_text: Option<&str>, config: &Config) -> bool {
-    if code_paths_of(paths, config).is_empty() || has_test_path(paths, config) {
-        return false;
+    !code_paths_of(paths, config).is_empty() && test_files_of(diff_text, config).is_empty()
+}
+
+/// The pass detail of the no-tests gate: the first test file and a count of the rest, else no code changed.
+fn test_added_detail(tests: &[String]) -> String {
+    match tests {
+        [] => "no code changed".to_string(),
+        [one] => format!("test added in {one}"),
+        [first, rest @ ..] => format!("test added in {first}, +{} more", rest.len()),
     }
-    !diff_text.is_some_and(|t| has_test_marker(t, config))
 }
 use crate::ports::{git_err, io_err, now};
 use crate::setup::setup_skipped_gates;
@@ -199,17 +209,25 @@ impl Engine<'_> {
                 lines.push((key, GateResult::Skipped, format!("no {name} command")));
                 continue;
             }
-            let result = if results.iter().all(|r| r.passed) {
-                GateResult::Pass
-            } else {
-                GateResult::Fail
-            };
             // Commands go through `redact_command`, as in the log.
             let commands: Vec<String> = results
                 .iter()
                 .map(|r| factory_telemetry::redact_command(&r.command))
                 .collect();
-            lines.push((key, result, commands.join(", ")));
+            let mut detail = commands.join(", ");
+            let result = if !results.iter().all(|r| r.passed) {
+                GateResult::Fail
+            } else {
+                let uncovered =
+                    gate_uncovered(&plan.changed, plan.gate_paths.get(name), &self.config);
+                if uncovered.is_empty() {
+                    GateResult::Pass
+                } else {
+                    detail.push_str(&format!("; not covered: {}", capped_list(&uncovered)));
+                    GateResult::Note
+                }
+            };
+            lines.push((key, result, detail));
         }
         let total = report.results.len();
         let passed = report.results.iter().filter(|r| r.passed).count();
@@ -487,20 +505,20 @@ impl Engine<'_> {
                     .diff_to_files(&base, &head, &self.job_dir)
                     .map_err(git_err)?;
                 let text = std::fs::read_to_string(&whole.diff).ok();
-                if no_tests_added(&paths, text.as_deref(), &self.config) {
+                let tests = test_files_of(text.as_deref(), &self.config);
+                let code = code_paths_of(&paths, &self.config);
+                if tests.is_empty() && !code.is_empty() {
                     if self.config.require_tests {
-                        let code = code_paths_of(&paths, &self.config);
                         let reason = format!("no test was added in {}", code_path_list(&code));
                         return self.park_gate(ParkKind::NoTests, reason, &paths);
                     }
                     self.ruling(NO_TESTS_NOTE)?;
-                    let code = code_paths_of(&paths, &self.config);
                     self.gate(GateKey::NoTests, GateResult::Note, &code_path_list(&code));
                 } else {
                     self.gate(
                         GateKey::NoTests,
                         GateResult::Pass,
-                        "a test was added or no code changed",
+                        &test_added_detail(&tests),
                     );
                 }
             }
@@ -620,11 +638,24 @@ mod gate_tests {
         assert!(no_checks_reason(&[], &[], &Config::default()).is_none());
     }
 
+    /// A diff with one added line per file, in the order given.
+    fn diff_of(files: &[(&str, &str)]) -> String {
+        files
+            .iter()
+            .map(|(path, line)| {
+                format!(
+                    "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1,1 +1,2 @@\n+{line}\n"
+                )
+            })
+            .collect()
+    }
+
     #[test]
     fn no_tests_added_is_true_for_a_code_diff_with_neither_path_nor_marker() {
+        let diff = diff_of(&[("src/a.rs", "fn a() {}")]);
         assert!(no_tests_added(
             &paths(&["src/a.rs"]),
-            Some("+fn a() {}\n"),
+            Some(&diff),
             &Config::default()
         ));
     }
@@ -632,32 +663,55 @@ mod gate_tests {
     #[test]
     fn a_test_path_or_a_marker_or_docs_only_is_not_flagged() {
         let c = Config::default();
+        let with_path = diff_of(&[("src/a.rs", "x"), ("tests/a.rs", "x")]);
         assert!(!no_tests_added(
             &paths(&["src/a.rs", "tests/a.rs"]),
-            Some("+x\n"),
+            Some(&with_path),
             &c
         ));
+        let with_marker = diff_of(&[("src/a.rs", "#[cfg(test)]")]);
         assert!(!no_tests_added(
             &paths(&["src/a.rs"]),
-            Some("+#[cfg(test)]\n"),
+            Some(&with_marker),
             &c
         ));
-        assert!(!no_tests_added(&paths(&["docs/a.md"]), Some("+x\n"), &c));
-        assert!(!no_tests_added(&[], Some("+x\n"), &c));
+        let docs = diff_of(&[("docs/a.md", "x")]);
+        assert!(!no_tests_added(&paths(&["docs/a.md"]), Some(&docs), &c));
+        assert!(!no_tests_added(&[], Some(&docs), &c));
     }
 
     #[test]
-    fn an_unreadable_diff_counts_as_no_marker() {
+    fn a_test_path_without_an_added_line_is_not_a_test() {
+        let diff = diff_of(&[("src/a.rs", "x")]);
         assert!(no_tests_added(
-            &paths(&["src/a.rs"]),
-            None,
+            &paths(&["src/a.rs", "tests/a.rs"]),
+            Some(&diff),
             &Config::default()
         ));
-        assert!(!no_tests_added(
+    }
+
+    #[test]
+    fn an_unreadable_diff_counts_as_no_test() {
+        let c = Config::default();
+        assert!(no_tests_added(&paths(&["src/a.rs"]), None, &c));
+        assert!(no_tests_added(
             &paths(&["tests/a.rs", "src/a.rs"]),
             None,
-            &Config::default()
+            &c
         ));
+    }
+
+    #[test]
+    fn the_pass_detail_names_the_first_test_file() {
+        assert_eq!(test_added_detail(&[]), "no code changed");
+        assert_eq!(
+            test_added_detail(&paths(&["tests/a.rs"])),
+            "test added in tests/a.rs"
+        );
+        assert_eq!(
+            test_added_detail(&paths(&["tests/a.rs", "tests/b.rs", "src/c.ts"])),
+            "test added in tests/a.rs, +2 more"
+        );
     }
 
     #[test]

@@ -1016,19 +1016,20 @@ impl Engine<'_> {
             crate::ports::set_stage_logged(j, Stage::Review, None, false, now())
         })?;
         self.ruling(&format!("head of round {} is {head}", job.round))?;
-        self.gate(
-            GateKey::DiffCap,
-            GateResult::Pass,
-            &format!("{} / {cap} lines", info.changed_lines()),
-        );
+        let (result, detail) = cap_gate(info.changed_lines(), cap);
+        self.gate(GateKey::DiffCap, result, &detail);
         Ok(StageOutcome::Advanced(Stage::Review))
     }
 
-    /// "task k of n" for a per-task job, else "whole plan".
+    /// "fix round n" after the first round, else "task k of n" for a per-task job, else "whole plan".
     fn task_detail(&self) -> String {
         let tasks = parse_tasks(&std::fs::read_to_string(&self.plan_file).unwrap_or_default());
-        let done = self.job().map_or(0, |j| j.task_index as usize);
-        if tasks.is_empty() || done == 0 {
+        let job = self.job().ok();
+        let round = job.as_ref().map_or(1, |j| j.round);
+        let done = job.map_or(0, |j| j.task_index as usize);
+        if round > 1 {
+            format!("fix round {round}")
+        } else if tasks.is_empty() || done == 0 {
             "whole plan".to_string()
         } else {
             format!("task {} of {}", done.min(tasks.len()), tasks.len())
@@ -1043,6 +1044,35 @@ impl Engine<'_> {
     }
 }
 
+/// The `diff-cap` line: a note from 80% of the cap, else a pass.
+fn cap_gate(changed: usize, cap: usize) -> (GateResult, String) {
+    let detail = format!("{changed} / {cap} lines");
+    if cap > 0 && changed * 5 >= cap * 4 {
+        (GateResult::Note, format!("{detail}, close to the cap"))
+    } else {
+        (GateResult::Pass, detail)
+    }
+}
+
 pub fn build_stage(e: &Engine) -> Result<StageOutcome, EngineError> {
     e.build_stage()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cap_gate_notes_a_diff_close_to_the_cap() {
+        assert_eq!(
+            cap_gate(3199, 4000),
+            (GateResult::Pass, "3199 / 4000 lines".to_string())
+        );
+        for changed in [3200, 4000] {
+            let (result, detail) = cap_gate(changed, 4000);
+            assert_eq!(result, GateResult::Note);
+            assert!(detail.ends_with(", close to the cap"), "{detail}");
+        }
+        assert_eq!(cap_gate(0, 0).0, GateResult::Pass);
+    }
 }

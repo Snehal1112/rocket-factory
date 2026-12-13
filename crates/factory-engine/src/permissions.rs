@@ -64,6 +64,7 @@ impl Engine<'_> {
             .iter()
             .map(|name| std::fs::read(self.job_dir.join(name)).ok())
             .collect();
+        let guarded = before.iter().flatten().count();
         let earlier = self.job().ok();
         let earlier_session = earlier.as_ref().and_then(|j| j.session_id.clone());
         let earlier_model = earlier.and_then(|j| j.builder_session_model);
@@ -85,7 +86,11 @@ impl Engine<'_> {
         let run = run?;
         match first_changed {
             None => {
-                self.gate(GateKey::BuilderGuard, GateResult::Pass, "");
+                self.gate(
+                    GateKey::BuilderGuard,
+                    GateResult::Pass,
+                    &format!("{guarded} guarded files unchanged"),
+                );
                 Ok(Ok(run))
             }
             Some(name) => {

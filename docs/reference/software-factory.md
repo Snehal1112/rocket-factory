@@ -242,10 +242,21 @@ The builder runs only per-crate cargo commands (`cargo check -j4 -p <crate>`), n
 
 A `[[checks]]` rule can also list `format` and `lint` commands, planned after `commands` with the same templating. After each checks run, the job gets a `format` and a `lint` entry in its reviews: `pass` when every command of that gate passed, else `changes`. A gate with no command has no entry, and a new round clears both. `factory status` shows them next to the reviewers, for example `code:pass format:pass lint:pass security:pass`. A failed gate command is a failed check as before.
 
+In the gate record the `format` and `lint` lines also say what the gate left out. A code path is not covered by a gate when no command of that gate was planned for it. Doc files and `unchecked_paths` never count.
+
+| Commands of the gate | Uncovered paths | Gate line |
+|---|---|---|
+| none | any | `skipped`, `no <gate> command` |
+| all passed | none | `pass`, the commands |
+| all passed | some | `note`, `<commands>; not covered: a, b (+N more)` |
+| one failed | any | `fail`, the commands |
+
+The `note` is only in the gate record. The `format` and `lint` entries in the job's reviews do not change, so a partly covered gate parks nothing.
+
 ### No-check and no-test gates
 
 - `no-checks`: a changed code path that no `[[checks]]` rule matches parks the job before the reviewer runs, even when other paths of the diff did run a check. The reason reads `no check covers N changed code paths: a, b (+k more)`. A path counts as covered only when a command was planned for it: a rule that matches but plans nothing (a `{crate}` rule for a path with no owning crate, or a `{dependents}` rule with no dependents under the cap) leaves the path uncovered, and the reason marks it `path (a rule matches but planned no command)`. A path is exempt when it matches `unchecked_paths`. The rust preset covers the root `Cargo.toml` and `Cargo.lock` with `cargo check -j4`. With no `code_paths` setting, a path ending in `.md` or under `docs/**` or `.claude/**` is not code, so a diff of only such paths is not parked. When `code_paths` is set, only the paths it matches count as code. A risky diff is gated too: it parks as `no-checks` before `decide()` can end it as `risky-diff`, and the park carries the review and risk parts. With no config, or a broken one, every path counts as code.
-- `no-tests`: a code diff with no test path and no added test marker writes a ledger line and a note to the reviewer. With `require_tests = true` it parks as `no-tests` instead, with the reason `no test was added in <paths>`.
+- `no-tests`: a code diff counts as tested when a file under a test path has at least one added line (a deleted, renamed or only shortened test file does not count), or when an added line in a code file holds a test marker as a whole word: the character before it is not a letter, a digit, `_` or `.`, so `commit(` and `latest(` are no test. A marker that starts with a symbol, such as `#[test]`, needs no such check. A marker in a comment still counts. Docs never count. Without a test the gate writes a ledger line and a note to the reviewer. A pass names the first test file, as `test added in <path>` with `, +N more` for the rest, or says `no code changed`. With `require_tests = true` it parks as `no-tests` instead, with the reason `no test was added in <paths>`.
 - Where they run: both gates run in the checks stage. The no-checks gate runs again in the final re-run of the checks on the merge head (before an auto-merge, and before a risky-diff park), so a fix round that leaves a path with no mapped check still parks `no-checks`. The no-tests gate does not run again. The final run of the commands is skipped when the checks stage passed on the same head, the worktree is clean and the planned commands are the same as in that run; the no-checks gate still runs. Both park through `park_with`. A `no-checks` park offers `retry` (after the check mapping is fixed; it resumes at review), `approve` (as `approve --without-review` when the review has not run) and `rework`. A `no-tests` park offers `approve` and `rework` only.
 - The settings are `code_paths`, `test_paths`, `test_markers` and `require_tests`, see `project-toml-reference.md`.
 - The ledger has one line `checks ran: <commands>` or `checks ran: none` before the `auto-merge approved` line. When the passing run of the checks stage is reused it reads `checks ran: <commands> (reused from the checks stage)`. After a sync park the checks always run again.
@@ -436,6 +447,20 @@ The 18 gates, in card order, with their stage group:
 | merge | `final-gate`, `merge`, `approve` |
 
 `spec-check`, `spec-review` and `series` run once per job. Every other gate runs once per round. The `builder` line comes before the diff cap check, so a `diff-too-large` park still shows the builder as passed. A checks run writes `format` and `lint` before `checks`, so a park on failed checks stops at `checks`. The `decision warnings` count in the `spec-check` detail is 0 for an intake spec, which gets no decision warning.
+
+These details say what a gate checked:
+
+| Gate | Detail |
+|---|---|
+| `spec-review` | `approved, review 1a2b3c4d` (the first 8 characters of the review file's name), or `not approved, review 1a2b3c4d` when `--accept-spec` waived it |
+| `spec-check` | `2 plan warnings, 0 decision warnings`, then `; first: <warning>` when there is one (the first plan warning, else the decision warning) |
+| `machine` | `free 9000 MiB, limit 2048 MiB`; empty without a limit |
+| `builder-guard` | `3 guarded files unchanged`, counting only the files that exist |
+| `builder` | `whole plan`, `task k of n`, or `fix round n` from round 2 |
+| `diff-cap` | `3400 / 4000 lines`; a `note` with `, close to the cap` from 80% of the cap |
+| `final-gate` | `reused the checks run on <short head>`, or `ran N commands` |
+
+Older records keep their old text.
 
 The `detail` of the `review` line names each role with its verdict, for example `code APPROVE`. A role whose run failed reads `<role> did not finish`, and a role whose reply held no verdict reads `<role> gave no verdict`. When every role gave a verdict, the detail adds the coverage before the file name, for example `code APPROVE, security APPROVE, all 1245 lines reviewed, review-code-r2.md`. The number is the changed lines of the whole job, the same number the `diff-cap` line shows.
 

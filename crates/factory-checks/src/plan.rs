@@ -22,6 +22,10 @@ pub struct CheckPlan {
     pub gates: BTreeMap<String, String>,
     /// Planned `format` commands whose rule sets `format_fails_on_output`.
     pub fail_on_output: BTreeSet<String>,
+    /// The changed paths the plan was made for.
+    pub changed: Vec<String>,
+    /// The changed paths each gate (`format`, `lint`) planned a valid command for.
+    pub gate_paths: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl CheckPlan {
@@ -114,6 +118,7 @@ pub fn plan_checks_in(changed_paths: &[String], cfg: &Config, ws: Option<&Worksp
     let mut commands = Vec::new();
     let mut gates = BTreeMap::new();
     let mut fail_on_output = BTreeSet::new();
+    let mut gate_paths: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut notes: Vec<String> = Vec::new();
     let mut matched_any: BTreeSet<&str> = BTreeSet::new();
     let mut covered: BTreeSet<&str> = BTreeSet::new();
@@ -170,6 +175,12 @@ pub fn plan_checks_in(changed_paths: &[String], cfg: &Config, ws: Option<&Worksp
                         });
                     if planned {
                         covered.insert(path.as_str());
+                        if let Some(gate) = gate {
+                            gate_paths
+                                .entry(gate.to_string())
+                                .or_default()
+                                .insert((*path).clone());
+                        }
                     }
                 }
             }
@@ -205,6 +216,8 @@ pub fn plan_checks_in(changed_paths: &[String], cfg: &Config, ws: Option<&Worksp
         unplanned,
         gates,
         fail_on_output,
+        changed: changed_paths.to_vec(),
+        gate_paths,
     }
 }
 
@@ -656,6 +669,41 @@ mod tests {
         let plan = plan_checks_in(&paths(&["crates/core/src/a.rs"]), &c, None);
         assert_eq!(plan.commands, ["cargo clippy -j4 -p core"]);
         assert!(plan.unplanned.is_empty());
+    }
+
+    #[test]
+    fn a_plan_records_the_paths_of_each_gate() {
+        let mut lint = gate_rule(&[], &[], &["cargo clippy -j4 -p a"]);
+        lint.paths = vec!["crates/a/**".into()];
+        let mut format = gate_rule(&[], &["cargo fmt -- --check"], &[]);
+        format.paths = vec!["crates/*/**".into()];
+        let c = Config {
+            checks: vec![lint, format],
+            ..Config::default()
+        };
+        let changed = paths(&["crates/a/src/lib.rs", "crates/b/src/lib.rs"]);
+        let plan = plan_checks_in(&changed, &c, None);
+        let set = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+        assert_eq!(plan.gate_paths["lint"], set(&["crates/a/src/lib.rs"]));
+        assert_eq!(
+            plan.gate_paths["format"],
+            set(&["crates/a/src/lib.rs", "crates/b/src/lib.rs"])
+        );
+        assert_eq!(plan.changed, changed);
+    }
+
+    #[test]
+    fn a_path_without_a_crate_is_not_covered_by_a_crate_command() {
+        let mut rule = gate_rule(&[], &[], &["cargo clippy -j4 -p {crate}"]);
+        rule.paths = vec!["**".into()];
+        let plan = plan_checks_in(
+            &paths(&["build.rs", "crates/a/src/lib.rs"]),
+            &cfg_of(rule),
+            None,
+        );
+        let lint = &plan.gate_paths["lint"];
+        assert!(!lint.contains("build.rs"), "{lint:?}");
+        assert!(lint.contains("crates/a/src/lib.rs"), "{lint:?}");
     }
 
     #[test]
