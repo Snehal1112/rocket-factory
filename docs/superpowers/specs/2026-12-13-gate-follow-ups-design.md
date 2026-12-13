@@ -174,4 +174,4 @@ existing `capped_list` where it fits.
 - Which settings of #160 change? Options: A the safe ones, B also formatting in rocketvault, C everything. Chosen: C everything. Decided by: user
 - Is the written design right, with the Rocket dependents test behind a trial run, lint per clean crate, and a diff size note from 80% of the cap? Options: approve, change. Chosen: approve. Decided by: user
 - How is the dialog tested? Options: plain functions, a DOM library. Chosen: plain functions. Decided by: call
-- Which commit does an approve cover? Options: the one the page showed, the one at queue time. Chosen: the one the page showed, else the one at queue time. Decided by: call
+- Which commit does an approve cover? The dashboard sends the commit it showed. What when a queued approve names none? Options: use the job's commit at queue time, refuse it, run as today. Chosen: the job's commit at queue time. Decided by: user
