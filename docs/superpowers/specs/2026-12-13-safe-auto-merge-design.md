@@ -89,14 +89,16 @@ Add `.factory/override.toml` to the repo. Override files only add to a project's
 `.factory/**` is already risky. The risk paths:
 
 - `crates/factory-engine/src/`: `permissions.rs`, `decide.rs`, `review.rs`, `checks_stage.rs`,
-  `merge.rs`, `sync.rs`, `cargo_risk.rs`, `combine.rs`, `build.rs`
+  `merge.rs`, `sync.rs`, `cargo_risk.rs`, `combine.rs`, `build.rs`, `scope.rs`, `spec_check.rs`,
+  `setup.rs`, `series_guard.rs`, `tipfiles.rs`, `runloop.rs`, `retry.rs`, `specs.rs`, `agents_file.rs`,
+  `park.rs`
 - `crates/factory-core/src/`: `risk.rs`, `verdict.rs`, `gate.rs`, `cargo_lock.rs`,
-  `config.rs`, `resolve.rs`, `board.rs`
+  `config.rs`, `resolve.rs`, `board.rs`, `budget.rs`, `preset.rs`
 - `crates/factory-core/presets/**`, the preset settings and agent prompts
 - `crates/factory-core/assets/**`, the interview command and the agent tool maps
 - `crates/factory-checks/src/`: `plan.rs`, `run.rs`, `workspace.rs`
-- `crates/factory-git/src/`: `merge.rs`, `sign.rs`
-- `crates/factory-supervisor/src/`: `admit.rs`, `queue.rs`, `request.rs`, `token.rs`
+- `crates/factory-git/src/`: `merge.rs`, `sign.rs`, `diff.rs`, `repo.rs`
+- `crates/factory-supervisor/src/`: `admit.rs`, `queue.rs`, `request.rs`, `token.rs`, `api/write.rs`
 - `crates/factory-agent/src/`: `claude.rs`, `spec.rs`
 - `crates/factory-cli/src/commands.rs`
 - `scripts/install.sh`, `scripts/release.sh`
@@ -107,7 +109,8 @@ those 30 waited for a human before. The owner chose the large list over two smal
 have stopped 7 and 14 of the last 30. `build.rs` and `board.rs` were added after that choice, because they
 hold the review range and the approve rule. They add one job to the last 30.
 The spec review then asked for the other crates. With their ten files, the assets and the new-file test below,
-23 of the last 30 jobs would have stopped. The owner chose that.
+23 of the last 30 jobs would have stopped. The owner chose that. Sorting every file then showed 15 more
+that decide a gate result, or what the gates and reviewers see. They add no job to the last 30.
 
 A test in `factory-core` loads the file through the normal resolver and fails when a listed path
 matches no file in the repo, so a rename cannot drop a file from the list.
@@ -310,6 +313,7 @@ Card, step 3, second job:
 - New source files must be classified, or a test fails. Options: a classifying test, both folders risky, the fixed list only. Chosen: the test. Decided by: user
 - The safety rules cover every crate, with ten more gate files on the list. Options: all crates, checks and merge only, engine and core only. Chosen: all crates. Decided by: user
 - The asset files are risky, and the new-file test covers every file type. Options: cover them, accept the gap. Chosen: cover them. Decided by: user
+- The 15 files found while sorting are risky too. Options: all 15, the 10 most direct, none. Chosen: all 15. Decided by: user
 
 ## Left to the builder
 

@@ -44,7 +44,7 @@
 - Consumes: `resolve`, `Tip::with_override`, `FACTORY_OVERRIDE_REL_FILE`, `env()` from the tests module.
 - Produces: the settings every later job of this repo runs with.
 
-- [ ] **Step 1: Write the failing tests.** Both read the file at `CARGO_MANIFEST_DIR/../../` joined with `FACTORY_OVERRIDE_REL_FILE`.
+- [x] **Step 1: Write the failing tests.** Both read the file at `CARGO_MANIFEST_DIR/../../` joined with `FACTORY_OVERRIDE_REL_FILE`.
 
 ```rust
 #[test]
@@ -72,12 +72,12 @@ fn the_repo_override_resolves() {
 
 `NOT_RISKY` is a sorted `const NOT_RISKY: &[&str]` in the tests module. `resolve.rs` is on the risk list, so a change to the constant waits for the owner. Fill it with today's unlisted files after reading their names. A file that decides a gate result goes to the owner as a question instead of into the list.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `cargo test -j4 -p factory-core resolve`
 Expected: FAIL in the new tests, the file does not exist.
 
-- [ ] **Step 3: Create the file.**
+- [x] **Step 3: Create the file.**
 
 ```toml
 # Extra rules for factory jobs on this repo. The driver reads this file from the tip of main.
@@ -85,36 +85,51 @@ Expected: FAIL in the new tests, the file does not exist.
 
 # A change to these files can weaken a gate, so it waits for the owner.
 risk_paths = [
+  "crates/factory-agent/src/claude.rs",
+  "crates/factory-agent/src/spec.rs",
+  "crates/factory-checks/src/plan.rs",
+  "crates/factory-checks/src/run.rs",
+  "crates/factory-checks/src/workspace.rs",
+  "crates/factory-cli/src/commands.rs",
+  "crates/factory-core/assets/**",
+  "crates/factory-core/presets/**",
+  "crates/factory-core/src/board.rs",
+  "crates/factory-core/src/budget.rs",
+  "crates/factory-core/src/cargo_lock.rs",
+  "crates/factory-core/src/config.rs",
+  "crates/factory-core/src/gate.rs",
+  "crates/factory-core/src/preset.rs",
+  "crates/factory-core/src/resolve.rs",
+  "crates/factory-core/src/risk.rs",
+  "crates/factory-core/src/verdict.rs",
+  "crates/factory-engine/src/agents_file.rs",
   "crates/factory-engine/src/build.rs",
   "crates/factory-engine/src/cargo_risk.rs",
   "crates/factory-engine/src/checks_stage.rs",
   "crates/factory-engine/src/combine.rs",
   "crates/factory-engine/src/decide.rs",
   "crates/factory-engine/src/merge.rs",
+  "crates/factory-engine/src/park.rs",
   "crates/factory-engine/src/permissions.rs",
+  "crates/factory-engine/src/retry.rs",
   "crates/factory-engine/src/review.rs",
+  "crates/factory-engine/src/runloop.rs",
+  "crates/factory-engine/src/scope.rs",
+  "crates/factory-engine/src/series_guard.rs",
+  "crates/factory-engine/src/setup.rs",
+  "crates/factory-engine/src/spec_check.rs",
+  "crates/factory-engine/src/specs.rs",
   "crates/factory-engine/src/sync.rs",
-  "crates/factory-core/src/board.rs",
-  "crates/factory-core/src/cargo_lock.rs",
-  "crates/factory-core/src/config.rs",
-  "crates/factory-core/src/gate.rs",
-  "crates/factory-core/src/resolve.rs",
-  "crates/factory-core/src/risk.rs",
-  "crates/factory-core/src/verdict.rs",
-  "crates/factory-core/assets/**",
-  "crates/factory-core/presets/**",
-  "crates/factory-checks/src/plan.rs",
-  "crates/factory-checks/src/run.rs",
-  "crates/factory-checks/src/workspace.rs",
+  "crates/factory-engine/src/tipfiles.rs",
+  "crates/factory-git/src/diff.rs",
   "crates/factory-git/src/merge.rs",
+  "crates/factory-git/src/repo.rs",
   "crates/factory-git/src/sign.rs",
   "crates/factory-supervisor/src/admit.rs",
+  "crates/factory-supervisor/src/api/write.rs",
   "crates/factory-supervisor/src/queue.rs",
   "crates/factory-supervisor/src/request.rs",
   "crates/factory-supervisor/src/token.rs",
-  "crates/factory-agent/src/claude.rs",
-  "crates/factory-agent/src/spec.rs",
-  "crates/factory-cli/src/commands.rs",
   "scripts/install.sh",
   "scripts/release.sh",
 ]
@@ -125,7 +140,7 @@ paths = ["crates/*/**"]
 commands = ["cargo test -j4 -p {dependents}"]
 ```
 
-- [ ] **Step 4: Run the tests**
+- [x] **Step 4: Run the tests**
 
 Run: `cargo test -j4 -p factory-core`
 Expected: PASS, 0 failed.
@@ -133,6 +148,6 @@ Expected: PASS, 0 failed.
 - [ ] **Step 5: Commit, then check the live settings**
 
 Run: `factory project show rocket-factory`
-Expected: the 32 paths are in `risk_paths`, the dependents command is in `checks`, and no problem is printed.
+Expected: the 47 paths are in `risk_paths`, the dependents command is in `checks`, and no problem is printed.
 
 Next plan: none

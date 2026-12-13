@@ -931,4 +931,256 @@ mod tests {
         assert!(!r.layout.config_file.to_string_lossy().contains(".."));
         assert!(r.config.degraded);
     }
+
+    /// Files of `crates/` that cannot weaken a gate. A new file goes here or into `.factory/override.toml`.
+    /// This file is risky itself, so either choice waits for the owner.
+    const NOT_RISKY: &[&str] = &[
+        "crates/factory-agent/examples/probe.rs",
+        "crates/factory-agent/src/bin/fake-claude.rs",
+        "crates/factory-agent/src/bin/fake-codex.rs",
+        "crates/factory-agent/src/child.rs",
+        "crates/factory-agent/src/codex.rs",
+        "crates/factory-agent/src/events.rs",
+        "crates/factory-agent/src/failure.rs",
+        "crates/factory-agent/src/lib.rs",
+        "crates/factory-agent/src/run.rs",
+        "crates/factory-agent/src/runner.rs",
+        "crates/factory-agent/src/stream.rs",
+        "crates/factory-agent/src/usage.rs",
+        "crates/factory-checks/src/lib.rs",
+        "crates/factory-cli/src/bin/factory-shots.rs",
+        "crates/factory-cli/src/cli.rs",
+        "crates/factory-cli/src/costs.rs",
+        "crates/factory-cli/src/install.rs",
+        "crates/factory-cli/src/intake.rs",
+        "crates/factory-cli/src/lib.rs",
+        "crates/factory-cli/src/log.rs",
+        "crates/factory-cli/src/main.rs",
+        "crates/factory-cli/src/plugin.rs",
+        "crates/factory-cli/src/presets.rs",
+        "crates/factory-cli/src/probe.rs",
+        "crates/factory-cli/src/project.rs",
+        "crates/factory-cli/src/status.rs",
+        "crates/factory-cli/src/tokens.rs",
+        "crates/factory-cli/src/upgrade.rs",
+        "crates/factory-core/src/agent_drift.rs",
+        "crates/factory-core/src/agents.rs",
+        "crates/factory-core/src/commitmsg.rs",
+        "crates/factory-core/src/cost.rs",
+        "crates/factory-core/src/error.rs",
+        "crates/factory-core/src/fsutil.rs",
+        "crates/factory-core/src/gate_record.rs",
+        "crates/factory-core/src/home.rs",
+        "crates/factory-core/src/homeconfig.rs",
+        "crates/factory-core/src/ids.rs",
+        "crates/factory-core/src/layout.rs",
+        "crates/factory-core/src/ledger.rs",
+        "crates/factory-core/src/lib.rs",
+        "crates/factory-core/src/outcome_lines.rs",
+        "crates/factory-core/src/park.rs",
+        "crates/factory-core/src/preset/manifest.rs",
+        "crates/factory-core/src/probe.rs",
+        "crates/factory-core/src/project.rs",
+        "crates/factory-core/src/settings_block.rs",
+        "crates/factory-core/src/stage.rs",
+        "crates/factory-core/src/test_support.rs",
+        "crates/factory-core/src/trend.rs",
+        "crates/factory-core/src/version.rs",
+        "crates/factory-engine/src/carry.rs",
+        "crates/factory-engine/src/cleanup.rs",
+        "crates/factory-engine/src/clock.rs",
+        "crates/factory-engine/src/codex_prep.rs",
+        "crates/factory-engine/src/codex_skills.rs",
+        "crates/factory-engine/src/compat.rs",
+        "crates/factory-engine/src/costs.rs",
+        "crates/factory-engine/src/drafts.rs",
+        "crates/factory-engine/src/escalation.rs",
+        "crates/factory-engine/src/followups.rs",
+        "crates/factory-engine/src/gate_record.rs",
+        "crates/factory-engine/src/intake.rs",
+        "crates/factory-engine/src/jobmsg.rs",
+        "crates/factory-engine/src/kb.rs",
+        "crates/factory-engine/src/lease.rs",
+        "crates/factory-engine/src/lib.rs",
+        "crates/factory-engine/src/lock.rs",
+        "crates/factory-engine/src/message.rs",
+        "crates/factory-engine/src/minors.rs",
+        "crates/factory-engine/src/notes.rs",
+        "crates/factory-engine/src/notion/blocks.rs",
+        "crates/factory-engine/src/notion/check.rs",
+        "crates/factory-engine/src/notion/client.rs",
+        "crates/factory-engine/src/notion/mod.rs",
+        "crates/factory-engine/src/notion/pick.rs",
+        "crates/factory-engine/src/notion/source.rs",
+        "crates/factory-engine/src/notion/types.rs",
+        "crates/factory-engine/src/one_job.rs",
+        "crates/factory-engine/src/planlint.rs",
+        "crates/factory-engine/src/ports.rs",
+        "crates/factory-engine/src/probe.rs",
+        "crates/factory-engine/src/procinfo.rs",
+        "crates/factory-engine/src/project_lease.rs",
+        "crates/factory-engine/src/recover.rs",
+        "crates/factory-engine/src/repo_lock.rs",
+        "crates/factory-engine/src/rework.rs",
+        "crates/factory-engine/src/series.rs",
+        "crates/factory-engine/src/store.rs",
+        "crates/factory-engine/src/tasks.rs",
+        "crates/factory-engine/src/tick.rs",
+        "crates/factory-engine/src/tickets.rs",
+        "crates/factory-engine/src/tracker.rs",
+        "crates/factory-engine/src/waivers.rs",
+        "crates/factory-engine/src/work_source.rs",
+        "crates/factory-git/src/commits.rs",
+        "crates/factory-git/src/error.rs",
+        "crates/factory-git/src/exclude.rs",
+        "crates/factory-git/src/fingerprint.rs",
+        "crates/factory-git/src/lib.rs",
+        "crates/factory-git/src/report.rs",
+        "crates/factory-git/src/reset.rs",
+        "crates/factory-git/src/stage.rs",
+        "crates/factory-git/src/state.rs",
+        "crates/factory-git/src/tip.rs",
+        "crates/factory-git/src/worktree.rs",
+        "crates/factory-procgroup/src/bin/shutdown-demo.rs",
+        "crates/factory-procgroup/src/lib.rs",
+        "crates/factory-procgroup/src/registry.rs",
+        "crates/factory-procgroup/src/shutdown.rs",
+        "crates/factory-supervisor/src/api/events.rs",
+        "crates/factory-supervisor/src/api/http.rs",
+        "crates/factory-supervisor/src/api/mod.rs",
+        "crates/factory-supervisor/src/api/read.rs",
+        "crates/factory-supervisor/src/api/testutil.rs",
+        "crates/factory-supervisor/src/api/usage.rs",
+        "crates/factory-supervisor/src/bin/factoryd.rs",
+        "crates/factory-supervisor/src/daily.rs",
+        "crates/factory-supervisor/src/factory_cli.rs",
+        "crates/factory-supervisor/src/lib.rs",
+        "crates/factory-supervisor/src/lock.rs",
+        "crates/factory-supervisor/src/procinfo.rs",
+        "crates/factory-supervisor/src/records.rs",
+        "crates/factory-supervisor/src/scheduler.rs",
+        "crates/factory-supervisor/src/spawn.rs",
+        "crates/factory-supervisor/src/supervisor.rs",
+        "crates/factory-supervisor/src/version_check.rs",
+        "crates/factory-telemetry/src/init.rs",
+        "crates/factory-telemetry/src/layer.rs",
+        "crates/factory-telemetry/src/lib.rs",
+        "crates/factory-telemetry/src/read.rs",
+        "crates/factory-telemetry/src/redact.rs",
+        "crates/factory-telemetry/src/rotate.rs",
+        "crates/factory-telemetry/src/time.rs",
+    ];
+
+    fn repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    fn repo_override() -> String {
+        std::fs::read_to_string(repo_root().join(FACTORY_OVERRIDE_REL_FILE)).expect("override file")
+    }
+
+    fn repo_config() -> Config {
+        let r = resolve(&env().home, "p", &Tip::with_override(&repo_override())).expect("resolve");
+        assert!(r.problems.is_empty(), "{:?}", r.problems);
+        r.config
+    }
+
+    fn is_risky(path: &str, config: &Config) -> bool {
+        crate::risk::classify_paths(&[path], config) == crate::risk::DiffClass::Risky
+    }
+
+    /// The files that are neither risky by the settings nor named in `not_risky`.
+    fn unclassified(files: &[String], config: &Config, not_risky: &[&str]) -> Vec<String> {
+        files
+            .iter()
+            .filter(|f| !is_risky(f, config) && !not_risky.contains(&f.as_str()))
+            .cloned()
+            .collect()
+    }
+
+    /// Adds every file below `dir` as a path relative to `root`.
+    fn collect_files(root: &Path, dir: &Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).expect("read dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                collect_files(root, &path, out);
+            } else {
+                let rel = path.strip_prefix(root).expect("below root");
+                out.push(rel.to_str().expect("utf-8 path").to_string());
+            }
+        }
+    }
+
+    /// Every file of every crate except its `tests` folder.
+    fn crate_files() -> Vec<String> {
+        let root = repo_root();
+        let mut out = Vec::new();
+        collect_files(&root, &root.join("crates"), &mut out);
+        out.retain(|f| f.split('/').nth(2) != Some("tests"));
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn the_repo_override_resolves() {
+        let config = repo_config();
+        for path in [
+            "crates/factory-engine/src/review.rs",
+            "crates/factory-core/src/board.rs",
+            "crates/factory-core/presets/go/agents/factory-builder.md",
+            "crates/factory-core/assets/tool-map-claude.md",
+        ] {
+            assert!(is_risky(path, &config), "{path}");
+        }
+        assert!(config.checks.iter().any(
+            |c| c.paths == ["crates/*/**"] && c.commands == ["cargo test -j4 -p {dependents}"]
+        ));
+    }
+
+    #[test]
+    fn the_repo_override_lists_only_real_paths() {
+        let table: toml::Table = toml::from_str(&repo_override()).expect("toml");
+        let mut problems = Vec::new();
+        let paths = strings(table.get("risk_paths"), "risk_paths", &mut problems);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(!paths.is_empty());
+        for path in paths {
+            let found = match path.strip_suffix("/**") {
+                Some(dir) => repo_root().join(dir).is_dir(),
+                None => repo_root().join(&path).is_file(),
+            };
+            assert!(found, "{path} is in the override file but not in the repo");
+        }
+    }
+
+    #[test]
+    fn every_crate_file_is_classified() {
+        let config = repo_config();
+        let files = crate_files();
+        assert!(files.len() > 100, "found only {} files", files.len());
+        let missing = unclassified(&files, &config, NOT_RISKY);
+        assert!(
+            missing.is_empty(),
+            "classify these files in .factory/override.toml or in NOT_RISKY: {missing:#?}"
+        );
+        for path in NOT_RISKY {
+            assert!(
+                !is_risky(path, &config),
+                "{path} is risky, so drop it from NOT_RISKY"
+            );
+            assert!(
+                repo_root().join(path).is_file(),
+                "{path} is gone, so drop it from NOT_RISKY"
+            );
+        }
+    }
+
+    #[test]
+    fn a_new_gate_file_is_reported() {
+        let new = [
+            "crates/factory-engine/src/approve.rs".to_string(),
+            "crates/factory-cli/assets/prompt.md".to_string(),
+        ];
+        assert_eq!(unclassified(&new, &repo_config(), NOT_RISKY), new);
+    }
 }

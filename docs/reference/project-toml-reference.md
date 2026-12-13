@@ -336,6 +336,7 @@ commands = ["cargo check -j4 --manifest-path dashboard/Cargo.toml"]
 - Only `risk_paths` and `checks` are allowed. Any other key, bad TOML or a wrong type makes the whole config fail closed.
 - The lists are appended after the preset and project lists. Nothing can be removed.
 - `.factory/**` is always risky.
+- This repo's own `.factory/override.toml` is an example: it marks the gate code as risky and tests the dependents of a changed crate. Tests in `factory-core/src/resolve.rs` fail when a file in `crates/` is neither risky nor on their `NOT_RISKY` list.
 
 ## Fail closed
 

@@ -1,0 +1,58 @@
+# Extra rules for factory jobs on this repo. The driver reads this file from the tip of main.
+# It can only add to the project's settings.
+
+# A change to these files can weaken a gate, so it waits for the owner.
+risk_paths = [
+  "crates/factory-agent/src/claude.rs",
+  "crates/factory-agent/src/spec.rs",
+  "crates/factory-checks/src/plan.rs",
+  "crates/factory-checks/src/run.rs",
+  "crates/factory-checks/src/workspace.rs",
+  "crates/factory-cli/src/commands.rs",
+  "crates/factory-core/assets/**",
+  "crates/factory-core/presets/**",
+  "crates/factory-core/src/board.rs",
+  "crates/factory-core/src/budget.rs",
+  "crates/factory-core/src/cargo_lock.rs",
+  "crates/factory-core/src/config.rs",
+  "crates/factory-core/src/gate.rs",
+  "crates/factory-core/src/preset.rs",
+  "crates/factory-core/src/resolve.rs",
+  "crates/factory-core/src/risk.rs",
+  "crates/factory-core/src/verdict.rs",
+  "crates/factory-engine/src/agents_file.rs",
+  "crates/factory-engine/src/build.rs",
+  "crates/factory-engine/src/cargo_risk.rs",
+  "crates/factory-engine/src/checks_stage.rs",
+  "crates/factory-engine/src/combine.rs",
+  "crates/factory-engine/src/decide.rs",
+  "crates/factory-engine/src/merge.rs",
+  "crates/factory-engine/src/park.rs",
+  "crates/factory-engine/src/permissions.rs",
+  "crates/factory-engine/src/retry.rs",
+  "crates/factory-engine/src/review.rs",
+  "crates/factory-engine/src/runloop.rs",
+  "crates/factory-engine/src/scope.rs",
+  "crates/factory-engine/src/series_guard.rs",
+  "crates/factory-engine/src/setup.rs",
+  "crates/factory-engine/src/spec_check.rs",
+  "crates/factory-engine/src/specs.rs",
+  "crates/factory-engine/src/sync.rs",
+  "crates/factory-engine/src/tipfiles.rs",
+  "crates/factory-git/src/diff.rs",
+  "crates/factory-git/src/merge.rs",
+  "crates/factory-git/src/repo.rs",
+  "crates/factory-git/src/sign.rs",
+  "crates/factory-supervisor/src/admit.rs",
+  "crates/factory-supervisor/src/api/write.rs",
+  "crates/factory-supervisor/src/queue.rs",
+  "crates/factory-supervisor/src/request.rs",
+  "crates/factory-supervisor/src/token.rs",
+  "scripts/install.sh",
+  "scripts/release.sh",
+]
+
+# A changed crate also tests the crates that use it.
+[[checks]]
+paths = ["crates/*/**"]
+commands = ["cargo test -j4 -p {dependents}"]
