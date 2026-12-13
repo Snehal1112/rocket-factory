@@ -1413,6 +1413,11 @@ test("open blockers add the waiver to the command", () => {
   assert.match(board.renderCard(job), /factory approve 001 --override/);
 });
 
+test("a failed-checks card that resumes at build still shows the override chip", () => {
+  const html = board.renderCard(makeJob({ ...FAILED, park_resume: "build", reviews: { code: "pass" } }));
+  assert.match(html, /factory approve 001 --override/);
+});
+
 test("failed setup and tampering offer no approve", () => {
   for (const kind of ["setup-failed", "builder-tampered"]) {
     for (const park_resume of ["build", ""]) {

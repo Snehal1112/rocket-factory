@@ -62,7 +62,7 @@
 
   // The approve chip beside retry. A park that resumes at build, or a failed check, offers rework instead.
   function retryApprove(job) {
-    return job.park_resume === "build" ? "" : copyChip(approveCommand(job));
+    return job.park_resume === "build" && !checksFailed(job) ? "" : copyChip(approveCommand(job));
   }
 
   // The rework chip beside retry for a park that resumes at build, except series-waiting, which has no work to redo,
