@@ -768,40 +768,28 @@ impl Drop for LeaseGuard<'_> {
     }
 }
 
-/// Refuses when the job in the store no longer has the commit `seen`, if the caller named one.
-fn refuse_if_moved(
-    store: &factory_engine::BoardStore,
-    id: &str,
-    seen: Option<&str>,
-) -> Result<(), CliError> {
-    let Some(seen) = seen else {
-        return Ok(());
+/// Moves a judged job to approve. Refused when the job left needs-human or approve, was cancelled
+/// or has another head than `judged`, which only a forced cancel can cause under the lease.
+fn move_to_approve(
+    job: &mut factory_core::Job,
+    judged: Option<&str>,
+    now: f64,
+) -> Result<(), String> {
+    let changed = || {
+        format!(
+            "job {} changed while it was being approved, look at it again",
+            job.id
+        )
     };
-    let board = store.load()?;
-    let job = board.find(id)?;
-    // The first check saw a head, so a job that lost it since has moved too.
-    if job.head.is_none() {
-        return Err(CliError::Refused(format!(
-            "job {id} lost its head since you approved it, look at it again"
-        )));
+    if job.cancelled || job.head.as_deref() != judged {
+        return Err(changed());
     }
-    match job.moved_refusal(seen) {
-        Some(refusal) => Err(CliError::Refused(refusal)),
-        None => Ok(()),
+    match job.stage {
+        Stage::NeedsHuman => factory_engine::resume_logged(job, Stage::Approve, now),
+        Stage::Approve => factory_engine::set_stage_logged(job, Stage::Approve, None, false, now),
+        _ => return Err(changed()),
     }
-}
-
-/// Takes the leases with `take`, then checks the head again, because the job can move while the
-/// approve waits. The leases are dropped when the check refuses.
-fn take_leases_then_recheck<T>(
-    take: impl FnOnce() -> Result<T, CliError>,
-    store: &factory_engine::BoardStore,
-    id: &str,
-    seen: Option<&str>,
-) -> Result<T, CliError> {
-    let held = take()?;
-    refuse_if_moved(store, id, seen)?;
-    Ok(held)
+    .map_err(|e| e.to_string())
 }
 
 fn approve(
@@ -826,6 +814,17 @@ fn approve(
     ctx.runnable()?;
     let _span = factory_engine::job_span(id).entered();
     let d = ctx.driver()?;
+    // A job that is not on the board is refused first, so a typo never reads as a busy project.
+    d.job(id)?;
+    // The project lease is held through the merge and released on every exit path. The driver takes
+    // the job lease and its heartbeat renews it until the guard releases it.
+    let _project = d.hold_project(id)?;
+    d.renew_lease(id)?;
+    let _guard = LeaseGuard {
+        driver: &d,
+        id: id.to_string(),
+    };
+    // The job is read once, under both leases. Every check and every write below uses this copy.
     let job = d.job(id)?;
     if job.cancelled {
         return Err(CliError::Refused(format!("job {id} was cancelled")));
@@ -862,22 +861,6 @@ fn approve(
     }) {
         return Err(CliError::Refused(refusal));
     }
-    // The project lease is held through the merge and released on every exit path. The driver takes
-    // the job lease and its heartbeat renews it until the guard releases it.
-    let (_project, _guard) = take_leases_then_recheck(
-        || {
-            let project = d.hold_project(id)?;
-            d.renew_lease(id)?;
-            let guard = LeaseGuard {
-                driver: &d,
-                id: id.to_string(),
-            };
-            Ok((project, guard))
-        },
-        d.store(),
-        id,
-        head,
-    )?;
     let now = now_secs();
     // The waiver is written first, so a failed write leaves the job where it was.
     let waived = if let Some(reason) = waive {
@@ -906,13 +889,9 @@ fn approve(
     } else {
         None
     };
-    d.store().update_job(id, |j| {
-        if j.stage == Stage::NeedsHuman {
-            factory_engine::resume_logged(j, Stage::Approve, now)
-        } else {
-            factory_engine::set_stage_logged(j, Stage::Approve, None, false, now)
-        }
-    })?;
+    d.store()
+        .update_job(id, |j| Ok(move_to_approve(j, job.head.as_deref(), now)))?
+        .map_err(CliError::Refused)?;
     let without_a_review = without_review && job.stage == Stage::NeedsHuman && job.review_missing();
     let gate = match (override_reason, waived) {
         (Some(why), Some((_, count))) => (
@@ -1577,79 +1556,34 @@ mod tests {
     }
 
     #[test]
-    fn a_head_that_moves_before_the_lease_is_refused() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let store =
-            factory_engine::BoardStore::new(&dir.path().join("board.json"), DEFAULT_LOCK_WAIT);
+    fn only_the_judged_job_moves_to_approve() {
         let a = "a".repeat(40);
         let b = "b".repeat(40);
-        let mut job = factory_core::Job::new("012", "d", "s", "2026-10-16", "f", 1.0);
-        job.head = Some(a.clone());
-        store
-            .update(|board| {
-                board.jobs.push(job);
-                Ok(())
-            })
-            .expect("store job");
-        refuse_if_moved(&store, "012", Some(&a)).expect("same head");
-        refuse_if_moved(&store, "012", None).expect("no head named");
-        store
-            .update_job("012", |j| {
-                j.head = Some(b.clone());
-                Ok(())
-            })
-            .expect("move job");
-        let err = refuse_if_moved(&store, "012", Some(&a)).expect_err("moved");
-        assert!(
-            err.to_string().contains("moved from aaaaaaa to bbbbbbb"),
-            "{err}"
-        );
-        refuse_if_moved(&store, "012", Some(&b)).expect("new head");
-        store
-            .update_job("012", |j| {
-                j.head = None;
-                Ok(())
-            })
-            .expect("clear head");
-        let err = refuse_if_moved(&store, "012", Some(&b)).expect_err("no head");
-        assert!(err.to_string().contains("lost its head"), "{err}");
-    }
-
-    #[test]
-    fn a_head_that_moves_while_the_leases_are_taken_is_refused() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let store =
-            factory_engine::BoardStore::new(&dir.path().join("board.json"), DEFAULT_LOCK_WAIT);
-        let a = "a".repeat(40);
-        let mut job = factory_core::Job::new("012", "d", "s", "2026-10-16", "f", 1.0);
-        job.head = Some(a.clone());
-        store
-            .update(|board| {
-                board.jobs.push(job);
-                Ok(())
-            })
-            .expect("store job");
-        let held = take_leases_then_recheck(|| Ok(7), &store, "012", Some(&a)).expect("unmoved");
-        assert_eq!(held, 7);
-        let err = take_leases_then_recheck(
-            || {
-                store
-                    .update_job("012", |j| {
-                        j.head = Some("b".repeat(40));
-                        Ok(())
-                    })
-                    .expect("move job while waiting");
-                Ok(())
-            },
-            &store,
-            "012",
-            Some(&a),
-        )
-        .expect_err("moved");
-        assert!(
-            err.to_string().contains("moved from aaaaaaa to bbbbbbb"),
-            "{err}"
-        );
+        let job = |stage: Stage| {
+            let mut j = factory_core::Job::new("012", "d", "s", "2026-10-16", "f", 1.0);
+            j.head = Some(a.clone());
+            j.set_stage(stage, None, true, 2.0).expect("stage");
+            j
+        };
+        for stage in [Stage::NeedsHuman, Stage::Approve] {
+            let mut j = job(stage);
+            move_to_approve(&mut j, Some(&a), 3.0).expect("moves");
+            assert_eq!(j.stage, Stage::Approve);
+        }
+        for stage in [Stage::Build, Stage::Review, Stage::Merged] {
+            let mut j = job(stage);
+            let err = move_to_approve(&mut j, Some(&a), 3.0).expect_err("wrong stage");
+            assert!(err.contains("changed while it was being approved"), "{err}");
+            assert_eq!(j.stage, stage);
+        }
+        let mut moved = job(Stage::NeedsHuman);
+        moved.head = Some(b);
+        move_to_approve(&mut moved, Some(&a), 3.0).expect_err("another head");
+        assert_eq!(moved.stage, Stage::NeedsHuman);
+        let mut cancelled = job(Stage::NeedsHuman);
+        cancelled.cancelled = true;
+        move_to_approve(&mut cancelled, Some(&a), 3.0).expect_err("cancelled");
+        assert_eq!(cancelled.stage, Stage::NeedsHuman);
     }
 
     #[test]

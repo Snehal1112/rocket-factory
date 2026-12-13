@@ -457,7 +457,7 @@ Use it after you looked at the change and accept it.
 | `--without-review` | Merge a `needs-human` job even though the code review never ran. |
 | `--waive "<reason>"` | Merge a `needs-human` job whose last review asked for changes. The reason is one line, not empty, at most 200 characters. It cannot be combined with `--without-review`. It is refused while a required review (code, or security when the job has one) failed or has not finished: a waiver covers review findings, never a missing review. |
 | `--override "<reason>"` | Merge a job that stopped on failed checks (`checks-failed`). Same reason rules as `--waive`. It cannot be combined with `--without-review`. When the last review also left open blockers, add `--waive "<reason>"`. It covers one head: checks that fail again after a sync park the job again. |
-| `--head <sha>` | Merge only when the job's head is this commit, 40 hexadecimal characters, in either case. When the job moved, the approve is refused with `job N moved from X to Y since you approved it, look at it again`, before and after it takes the project lease. The dashboard sends the commit it showed. A plain `factory approve <id>` takes the job as it is. |
+| `--head <sha>` | Merge only when the job's head is this commit, 40 hexadecimal characters, in either case. The approve takes the project lease and the job lease first, then reads the job once and judges that copy. When the job moved, the approve is refused with `job N moved from X to Y since you approved it, look at it again`. The dashboard sends the commit it showed. A plain `factory approve <id>` takes the job as it is. |
 
 ```bash
 factory approve 028
@@ -489,6 +489,12 @@ Refusals, each exiting with code 1:
 | `job N cannot be approved, the job changed files outside <sub>: <paths>; use rework so the builder removes them` | Monorepo projects only. Use `rework` so the builder removes those changes. |
 | `job N has a pending batch commit, use rework to finish it` | Use `rework`. |
 | `project is blocked: <reason>` | Fix the project settings. |
+| `job N moved from X to Y since you approved it, look at it again` | `--head` named another commit than the job has now. Look at the job again. |
+| `job N has no commit, but you approved X, look at it again` | `--head` was sent for a job that has no commit. |
+| `head must be 40 hexadecimal characters` | `--head` is not a full commit id. |
+| `job N changed while it was being approved, look at it again` | A forced `cancel` changed the job between the check and the stage move. Nothing merged. |
+| `job is leased by <owner> for another <n> seconds` | Another driver works on this job, for example a `rework`. Wait for it, then look at the job again. |
+| `project is busy ...` | Another job of the project runs. Exit code 75; try again when it ends. |
 
 What it prints: `merged <sha>`, or `parked: <reason>`. A `parked:` result leaves the job in `needs-human` with the new reason, for example `<base> busy: ...`. It is safe to fix the cause and run `approve` again.
 

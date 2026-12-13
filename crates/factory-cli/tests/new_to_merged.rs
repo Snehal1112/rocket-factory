@@ -1535,6 +1535,27 @@ fn rework_writes_the_user_note_for_a_mid_task_rework() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn an_approve_after_a_rework_is_refused() -> TestResult {
+    let sc = parked_with_changes()?;
+    let seen = sc.job("1")?.head.expect("head");
+    sc.run(&["rework", "1", "fix the token"])?;
+    let round = sc.job("1")?.round;
+    let tip = sc.main_tip()?;
+    let e = sc
+        .run(&["approve", "1", "--waive", "x", "--head", &seen])
+        .expect_err("stale approve");
+    assert!(e.to_string().contains("is in stage build"), "{e}");
+    assert_eq!(sc.stage("001")?, "build");
+    assert_eq!(sc.main_tip()?, tip);
+    assert!(!job_file(&sc, "waivers.json").exists());
+    assert_eq!(
+        std::fs::read_to_string(job_file(&sc, &format!("user-note-r{round}.md")))?,
+        "fix the token"
+    );
+    Ok(())
+}
+
 /// A two-plan series made through the CLI. Returns the path of plan 2.
 fn cli_series(fx: &Fixture) -> std::path::PathBuf {
     let two = fx.write_plan("plan-02-b.md", 1, "none");
