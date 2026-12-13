@@ -115,9 +115,17 @@ fn job_files(fx: &Fixture) -> Vec<(std::path::PathBuf, Vec<u8>)> {
     out
 }
 
-fn board_text(fx: &Fixture) -> String {
-    std::fs::read_to_string(factory_core::Layout::in_repo(&fx.root).board_file())
-        .expect("read board")
+/// The board without the lease expiry, which a refused command may rewrite with another rounding.
+fn board_text(fx: &Fixture) -> serde_json::Value {
+    let text = std::fs::read_to_string(factory_core::Layout::in_repo(&fx.root).board_file())
+        .expect("read board");
+    let mut board: serde_json::Value = serde_json::from_str(&text).expect("parse board");
+    for job in board["jobs"].as_array_mut().expect("jobs") {
+        if let Some(lease) = job.get_mut("lease").and_then(|l| l.as_object_mut()) {
+            lease.remove("expires");
+        }
+    }
+    board
 }
 
 fn status_is_free(fx: &Fixture) -> bool {
