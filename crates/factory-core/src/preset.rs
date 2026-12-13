@@ -627,10 +627,7 @@ mod tests {
 
     /// The files with an added test when `path` gets one added line.
     fn added(path: &str, line: &str, cfg: &crate::config::Config) -> Vec<String> {
-        let diff = format!(
-            "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1,1 +1,2 @@\n+{line}\n"
-        );
-        crate::gate::added_test_files(&diff, cfg)
+        crate::gate::added_test_files(&[(path.to_string(), vec![line.to_string()])], cfg)
     }
 
     #[test]

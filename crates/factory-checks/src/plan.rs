@@ -167,6 +167,23 @@ pub fn plan_checks_in(changed_paths: &[String], cfg: &Config, ws: Option<&Worksp
                 .filter(|cmd| validate_command(cmd).is_ok())
                 .collect();
             if !valid.is_empty() {
+                // A `{dependents}` command lints the dependents, never the crate the rule matched.
+                let dependents_only =
+                    template.contains("{dependents}") && !template.contains("{crate}");
+                if let Some(gate) = gate.filter(|_| dependents_only) {
+                    for path in changed_paths {
+                        let linted = owner_of(path).is_some_and(|c| {
+                            dependents.contains(&c)
+                                && valid.contains(&template.replace("{dependents}", &c))
+                        });
+                        if linted {
+                            gate_paths
+                                .entry(gate.to_string())
+                                .or_default()
+                                .insert(path.clone());
+                        }
+                    }
+                }
                 for path in &matched {
                     // A `{crate}` template plans nothing for a path without an owning crate.
                     let planned = !template.contains("{crate}")
@@ -175,7 +192,7 @@ pub fn plan_checks_in(changed_paths: &[String], cfg: &Config, ws: Option<&Worksp
                         });
                     if planned {
                         covered.insert(path.as_str());
-                        if let Some(gate) = gate {
+                        if let Some(gate) = gate.filter(|_| !dependents_only) {
                             gate_paths
                                 .entry(gate.to_string())
                                 .or_default()
@@ -704,6 +721,29 @@ mod tests {
         let lint = &plan.gate_paths["lint"];
         assert!(!lint.contains("build.rs"), "{lint:?}");
         assert!(lint.contains("crates/a/src/lib.rs"), "{lint:?}");
+    }
+
+    #[test]
+    fn a_dependents_command_does_not_cover_the_changed_crate() {
+        let mut c = cfg_of(gate_rule(&[], &[], &["cargo clippy -j4 -p {dependents}"]));
+        c.checks[0].paths = vec!["**".into()];
+        let changed = paths(&["crates/core/src/a.rs"]);
+        let plan = plan_checks_in(&changed, &c, Some(&ws()));
+        assert!(plan.gate_of("cargo clippy -j4 -p app").is_some());
+        let covered = plan.gate_paths.get("lint");
+        assert!(covered.is_none_or(|p| p.is_empty()), "{covered:?}");
+        assert!(plan.unplanned.is_empty(), "no-checks keeps its rule");
+    }
+
+    #[test]
+    fn a_changed_crate_that_is_also_a_dependent_is_covered() {
+        let mut c = cfg_of(gate_rule(&[], &[], &["cargo clippy -j4 -p {dependents}"]));
+        c.checks[0].paths = vec!["crates/core/**".into()];
+        let changed = paths(&["crates/core/src/a.rs", "crates/app/src/b.rs"]);
+        let plan = plan_checks_in(&changed, &c, Some(&ws()));
+        let lint = &plan.gate_paths["lint"];
+        assert!(lint.contains("crates/app/src/b.rs"), "{lint:?}");
+        assert!(!lint.contains("crates/core/src/a.rs"), "{lint:?}");
     }
 
     #[test]

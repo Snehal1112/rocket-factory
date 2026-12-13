@@ -59,14 +59,9 @@ pub(crate) fn capped_list(names: &[String]) -> String {
     text
 }
 
-/// The files with an added test. `diff_text` is None when the diff file could not be read, which finds none.
-fn test_files_of(diff_text: Option<&str>, config: &Config) -> Vec<String> {
-    diff_text.map_or_else(Vec::new, |t| added_test_files(t, config))
-}
-
 /// True when the diff has a code path and no added test.
-pub(crate) fn no_tests_added(paths: &[String], diff_text: Option<&str>, config: &Config) -> bool {
-    !code_paths_of(paths, config).is_empty() && test_files_of(diff_text, config).is_empty()
+pub(crate) fn no_tests_added(paths: &[String], tests: &[String], config: &Config) -> bool {
+    !code_paths_of(paths, config).is_empty() && tests.is_empty()
 }
 
 /// The pass detail of the no-tests gate: the first test file and a count of the rest, else no code changed.
@@ -223,7 +218,8 @@ impl Engine<'_> {
                 if uncovered.is_empty() {
                     GateResult::Pass
                 } else {
-                    detail.push_str(&format!("; not covered: {}", capped_list(&uncovered)));
+                    // The reason comes first, so a long command list is the part that gets cut.
+                    detail = format!("not covered: {}; {detail}", capped_list(&uncovered));
                     GateResult::Note
                 }
             };
@@ -481,6 +477,20 @@ impl Engine<'_> {
         Ok(StageOutcome::Advanced(Stage::Build))
     }
 
+    /// The project paths of the files that hold a test added between two commits.
+    pub(crate) fn added_tests(&self, base: &str, head: &str) -> Result<Vec<String>, EngineError> {
+        let added = self.repo.added_lines(base, head).map_err(git_err)?;
+        let (paths, lines): (Vec<String>, Vec<Vec<String>>) =
+            added.into_iter().map(|a| (a.path, a.lines)).unzip();
+        let pairs: Vec<(String, Vec<String>)> = self
+            .repo
+            .scoped_paths(&paths)
+            .into_iter()
+            .zip(lines)
+            .collect();
+        Ok(added_test_files(&pairs, &self.config))
+    }
+
     /// Runs the checks. On a failure the job goes back to `build` with the trimmed output.
     pub fn checks_stage(&self) -> Result<StageOutcome, EngineError> {
         // Files outside the project folder park the job before any check runs.
@@ -500,14 +510,9 @@ impl Engine<'_> {
             }
             {
                 let (base, head) = self.job_range()?;
-                let whole = self
-                    .repo
-                    .diff_to_files(&base, &head, &self.job_dir)
-                    .map_err(git_err)?;
-                let text = std::fs::read_to_string(&whole.diff).ok();
-                let tests = test_files_of(text.as_deref(), &self.config);
+                let tests = self.added_tests(&base, &head)?;
                 let code = code_paths_of(&paths, &self.config);
-                if tests.is_empty() && !code.is_empty() {
+                if no_tests_added(&paths, &tests, &self.config) {
                     if self.config.require_tests {
                         let reason = format!("no test was added in {}", code_path_list(&code));
                         return self.park_gate(ParkKind::NoTests, reason, &paths);
@@ -638,67 +643,25 @@ mod gate_tests {
         assert!(no_checks_reason(&[], &[], &Config::default()).is_none());
     }
 
-    /// A diff with one added line per file, in the order given.
-    fn diff_of(files: &[(&str, &str)]) -> String {
-        files
-            .iter()
-            .map(|(path, line)| {
-                format!(
-                    "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1,1 +1,2 @@\n+{line}\n"
-                )
-            })
-            .collect()
-    }
-
     #[test]
-    fn no_tests_added_is_true_for_a_code_diff_with_neither_path_nor_marker() {
-        let diff = diff_of(&[("src/a.rs", "fn a() {}")]);
+    fn no_tests_added_is_true_for_a_code_diff_with_no_test_file() {
         assert!(no_tests_added(
             &paths(&["src/a.rs"]),
-            Some(&diff),
+            &[],
             &Config::default()
         ));
     }
 
     #[test]
-    fn a_test_path_or_a_marker_or_docs_only_is_not_flagged() {
+    fn a_test_file_or_docs_only_is_not_flagged() {
         let c = Config::default();
-        let with_path = diff_of(&[("src/a.rs", "x"), ("tests/a.rs", "x")]);
         assert!(!no_tests_added(
             &paths(&["src/a.rs", "tests/a.rs"]),
-            Some(&with_path),
+            &paths(&["tests/a.rs"]),
             &c
         ));
-        let with_marker = diff_of(&[("src/a.rs", "#[cfg(test)]")]);
-        assert!(!no_tests_added(
-            &paths(&["src/a.rs"]),
-            Some(&with_marker),
-            &c
-        ));
-        let docs = diff_of(&[("docs/a.md", "x")]);
-        assert!(!no_tests_added(&paths(&["docs/a.md"]), Some(&docs), &c));
-        assert!(!no_tests_added(&[], Some(&docs), &c));
-    }
-
-    #[test]
-    fn a_test_path_without_an_added_line_is_not_a_test() {
-        let diff = diff_of(&[("src/a.rs", "x")]);
-        assert!(no_tests_added(
-            &paths(&["src/a.rs", "tests/a.rs"]),
-            Some(&diff),
-            &Config::default()
-        ));
-    }
-
-    #[test]
-    fn an_unreadable_diff_counts_as_no_test() {
-        let c = Config::default();
-        assert!(no_tests_added(&paths(&["src/a.rs"]), None, &c));
-        assert!(no_tests_added(
-            &paths(&["tests/a.rs", "src/a.rs"]),
-            None,
-            &c
-        ));
+        assert!(!no_tests_added(&paths(&["docs/a.md"]), &[], &c));
+        assert!(!no_tests_added(&[], &[], &c));
     }
 
     #[test]

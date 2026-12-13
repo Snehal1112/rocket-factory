@@ -1,6 +1,6 @@
 use crate::error::Result;
 use crate::repo::{paths_of, short, Repo};
-use git2::{DiffFormat, DiffLine, DiffStatsFormat};
+use git2::{DiffFindOptions, DiffFormat, DiffLine, DiffStatsFormat};
 use std::fs;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -39,7 +39,46 @@ pub struct DiffCounts {
     pub deletions: usize,
 }
 
+/// The added lines of one file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddedLines {
+    /// The new path, relative to the repository root.
+    pub path: String,
+    /// The added lines without their line ending.
+    pub lines: Vec<String>,
+}
+
 impl Repo {
+    /// The added lines between two commits, per file, in diff order. A moved file gives only its new lines.
+    pub fn added_lines(&self, base: &str, head: &str) -> Result<Vec<AddedLines>> {
+        let mut diff = self.tree_diff(base, head)?;
+        let mut find = DiffFindOptions::new();
+        find.renames(true);
+        diff.find_similar(Some(&mut find))?;
+        let mut files: Vec<AddedLines> = Vec::new();
+        diff.print(DiffFormat::Patch, |delta, _hunk, line| {
+            if line.origin() != '+' {
+                return true;
+            }
+            let Some(path) = delta.new_file().path() else {
+                return true;
+            };
+            let path = path.to_string_lossy();
+            let text = String::from_utf8_lossy(line.content());
+            let text = text.strip_suffix('\n').unwrap_or(&text);
+            let text = text.strip_suffix('\r').unwrap_or(text).to_string();
+            match files.last_mut() {
+                Some(last) if last.path == path => last.lines.push(text),
+                _ => files.push(AddedLines {
+                    path: path.into_owned(),
+                    lines: vec![text],
+                }),
+            }
+            true
+        })?;
+        Ok(files)
+    }
+
     /// File and line counts between two commits. Nothing is written.
     pub fn diff_counts(&self, base: &str, head: &str) -> Result<DiffCounts> {
         let diff = self.tree_diff(base, head)?;
