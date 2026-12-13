@@ -54,6 +54,7 @@ mod tickets;
 mod tipfiles;
 mod tracker;
 mod waivers;
+mod work_source;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -80,7 +81,8 @@ pub use drafts::{find_draft, remove_draft, set_draft_stage, start_draft};
 pub use followups::{follow_ups, FollowUp};
 pub use gate_record::{record_gate, GateTarget};
 pub use intake::{
-    pick_next, run_intake, IntakeOutcome, STATE_DONE, STATE_NEEDS_HUMAN, STATE_RUNNING,
+    pick_next, run_intake, GithubSource, IntakeOutcome, STATE_DONE, STATE_NEEDS_HUMAN,
+    STATE_RUNNING,
 };
 pub use kb::{kb_prompt, kb_spec, parse_kb_reply, KbOutcome, KB_AGENT};
 pub use lease::{acquire_lease, lease_is_live, release_lease, Lease, LeaseError};
@@ -137,6 +139,7 @@ pub use waivers::{
     read_waivers, record_waiver, supersede_waivers, waived_blockers, waiver_tickets_step, Waiver,
     WAIVERS_FILE,
 };
+pub use work_source::{WorkItem, WorkKey, WorkSource};
 
 /// The start of the `NeedsConsent` text. factoryd matches it to answer a conflict.
 pub const NEEDS_CONSENT: &str = "needs consent:";

@@ -235,7 +235,7 @@ fn stage_follow_ups(
             ))));
         }
     }
-    if skip_intake && job.intake_issue.is_some() {
+    if skip_intake && job.is_intake() {
         return Ok(StageOutcome::Stop(
             report.skip(format!("job {id} is an intake job")),
         ));

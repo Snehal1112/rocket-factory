@@ -510,6 +510,51 @@ fn create_replacement_takes_the_index_and_cancels_the_target() {
     );
 }
 
+/// Marks job `id` with a stored card id, as an intake pass or a hand edit would.
+fn set_card(fx: &SeriesFixture, id: &str, card: &str) {
+    fx.driver
+        .store()
+        .update_job(id, |j| {
+            j.intake_card = Some(card.to_string());
+            Ok(())
+        })
+        .expect("card marker");
+}
+
+#[test]
+fn create_replacement_keeps_the_card_marker() {
+    let fx = risky_fixture();
+    let (one, _two) = two_plans(&fx);
+    write_target_spec(&fx, &one, GOOD_SPEC);
+    set_card(&fx, &one, "d9824bdc84454327be8b5b47500af6ce");
+    let fixed = fx.plan_file("plan-01-fixed.md", 1, "plan-02-b.md");
+    let request = Replacement {
+        feature: "fixes #12",
+        ..replace(&one, &fixed)
+    };
+    let made = create_replacement(&fx.driver, &request).expect("replace");
+    let new = fx.driver.job(&made.id).expect("new");
+    assert_eq!(
+        new.intake_card.as_deref(),
+        Some("d9824bdc84454327be8b5b47500af6ce")
+    );
+    assert!(new.issues.is_empty(), "{:?}", new.issues);
+}
+
+#[test]
+fn create_replacement_refuses_an_unreadable_card_id() {
+    let fx = risky_fixture();
+    let (one, _two) = two_plans(&fx);
+    write_target_spec(&fx, &one, GOOD_SPEC);
+    set_card(&fx, &one, "../x");
+    let fixed = fx.plan_file("plan-01-fixed.md", 1, "plan-02-b.md");
+    let err = create_replacement(&fx.driver, &replace(&one, &fixed)).expect_err("refused");
+    assert!(err.to_string().contains("intake marker"), "{err}");
+    let board = fx.driver.store().load().expect("board");
+    assert_eq!(board.jobs.len(), 2);
+    assert!(!board.jobs[0].cancelled);
+}
+
 #[test]
 fn create_replacement_checks_the_target_spec_without_a_spec_path() {
     let fx = risky_fixture();

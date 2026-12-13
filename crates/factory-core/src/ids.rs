@@ -33,6 +33,13 @@ pub fn slugify(text: &str) -> String {
     }
 }
 
+/// A Notion id as 32 lowercase hex characters, with the dashes removed. `None` for anything else,
+/// so an id from outside is safe to use in a path.
+pub fn normalize_notion_id(raw: &str) -> Option<String> {
+    let id = raw.replace('-', "").to_ascii_lowercase();
+    (id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit())).then_some(id)
+}
+
 pub fn job_dir_name(date: &str, id: &str, slug: &str) -> String {
     format!("{date}-{id}-{slug}")
 }
@@ -98,6 +105,25 @@ mod tests {
 
     fn s(items: &[&str]) -> Vec<String> {
         items.iter().map(|i| i.to_string()).collect()
+    }
+
+    #[test]
+    fn a_notion_id_is_32_hex_characters_or_nothing() {
+        let plain = "d9824bdc84454327be8b5b47500af6ce";
+        assert_eq!(
+            normalize_notion_id("D9824BDC-8445-4327-be8b-5b47500af6ce").as_deref(),
+            Some(plain)
+        );
+        assert_eq!(normalize_notion_id(plain).as_deref(), Some(plain));
+        for bad in [
+            "",
+            "../x",
+            "d9824bdc",
+            "g9824bdc84454327be8b5b47500af6ce",
+            " d9824bdc84454327be8b5b47500af6ce",
+        ] {
+            assert_eq!(normalize_notion_id(bad), None, "{bad}");
+        }
     }
 
     #[test]

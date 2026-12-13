@@ -105,7 +105,9 @@ pub use gate::{
 };
 pub use home::Home;
 pub use homeconfig::HomeConfig;
-pub use ids::{job_dir_name, next_job_id, next_series_id, normalize_id, slugify};
+pub use ids::{
+    job_dir_name, next_job_id, next_series_id, normalize_id, normalize_notion_id, slugify,
+};
 pub use layout::{
     agent_files_rel_dir, agents_file, claude_commands_dir, codex_home_from_env,
     codex_home_skills_dir, codex_skills_dir, codex_user_skill_roots,

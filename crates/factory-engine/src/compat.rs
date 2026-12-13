@@ -392,7 +392,7 @@ impl Driver {
 
     /// The tracker a post-merge step of `job` may use. An intake job gets one that refuses every write.
     pub fn tracker_for(&self, job: &Job) -> Box<dyn crate::Tracker + '_> {
-        if job.intake_issue.is_some() {
+        if job.is_intake() {
             Box::new(crate::tracker::GuardedTracker::new(self.raw_tracker()))
         } else {
             Box::new(self.raw_tracker())
