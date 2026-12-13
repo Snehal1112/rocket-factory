@@ -153,19 +153,19 @@ fn own_text(block: &Value) -> Result<(String, Children), Stop> {
     let words = || -> Result<String, Stop> { field_text(body()?, "rich_text") };
     Ok(match kind {
         "paragraph" | "toggle" => (words()?, Children::Indented),
-        "heading_1" => (prefixed("# ", words()?), Children::Indented),
-        "heading_2" => (prefixed("## ", words()?), Children::Indented),
-        "heading_3" => (prefixed("### ", words()?), Children::Indented),
-        "heading_4" => (prefixed("#### ", words()?), Children::Indented),
-        "bulleted_list_item" => (prefixed("- ", words()?), Children::Indented),
-        "numbered_list_item" => (prefixed("1. ", words()?), Children::Indented),
+        "heading_1" => (prefixed("# ", one_line(&words()?)), Children::Indented),
+        "heading_2" => (prefixed("## ", one_line(&words()?)), Children::Indented),
+        "heading_3" => (prefixed("### ", one_line(&words()?)), Children::Indented),
+        "heading_4" => (prefixed("#### ", one_line(&words()?)), Children::Indented),
+        "bulleted_list_item" => (list_item("- ", words()?), Children::Indented),
+        "numbered_list_item" => (list_item("1. ", words()?), Children::Indented),
         "to_do" => {
             let mark = if bool_field(body()?, "checked")? {
                 "- [x] "
             } else {
                 "- [ ] "
             };
-            (prefixed(mark, words()?), Children::Indented)
+            (list_item(mark, words()?), Children::Indented)
         }
         "quote" | "callout" => (quoted(&words()?), Children::Indented),
         "code" => {
@@ -203,7 +203,11 @@ fn row(body: &Value) -> Result<String, Stop> {
         .get("cells")
         .and_then(Value::as_array)
         .ok_or(NotionError::Reply("cells"))?;
-    let texts: Option<Vec<String>> = cells.iter().map(rich_text).collect();
+    // A pipe or a line break would make one cell look like two.
+    let texts: Option<Vec<String>> = cells
+        .iter()
+        .map(|cell| rich_text(cell).map(|text| one_line(&text).replace('|', "\\|")))
+        .collect();
     let texts = texts.ok_or(Stop::Refused(UNSUPPORTED))?;
     Ok(format!("| {} |", texts.join(" | ")))
 }
@@ -215,6 +219,18 @@ fn prefixed(mark: &str, text: String) -> String {
     } else {
         format!("{mark}{text}")
     }
+}
+
+/// Like `prefixed`, with the later lines indented so they stay in the item.
+fn list_item(mark: &str, text: String) -> String {
+    match text.split_once('\n') {
+        Some((first, rest)) => format!("{mark}{first}\n{}", indent(rest)),
+        None => prefixed(mark, text),
+    }
+}
+
+fn one_line(text: &str) -> String {
+    text.lines().collect::<Vec<_>>().join(" ")
 }
 
 fn quoted(text: &str) -> String {

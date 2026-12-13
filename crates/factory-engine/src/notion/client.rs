@@ -1,5 +1,6 @@
 //! The HTTP rules of the Notion API: address, headers, limits and retries.
 //! No error holds the token or text from the server.
+//! `ureq` does not redact its trace logs, so keep the `tracing-log` bridge off or filter `ureq`.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -215,7 +216,7 @@ impl NotionClient {
     /// Adds a plain text comment to a page.
     pub fn add_comment(&self, page_id: &str, text: &str) -> Result<(), NotionError> {
         let body = json!({
-            "parent": {"page_id": page_id},
+            "parent": {"page_id": id(page_id)?},
             "rich_text": [{"text": {"content": text}}],
         });
         self.send(Method::Post, "/v1/comments", &body, Repeat::OnlyWhenLimited)?;
@@ -224,7 +225,7 @@ impl NotionClient {
 
     /// The name of a user, when Notion gives one.
     pub fn user_name(&self, user_id: &str) -> Result<Option<String>, NotionError> {
-        let user = self.get(&format!("/v1/users/{user_id}"))?;
+        let user = self.get(&format!("/v1/users/{}", id(user_id)?))?;
         Ok(user.get("name").and_then(Value::as_str).map(str::to_string))
     }
 
@@ -417,4 +418,16 @@ fn error_code(response: &mut Response<Body>) -> &'static str {
         .find(|known| Some(**known) == code)
         .copied()
         .unwrap_or("unknown_code")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A real timeout takes `TIMEOUT`, so the error is built by hand.
+    #[test]
+    fn a_timeout_is_named() {
+        let error = transport(&ureq::Error::Timeout(ureq::Timeout::Global));
+        assert_eq!(error.to_string(), "cannot reach Notion: timed out");
+    }
 }

@@ -107,6 +107,20 @@ fn a_missing_retry_after_waits_one_second() {
 }
 
 #[test]
+fn a_retry_after_that_is_not_a_number_waits_one_second() {
+    let limited = Reply::json(429, json!({})).header("Retry-After", "soon");
+    assert_eq!(waits_after(limited), [1]);
+}
+
+#[test]
+fn a_new_client_has_the_fixed_address_and_hides_the_token() {
+    let server = FakeNotion::start(vec![]);
+    let shown = format!("{:?}", NotionClient::new(server.secret()));
+    assert!(shown.contains("https://api.notion.com"), "{shown}");
+    assert!(!shown.contains("topsecret"), "{shown}");
+}
+
+#[test]
 fn three_limited_replies_end_the_call() {
     let limited = || Reply::json(429, json!({"code": "rate_limited"}));
     let server = FakeNotion::start(vec![limited(), limited(), limited(), limited()]);
@@ -136,20 +150,20 @@ fn a_read_is_retried_after_a_server_error() {
         Reply::json(503, json!({})),
         Reply::json(200, json!({"name": "Alice"})),
     ]);
-    let name = client(&server).user_name("u1").expect("second try works");
+    let name = client(&server).user_name(EDITOR).expect("second try works");
     assert_eq!(name.as_deref(), Some("Alice"));
     let seen = server.seen();
     assert_eq!(seen.len(), 2);
     assert_eq!(
         (seen[1].method.as_str(), seen[1].url.as_str()),
-        ("GET", "/v1/users/u1")
+        ("GET", format!("/v1/users/{EDITOR}").as_str())
     );
 }
 
 #[test]
 fn a_user_without_a_name_has_none() {
     let server = FakeNotion::start(vec![Reply::json(200, json!({"name": null}))]);
-    assert_eq!(client(&server).user_name("u1").expect("reads"), None);
+    assert_eq!(client(&server).user_name(EDITOR).expect("reads"), None);
 }
 
 #[test]
@@ -157,7 +171,7 @@ fn a_dropped_connection_is_retried_for_a_read_only() {
     let server = FakeNotion::start(vec![]);
     let (base, count) = hang_up_server();
     let client = NotionClient::with_base(&base, server.secret(), no_sleep);
-    let err = client.user_name("u1").expect_err("no reply");
+    let err = client.user_name(EDITOR).expect_err("no reply");
     assert_eq!(err.to_string(), "cannot reach Notion: connection failed");
     assert_eq!(count.swap(0, Ordering::SeqCst), 3);
     client.add_comment(PAGE, "hello").expect_err("no reply");
@@ -213,7 +227,7 @@ fn an_error_has_no_text_from_the_server() {
 #[test]
 fn a_reply_that_is_not_json_is_an_error() {
     let server = FakeNotion::start(vec![Reply::text(200, "<html>")]);
-    let err = client(&server).user_name("u1").expect_err("not json");
+    let err = client(&server).user_name(EDITOR).expect_err("not json");
     assert!(matches!(err, NotionError::Reply(_)), "{err:?}");
     assert_eq!(server.seen().len(), 1);
 }
@@ -222,7 +236,7 @@ fn a_reply_that_is_not_json_is_an_error() {
 fn a_reply_over_the_limit_is_an_error() {
     let big = format!("\"{}\"", "x".repeat(10 * 1024 * 1024));
     let server = FakeNotion::start(vec![Reply::text(200, &big)]);
-    let err = client(&server).user_name("u1").expect_err("too long");
+    let err = client(&server).user_name(EDITOR).expect_err("too long");
     assert_eq!(
         err.to_string(),
         "unexpected reply from Notion: the reply is over 10 MB"
@@ -600,6 +614,8 @@ fn an_id_that_is_not_an_id_is_never_sent() {
         client.children(bad, 1).expect_err("children"),
         client.set_choice(bad, &DONE).expect_err("set"),
         client.create_page(bad, &page).expect_err("create"),
+        client.add_comment(bad, "hello").expect_err("comment"),
+        client.user_name(bad).expect_err("user"),
     ] {
         assert!(matches!(err, NotionError::Reply(_)), "{err:?}");
     }

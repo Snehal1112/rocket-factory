@@ -113,6 +113,32 @@ fn a_block_off_the_list_refuses_the_card() {
 }
 
 #[test]
+fn a_soft_line_break_stays_inside_its_block() {
+    let blocks = vec![
+        worded("heading_2", "a\nb"),
+        worded("bulleted_list_item", "a\nb"),
+        worded("numbered_list_item", "a\nb"),
+        block(
+            "to_do",
+            json!({"rich_text": [text("a\nb")], "checked": false}),
+        ),
+    ];
+    assert_eq!(
+        read_text(vec![list(blocks)]),
+        "## a b\n\n- a\n  b\n\n1. a\n  b\n\n- [ ] a\n  b"
+    );
+}
+
+#[test]
+fn a_table_cell_cannot_look_like_two() {
+    let row = block(
+        "table_row",
+        json!({"cells": [[text("a|b\nc")], [text("d")]]}),
+    );
+    assert_eq!(read_text(vec![list(vec![row])]), "| a\\|b c | d |");
+}
+
+#[test]
 fn every_own_content_block_is_read() {
     let blocks = vec![
         worded("paragraph", "p"),
