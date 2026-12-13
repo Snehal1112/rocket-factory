@@ -289,7 +289,8 @@ test("a checks-failed card with a resume offers retry and rework chips", () => {
   const html = board.renderCard(makeJob({ stage: "needs-human", park_kind: "checks-failed", park_resume: "rereview" }));
   assert.match(html, /factory retry 001/);
   assert.match(html, /factory rework 001/);
-  assert.doesNotMatch(html, /factory approve/);
+  assert.doesNotMatch(html, /factory approve 001"/);
+  assert.match(html, /factory approve 001 --override/);
 });
 
 test("a series-waiting park in the needs-you list offers no approve", () => {
@@ -1389,4 +1390,54 @@ test("the strip sits directly under the title and the chips stay put without a r
   const without = board.renderCard(makeJob({ stage: "review", gates: null }));
   assert.doesNotMatch(without, /<p class="feature">[^<]*<\/p><div class="chips"/);
   assert.ok(without.indexOf('class="chips"') > without.indexOf('class="meta"'));
+});
+
+const FAILED = { stage: "needs-human", park_kind: "checks-failed", park_resume: "rereview", reason: "checks failed: cargo test" };
+
+test("a failed-checks card offers approve anyway", () => {
+  const job = makeJob({ ...FAILED, reviews: { code: "pass" }, actions: ["retry", "approve", "rework", "cancel"] });
+  const html = board.renderCard(job);
+  assert.match(html, /<button[^>]*data-act-override="1"[^>]*>Approve anyway<\/button>/);
+  assert.equal(board.approveCommand(job), 'factory approve 001 --override "<reason>"');
+  assert.match(html, /data-copy="factory approve 001 --override &quot;&lt;reason&gt;&quot;"/);
+});
+
+test("open blockers add the waiver to the command", () => {
+  const job = makeJob({
+    ...FAILED,
+    last_review: { round: 2, verdict: "changes", blockers: 2, file: "review-2.md" },
+    reviews: { code: "pending", security: "pending" },
+  });
+  assert.equal(board.approveBlocked(job), false);
+  assert.equal(board.approveCommand(job), 'factory approve 001 --override "<reason>" --waive "<reason>"');
+  assert.match(board.renderCard(job), /factory approve 001 --override/);
+});
+
+test("failed setup and tampering offer no approve", () => {
+  for (const kind of ["setup-failed", "builder-tampered"]) {
+    for (const park_resume of ["build", ""]) {
+      const job = makeJob({ stage: "needs-human", park_kind: kind, park_resume, reason: "r", actions: ["retry", "rework", "cancel"] });
+      const html = board.renderCard(job);
+      assert.doesNotMatch(html, /factory approve/);
+      assert.doesNotMatch(html, /Approve/);
+      assert.equal(board.approveCommand(job), "");
+    }
+  }
+});
+
+test("a merged card counts failed gates", () => {
+  const states = {};
+  GATE_ORDER.forEach((g, i) => {
+    states[g] = i < 13 ? "pass" : i === 13 ? "fail" : i === 14 ? "waived" : "not-reached";
+  });
+  assert.equal(board.gateSummary(makeJob({ stage: "merged", gates: gatesOf(states) })), "13 passed · 1 failed · 1 note");
+});
+
+test("an override reason is escaped", () => {
+  const gates = gatesOf({ approve: "note" });
+  gates.list.find((g) => g.gate === "approve").detail = '<b>x</b> "y"';
+  const html = board.renderCard(makeJob({ stage: "merged", gates }));
+  assert.doesNotMatch(html, /<b>x<\/b>/);
+  assert.match(html, /&lt;b&gt;x&lt;\/b&gt; &quot;y&quot;<\/span>/);
+  assert.match(html, /title="approve: &lt;b&gt;x&lt;\/b&gt; &quot;y&quot;"/);
 });

@@ -94,6 +94,15 @@
     return { waive_reason: text };
   }
 
+  // The approve body for failed checks. Open blockers also send the same reason as the waiver.
+  function buildOverrideBody(reason, blockersOpen) {
+    const text = String(reason || "").trim();
+    if (!text) return { error: "Enter a reason to approve this job." };
+    if (/[\r\n]/.test(text)) return { error: "The reason must be one line." };
+    if (text.length > NOTE_MAX) return { error: `The reason is ${text.length} characters, ${NOTE_MAX} at most.` };
+    return blockersOpen ? { override_reason: text, waive_reason: text } : { override_reason: text };
+  }
+
   function buildCancelBody(reason, force) {
     const body = {};
     const text = String(reason || "").trim();
@@ -111,19 +120,48 @@
     return `Cancel job ${job.id}`;
   }
 
-  // True when open changes wait on a review with no verdict, so no approve can merge the job. Same rule
-  // as approveBlocked in board.js, which this file does not load.
-  function approveBlocked(job) {
-    const reviews = (job && job.reviews) || {};
-    const done = (state) => ["pass", "changes", "skipped"].includes(state);
-    const missing = !done(reviews.code) || ("security" in reviews && !done(reviews.security));
-    return Boolean(job && job.last_review && job.last_review.verdict === "changes") && missing;
+  // True when the job stopped on failed checks. Same rule as checksFailed in board.js, which this file does not load.
+  function checksFailed(job) {
+    return Boolean(job) && job.stage === "needs-human" && job.park_kind === "checks-failed";
   }
 
-  // The buttons a job card shows, in order. A blocked job has no approve button.
+  function openChanges(job) {
+    return Boolean(job && job.last_review && job.last_review.verdict === "changes");
+  }
+
+  const REVIEW_DONE = ["pass", "changes", "skipped"];
+
+  // True when open changes wait on a review with no verdict, so no approve can merge the job. Same rule
+  // as approveBlocked in board.js. An override accepts a review that did not finish.
+  function approveBlocked(job) {
+    const reviews = (job && job.reviews) || {};
+    const missing = !REVIEW_DONE.includes(reviews.code) || ("security" in reviews && !REVIEW_DONE.includes(reviews.security));
+    return openChanges(job) && missing && !checksFailed(job);
+  }
+
+  // The buttons a job card shows, in order. A blocked job has no approve button, and neither has a job
+  // with nothing to merge. Failed checks add one, which asks for a reason.
   function jobActions(job) {
     const list = baseActions(job);
-    return approveBlocked(job) ? list.filter((name) => name !== "approve") : list;
+    if (approveBlocked(job) || (job && ["setup-failed", "builder-tampered"].includes(job.park_kind))) {
+      return list.filter((name) => name !== "approve");
+    }
+    const at = list.indexOf("retry");
+    if (checksFailed(job) && !list.includes("approve") && at >= 0) list.splice(at + 1, 0, "approve");
+    return list;
+  }
+
+  // The text above the override dialog field: the reason the checks failed and what no review covered.
+  function overrideWarning(job) {
+    const parts = [String((job && job.reason) || "The checks failed.").trim()];
+    if (Object.values((job && job.reviews) || {}).some((state) => !REVIEW_DONE.includes(state))) {
+      parts.push("The last fix was not reviewed.");
+    }
+    if (openChanges(job)) {
+      const blockers = Number(job.last_review.blockers) || 0;
+      parts.push(blockers === 1 ? "1 review blocker is still open." : `${blockers} review blockers are still open.`);
+    }
+    return parts.join(" ");
   }
 
   function baseActions(job) {
@@ -230,6 +268,10 @@
     buildCreateBody,
     buildReworkBody,
     buildWaiveBody,
+    buildOverrideBody,
+    overrideWarning,
+    checksFailed,
+    openChanges,
     buildCancelBody,
     cancelTitle,
     approveBlocked,
