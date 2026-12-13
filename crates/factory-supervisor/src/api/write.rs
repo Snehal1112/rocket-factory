@@ -55,6 +55,7 @@ struct ApproveBody {
     without_review: Option<bool>,
     waive_reason: Option<String>,
     override_reason: Option<String>,
+    head: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -427,6 +428,7 @@ fn approve_inner(
         without_review,
         b.waive_reason.as_deref(),
         b.override_reason.as_deref(),
+        b.head.as_deref(),
         (deps.now_ms)(),
     )
     .map_err(refusal)?;
@@ -1061,6 +1063,59 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    fn stored_request(f: &Fx) -> crate::Request {
+        match &crate::queue::list(&f.home)[0] {
+            crate::QueueItem::Ok(req) => req.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_outdated_head_is_a_conflict() {
+        let f = fx();
+        parked(
+            &f,
+            "needs-human",
+            &format!(r#""head":"{}""#, "b".repeat(40)),
+        );
+        let body = json!({"head": "a".repeat(40), "without_review": true}).to_string();
+        let r = post(&f, "/projects/good/jobs/1/approve", body.as_bytes());
+        assert_eq!(code(&r), (409, "conflict".to_string()), "{}", r.body);
+        let msg = r.body["error"]["message"].as_str().expect("message");
+        assert!(msg.contains("moved from"), "{msg}");
+        assert_eq!(queued(&f), 0);
+    }
+
+    #[test]
+    fn a_bad_head_is_a_bad_request() {
+        let f = fx();
+        parked(
+            &f,
+            "needs-human",
+            &format!(r#""head":"{}""#, "b".repeat(40)),
+        );
+        let r = post(&f, "/projects/good/jobs/1/approve", br#"{"head":"abc"}"#);
+        assert_eq!(code(&r), (400, "bad_request".to_string()), "{}", r.body);
+        assert_eq!(queued(&f), 0);
+    }
+
+    #[test]
+    fn a_head_goes_with_a_reason() {
+        let f = fx();
+        let sha = "c".repeat(40);
+        parked(
+            &f,
+            "needs-human",
+            &format!(r#"{CHECKS_FAILED},"head":"{sha}""#),
+        );
+        let body = json!({"head": sha, "override_reason": "x"}).to_string();
+        let r = post(&f, "/projects/good/jobs/1/approve", body.as_bytes());
+        assert_eq!(r.status, 202, "{}", r.body);
+        let req = stored_request(&f);
+        assert_eq!(req.head.as_deref(), Some(sha.as_str()));
+        assert_eq!(req.override_reason.as_deref(), Some("x"));
     }
 
     #[test]

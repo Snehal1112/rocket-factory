@@ -101,6 +101,9 @@ fn args_of(req: &Request) -> Vec<String> {
                 // The `=` form keeps a reason that starts with a dash from reading as a flag.
                 args.push(format!("--waive={reason}"));
             }
+            if let Some(head) = &req.head {
+                args.push(format!("--head={head}"));
+            }
         }
         Action::Retry => {
             args.push("retry".to_string());
@@ -335,6 +338,21 @@ pub(crate) mod tests {
         assert_eq!(
             args_of(&waive),
             ["--project", "p", "approve", "7", "--waive=known flake"]
+        );
+    }
+
+    #[test]
+    fn approve_args_carry_the_head() {
+        let sha = "a".repeat(40);
+        let with = req(Action::Approve, false).at_head(&sha).expect("approve");
+        assert_eq!(
+            args_of(&with),
+            ["--project", "p", "approve", "7", &format!("--head={sha}")]
+        );
+        let without = args_of(&req(Action::Approve, false));
+        assert!(
+            !without.iter().any(|a| a.starts_with("--head")),
+            "{without:?}"
         );
     }
 
