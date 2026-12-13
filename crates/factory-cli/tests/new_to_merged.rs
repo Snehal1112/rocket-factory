@@ -1029,6 +1029,45 @@ fn a_refused_head_changes_nothing() -> TestResult {
 }
 
 #[test]
+fn a_head_for_a_job_without_one_is_refused() {
+    let fx = Fixture::with_risk_path("docs/**");
+    parked_without_review(&fx);
+    let store = factory_engine::BoardStore::new(
+        &factory_core::Layout::in_repo(&fx.root).board_file(),
+        std::time::Duration::from_secs(15),
+    );
+    store
+        .update_job("001", |j| {
+            j.head = None;
+            Ok(())
+        })
+        .expect("clear head");
+    let before = fx.main_tip();
+    let e = fx
+        .run(&[
+            "approve",
+            "1",
+            "--without-review",
+            "--head",
+            &"a".repeat(40),
+        ])
+        .expect_err("no head");
+    assert!(
+        e.to_string().contains("has no commit, but you approved"),
+        "{e}"
+    );
+    let show = fx.run(&["show", "1"]).expect("show");
+    assert!(show.contains("\"stage\": \"needs-human\""), "{show}");
+    assert_eq!(fx.main_tip(), before);
+    for entry in std::fs::read_dir(fx.root.join(".superpowers/sdd"))
+        .expect("sdd")
+        .flatten()
+    {
+        assert!(!entry.path().join("waivers.json").exists());
+    }
+}
+
+#[test]
 fn a_bad_head_is_refused() -> TestResult {
     let sc = parked_with_changes()?;
     let e = sc
@@ -1297,6 +1336,30 @@ fn tickets_with_minor_tickets_off_says_so() -> TestResult {
 }
 
 #[test]
+fn a_refused_rework_keeps_the_waiver() -> TestResult {
+    let sc = parked_with_changes()?;
+    // A dirty main parks the waived approve as main busy.
+    std::fs::write(sc.root.join("README.md"), "dirty\n")?;
+    let out = sc.run(&["approve", "1", "--waive", "accepted for now"])?;
+    assert!(out.contains("main busy"), "{out}");
+    std::fs::write(sc.root.join("README.md"), "demo\n")?;
+    let store = factory_engine::BoardStore::new(
+        &factory_core::Layout::in_repo(&sc.root).board_file(),
+        std::time::Duration::from_secs(15),
+    );
+    let owner = format!("driver-{}-1", std::process::id());
+    factory_engine::acquire_lease(&store, "001", &owner, 600.0, factory_engine::now_secs())?;
+    let e = sc
+        .run(&["rework", "--force", "--", "1", "fix it"])
+        .expect_err("leased");
+    assert!(e.to_string().contains("leased by driver-"), "{e}");
+    let waivers: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(job_file(&sc, "waivers.json"))?)?;
+    assert_ne!(waivers[0]["superseded"], true, "{waivers}");
+    Ok(())
+}
+
+#[test]
 fn a_rework_supersedes_a_waiver_that_never_merged() -> TestResult {
     let tracker = std::sync::Arc::new(CountCreates::default());
     let sc = reworkable(
@@ -1532,6 +1595,27 @@ fn rework_writes_the_user_note_for_a_mid_task_rework() -> TestResult {
         "use the small helper"
     );
     assert!(job_file(&sc, "rework-note.md").exists());
+    Ok(())
+}
+
+#[test]
+fn an_approve_after_a_rework_is_refused() -> TestResult {
+    let sc = parked_with_changes()?;
+    let seen = sc.job("1")?.head.expect("head");
+    sc.run(&["rework", "1", "fix the token"])?;
+    let round = sc.job("1")?.round;
+    let tip = sc.main_tip()?;
+    let e = sc
+        .run(&["approve", "1", "--waive", "x", "--head", &seen])
+        .expect_err("stale approve");
+    assert!(e.to_string().contains("is in stage build"), "{e}");
+    assert_eq!(sc.stage("001")?, "build");
+    assert_eq!(sc.main_tip()?, tip);
+    assert!(!job_file(&sc, "waivers.json").exists());
+    assert_eq!(
+        std::fs::read_to_string(job_file(&sc, &format!("user-note-r{round}.md")))?,
+        "fix the token"
+    );
     Ok(())
 }
 

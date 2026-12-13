@@ -96,6 +96,149 @@ fn approve_is_refused_while_another_driver_holds_the_project() {
         .contains("\"stage\": \"needs-human\""));
 }
 
+/// Every file of the job folder with its content, in path order.
+fn job_files(fx: &Fixture) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<(std::path::PathBuf, Vec<u8>)>) {
+        for entry in std::fs::read_dir(dir).expect("read dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else {
+                let content = std::fs::read(&path).expect("read file");
+                out.push((path, content));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&fx.root.join(".superpowers/sdd"), &mut out);
+    out.sort();
+    out
+}
+
+/// The board without the lease expiry, which a refused command may rewrite with another rounding.
+fn board_text(fx: &Fixture) -> serde_json::Value {
+    let text = std::fs::read_to_string(factory_core::Layout::in_repo(&fx.root).board_file())
+        .expect("read board");
+    let mut board: serde_json::Value = serde_json::from_str(&text).expect("parse board");
+    for job in board["jobs"].as_array_mut().expect("jobs") {
+        if let Some(lease) = job.get_mut("lease").and_then(|l| l.as_object_mut()) {
+            lease.remove("expires");
+        }
+    }
+    board
+}
+
+fn status_is_free(fx: &Fixture) -> bool {
+    fx.run(&["status"])
+        .expect("status")
+        .starts_with("project: free")
+}
+
+#[test]
+fn approve_judges_the_job_only_under_the_lease() {
+    // The job is in stage build, so a check before the lease would name the stage.
+    let fx = Fixture::new();
+    new_job(&fx);
+    fx.hold_lease("001", &format!("driver-{}-1", std::process::id()));
+    let e = fx.run(&["approve", "1"]).expect_err("leased");
+    assert!(e.to_string().contains("leased by driver-"), "{e}");
+    hold_project(&fx, "someone-else", now_secs());
+    let e = fx.run(&["approve", "1"]).expect_err("busy");
+    assert!(e.to_string().contains("project is busy"), "{e}");
+}
+
+#[test]
+fn approve_is_refused_while_the_job_is_leased() {
+    let fx = Fixture::with_risk_path("docs/**");
+    new_job(&fx);
+    assert!(fx
+        .run(&["run", "1"])
+        .expect("run")
+        .starts_with("needs-human"));
+    fx.hold_lease("001", &format!("driver-{}-1", std::process::id()));
+    let (board, tip, files) = (board_text(&fx), fx.main_tip(), job_files(&fx));
+    let e = fx.run(&["approve", "1"]).expect_err("leased");
+    assert!(e.to_string().contains("leased by driver-"), "{e}");
+    assert_eq!(board_text(&fx), board);
+    assert_eq!(fx.main_tip(), tip);
+    assert_eq!(job_files(&fx), files);
+    assert!(status_is_free(&fx));
+}
+
+#[test]
+fn a_refused_approve_releases_both_leases() {
+    let fx = Fixture::new();
+    new_job(&fx);
+    let e = fx.run(&["approve", "1"]).expect_err("wrong stage");
+    assert!(e.to_string().contains("is in stage build"), "{e}");
+    assert!(job_lease(&fx).is_none());
+    assert!(status_is_free(&fx));
+}
+
+#[test]
+fn an_unknown_job_is_named_in_a_busy_project() {
+    let fx = Fixture::new();
+    new_job(&fx);
+    hold_project(&fx, "someone-else", now_secs());
+    let e = fx.run(&["approve", "99"]).expect_err("unknown job");
+    assert!(e.to_string().contains("no job with id 099"), "{e}");
+    let e = fx.run(&["rework", "99", "note"]).expect_err("unknown job");
+    assert!(e.to_string().contains("no job with id 099"), "{e}");
+}
+
+/// A job that `run` parked in needs-human.
+fn parked_job() -> Fixture {
+    let fx = Fixture::with_risk_path("docs/**");
+    new_job(&fx);
+    assert!(fx
+        .run(&["run", "1"])
+        .expect("run")
+        .starts_with("needs-human"));
+    fx
+}
+
+#[test]
+fn rework_is_refused_while_the_job_is_leased() {
+    let fx = parked_job();
+    fx.hold_lease("001", &format!("driver-{}-1", std::process::id()));
+    let (board, files) = (board_text(&fx), job_files(&fx));
+    let e = fx.run(&["rework", "1", "note"]).expect_err("leased");
+    assert!(e.to_string().contains("leased by driver-"), "{e}");
+    assert_eq!(board_text(&fx), board);
+    assert_eq!(job_files(&fx), files);
+}
+
+#[test]
+fn rework_judges_the_job_only_under_the_lease() {
+    // The job is in stage build, so a check before the lease would name the stage.
+    let fx = Fixture::new();
+    new_job(&fx);
+    fx.hold_lease("001", &format!("driver-{}-1", std::process::id()));
+    let e = fx.run(&["rework", "1", "note"]).expect_err("leased");
+    assert!(e.to_string().contains("leased by driver-"), "{e}");
+}
+
+#[test]
+fn rework_works_in_a_busy_project_and_releases_its_lease() {
+    let fx = parked_job();
+    hold_project(&fx, "someone-else", now_secs());
+    let out = fx.run(&["rework", "1", "note"]).expect("rework");
+    assert!(out.contains("back to build"), "{out}");
+    assert!(job_lease(&fx).is_none());
+    assert!(fx
+        .run(&["status"])
+        .expect("status")
+        .starts_with("project: busy, job 003 (owner someone-else, "));
+}
+
+#[test]
+fn rework_takes_over_a_dead_owner_lease() {
+    let fx = parked_job();
+    fx.hold_lease("001", DEAD_OWNER);
+    let out = fx.run(&["rework", "1", "note"]).expect("rework");
+    assert!(out.contains("back to build"), "{out}");
+}
+
 #[test]
 fn approve_releases_the_project_lease_after_the_merge() {
     let fx = Fixture::with_risk_path("docs/**");

@@ -417,13 +417,20 @@ impl Job {
     }
 
     /// The refusal for an approve made on the commit `seen`, or `None` when the job still has it.
-    /// A job with no head cannot have moved. The heads compare without case.
+    /// A job with no head has no commit to approve, so a sent head is refused. The heads compare
+    /// without case.
     pub fn moved_refusal(&self, seen: &str) -> Option<String> {
-        let head = self.head.as_deref()?;
+        let short = |sha: &str| sha.get(..7).unwrap_or(sha).to_string();
+        let Some(head) = self.head.as_deref() else {
+            return Some(format!(
+                "job {} has no commit, but you approved {}, look at it again",
+                self.id,
+                short(seen)
+            ));
+        };
         if head.eq_ignore_ascii_case(seen) {
             return None;
         }
-        let short = |sha: &str| sha.get(..7).unwrap_or(sha).to_string();
         Some(format!(
             "job {} moved from {} to {} since you approved it, look at it again",
             self.id,
@@ -815,8 +822,15 @@ mod tests {
     fn a_head_compares_without_case() {
         let j = job_with_head(Some("a".repeat(40)));
         assert_eq!(j.moved_refusal(&"A".repeat(40)), None);
-        let none = job_with_head(None);
-        assert_eq!(none.moved_refusal(&"a".repeat(40)), None);
+    }
+
+    #[test]
+    fn a_head_for_a_job_without_one_is_refused() {
+        let j = job_with_head(None);
+        assert_eq!(
+            j.moved_refusal(&"a".repeat(40)).as_deref(),
+            Some("job 012 has no commit, but you approved aaaaaaa, look at it again")
+        );
     }
 
     fn at(id: &str, sid: &str, index: u32, cancelled: bool) -> Job {

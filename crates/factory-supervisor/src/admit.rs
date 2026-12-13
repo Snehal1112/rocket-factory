@@ -383,6 +383,20 @@ mod tests {
     }
 
     #[test]
+    fn queue_approve_refuses_a_head_for_a_job_without_one() {
+        let (_t, home) = fixture();
+        parked(&home, r#""cancelled":false"#);
+        let a = "a".repeat(40);
+        let err = queue_approve(&home, "good", "1", true, None, None, Some(&a), 1)
+            .expect_err("no commit");
+        assert!(
+            matches!(&err, Refusal::Conflict(m) if m.contains("has no commit")),
+            "{err:?}"
+        );
+        assert!(queue::list(&home).is_empty());
+    }
+
+    #[test]
     fn queue_approve_stores_the_head() {
         let a = "a".repeat(40);
         let b = "b".repeat(40);

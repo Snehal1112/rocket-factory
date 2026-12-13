@@ -1089,6 +1089,18 @@ mod tests {
     }
 
     #[test]
+    fn a_head_for_a_job_without_one_is_a_conflict() {
+        let f = fx();
+        parked(&f, "needs-human", r#""cancelled":false"#);
+        let body = json!({"head": "a".repeat(40), "without_review": true}).to_string();
+        let r = post(&f, "/projects/good/jobs/1/approve", body.as_bytes());
+        assert_eq!(code(&r), (409, "conflict".to_string()), "{}", r.body);
+        let msg = r.body["error"]["message"].as_str().expect("message");
+        assert!(msg.contains("has no commit"), "{msg}");
+        assert_eq!(queued(&f), 0);
+    }
+
+    #[test]
     fn a_bad_head_is_a_bad_request() {
         let f = fx();
         parked(
