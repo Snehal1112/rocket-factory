@@ -171,6 +171,9 @@ pub struct Job {
     /// The GitHub issue number this job fixes for the issue queue. Absent for every other job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intake_issue: Option<u32>,
+    /// The Notion page id this job builds for the card queue. Absent for every other job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intake_card: Option<String>,
 }
 
 /// The last finished builder of the job, a task or fix builder, used to decide a carry or a fresh fix builder.
@@ -318,7 +321,13 @@ impl Job {
             rework_base: 0,
             checks_pass: None,
             intake_issue: None,
+            intake_card: None,
         }
+    }
+
+    /// True when the issue queue or the card queue made this job.
+    pub fn is_intake(&self) -> bool {
+        self.intake_issue.is_some() || self.intake_card.is_some()
     }
 
     /// True when the latest code review asked for changes.
@@ -1207,6 +1216,33 @@ mod tests {
         let text = serde_json::to_string(&j).expect("json");
         let back: Job = serde_json::from_str(&text).expect("parse");
         assert_eq!(back.intake_issue, Some(42));
+    }
+
+    #[test]
+    fn job_intake_card_is_optional_and_absent_from_old_boards() {
+        let mut j = job();
+        let text = serde_json::to_string(&j).expect("json");
+        assert!(!text.contains("intake_card"), "{text}");
+        let back: Job = serde_json::from_str(&text).expect("old job loads");
+        assert_eq!(back.intake_card, None);
+        j.intake_card = Some("d9824bdc84454327be8b5b47500af6ce".into());
+        let text = serde_json::to_string(&j).expect("json");
+        let back: Job = serde_json::from_str(&text).expect("parse");
+        assert_eq!(
+            back.intake_card.as_deref(),
+            Some("d9824bdc84454327be8b5b47500af6ce")
+        );
+    }
+
+    #[test]
+    fn is_intake_is_true_for_either_marker() {
+        let mut j = job();
+        assert!(!j.is_intake());
+        j.intake_issue = Some(7);
+        assert!(j.is_intake());
+        j.intake_issue = None;
+        j.intake_card = Some("d9824bdc84454327be8b5b47500af6ce".into());
+        assert!(j.is_intake());
     }
 
     #[test]

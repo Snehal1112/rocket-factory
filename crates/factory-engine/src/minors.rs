@@ -68,7 +68,7 @@ pub fn minor_tickets_step(
     if job.stage != Stage::Merged {
         return Ok(skipped(format!("job {id} is not merged")));
     }
-    if job.intake_issue.is_some() {
+    if job.is_intake() {
         return Ok(skipped(format!("job {id} is an intake job")));
     }
     let dir = driver.job_dir(&job);

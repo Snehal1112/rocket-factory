@@ -54,6 +54,7 @@ mod tickets;
 mod tipfiles;
 mod tracker;
 mod waivers;
+mod work_source;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -137,6 +138,7 @@ pub use waivers::{
     read_waivers, record_waiver, supersede_waivers, waived_blockers, waiver_tickets_step, Waiver,
     WAIVERS_FILE,
 };
+pub use work_source::WorkKey;
 
 /// The start of the `NeedsConsent` text. factoryd matches it to answer a conflict.
 pub const NEEDS_CONSENT: &str = "needs consent:";

@@ -627,6 +627,29 @@ fn a_late_created_plan_job_keeps_the_intake_marker() {
 }
 
 #[test]
+fn a_late_created_plan_job_keeps_the_card_marker() {
+    let fx = common::SeriesFixture::new("fine\nVERDICT: APPROVE");
+    let a = fx.plan_file("plan-01-a.md", 1, "plan-02-b.md");
+    fx.plan_file("plan-02-b.md", 1, "none");
+    let job = create_job(&fx.driver, "late", "two plans", Some(&a), None).expect("create");
+    let card = Some("d9824bdc84454327be8b5b47500af6ce".to_string());
+    // Make the board look like one written before the plans got their jobs up front.
+    fx.driver
+        .store()
+        .update(|board| {
+            board.jobs.truncate(1);
+            board.jobs[0].intake_card = card.clone();
+            Ok(())
+        })
+        .expect("rewrite board");
+    run_series(&fx.driver, &job.id).expect("series");
+    let board = fx.driver.store().load().expect("board");
+    assert_eq!(board.jobs.len(), 2);
+    assert_eq!(board.jobs[1].intake_card, card);
+    assert_eq!(board.jobs[1].intake_issue, None);
+}
+
+#[test]
 fn a_job_that_ends_needs_human_labels_the_issue_with_its_job_id() {
     // No fix rounds, so the first changes verdict parks the job.
     let cfg = Config {

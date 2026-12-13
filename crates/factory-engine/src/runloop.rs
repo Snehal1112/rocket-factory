@@ -4,7 +4,7 @@ use factory_core::{Job, Ledger, ParkKind, ParkPart, SeriesPos, Stage};
 
 use crate::{
     merge_stage, now_secs, park_with_parts, parse_series, today, Driver, EngineError, MergeResult,
-    StageOutcome,
+    StageOutcome, WorkKey,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,7 +79,7 @@ pub(crate) fn add_job_marked(
     series: Option<SeriesPos>,
     stage: Stage,
     model: Option<&str>,
-    intake_issue: Option<u32>,
+    intake: Option<&WorkKey>,
 ) -> Result<Job, EngineError> {
     // Folder and branch names keep a new id from colliding with a leftover of an older job.
     let dirs: Vec<String> = std::fs::read_dir(&driver.layout().jobs_dir)
@@ -105,7 +105,9 @@ pub(crate) fn add_job_marked(
         job.issues = issues.to_vec();
         job.series = series;
         job.model = model.map(str::to_string);
-        job.intake_issue = intake_issue;
+        if let Some(key) = intake {
+            key.mark(&mut job);
+        }
         job.budget_weighted = Some(driver.config().budget_weighted);
         job.set_reviewers(&driver.config().reviewers);
         board.jobs.push(job.clone());
@@ -1133,7 +1135,7 @@ pub fn run_series(driver: &Driver, id: &str) -> Result<RunEnd, EngineError> {
                     Some(next_pos),
                     Stage::Build,
                     job.model.as_deref(),
-                    job.intake_issue,
+                    WorkKey::of_job(&job).as_ref(),
                 )?;
                 created.id
             }
@@ -1408,8 +1410,9 @@ mod tests {
     fn add_job_marked_writes_the_marker_with_the_job() {
         let tmp = tempfile::tempdir().expect("tmp");
         let d = driver(&tmp);
-        let marked =
-            add_job_marked(&d, "demo", "f", &[], None, Stage::Build, None, Some(7)).expect("job");
+        let key = WorkKey::Issue(7);
+        let marked = add_job_marked(&d, "demo", "f", &[], None, Stage::Build, None, Some(&key))
+            .expect("job");
         assert_eq!(marked.intake_issue, Some(7));
         assert_eq!(d.job(&marked.id).expect("reload").intake_issue, Some(7));
         let plain = add_job(&d, "plain", "f", &[], None, Stage::Build, None).expect("job");
