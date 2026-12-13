@@ -148,18 +148,34 @@ The builder also gets deny rules for `Edit` and `Write` on the job folder, so it
 | `cleanup_on_merge` | bool | true | Right after a job merges, remove its worktree and branch, as `factory cleanup <id>` does. A worktree with untracked or modified files is kept and reported. A failure never changes the merge. `false` turns it off. |
 | `minor_tickets` | bool | true | After a merge, file one ticket with a checklist of the open `[minor]` findings of the last review. It needs no `tickets_on_merge`, applies to every plan of a series and never changes the merge. |
 | `gate_record` | bool | false | Write gates.jsonl in each job folder, one line per gate result, for the dashboard's gate strip. |
-| `intake` | bool | false | Turns on polling for labelled GitHub issues and `factory intake`. |
-| `intake_label` | string | `"factory"` | The label that makes an open issue eligible. Not empty, no comma. |
-| `priority_labels` | list of strings | `["priority: P0", "priority: P1", "priority: P2"]` | Priority labels, highest first, no duplicates. An issue without one is picked last. |
+| `intake` | bool | false | Turns on intake polling and `factory intake`. |
+| `intake_source` | string | `"github"` | Where intake takes its work: `"github"` or `"notion"`. A project uses one, never both. The Notion source is not available yet, so `factory intake` refuses a Notion project. |
+| `intake_label` | string | `"factory"` | The label that makes an open issue eligible. Not empty, no comma. GitHub only. |
+| `priority_labels` | list of strings | `["priority: P0", "priority: P1", "priority: P2"]` | Priority labels, highest first, no duplicates. An issue without one is picked last. GitHub only. |
 | `intake_poll_minutes` | integer | 15 | Minutes between polls of `factoryd`. At least 1. |
-| `intake_trusted` | list of strings | `[]` | Logins whose label makes an issue eligible. Empty means the `gh` user the factory runs as. |
+| `intake_trusted` | list of strings | `[]` | Logins whose label makes an issue eligible. Empty means the `gh` user the factory runs as. GitHub only. |
 | `intake_model` | string | `"claude-opus-5-5"` | The model of the issue drafter agent. Not empty. |
 | `intake_budget_weighted` | integer | 400000 | The drafter's cap on weighted tokens per issue. Above zero. |
+| `notion_token_file` | string | unset | File with the Notion token: one line, mode 600, an absolute path or one that starts with `~/`. |
+| `notion_data_source` | string | unset | Id of the database's data source, 32 hex characters with or without dashes. |
+| `notion_app` | string | unset | The App value this project answers to. |
+| `notion_trusted` | list of strings | `[]` | Notion user ids whose last edit makes a ready card eligible. |
+| `notion_app_property` | string | `"App"` | Name of the select property that holds the app. |
+| `notion_status_property` | string | `"Status"` | Name of the status or select property that holds the status. |
+| `notion_priority_property` | string | `"Priority"` | Name of the select property that holds the priority. Empty turns priorities off. |
+| `notion_priorities` | list of strings | `["P0", "P1", "P2"]` | Priority values, highest first, no duplicates. A card with another value or none is picked last. |
+| `notion_status_ready` | string | `"Ready"` | A card with this status may be taken. |
+| `notion_status_running` | string | `"Building"` | The status of a card the factory is working on. |
+| `notion_status_done` | string | `"Done"` | The status of a merged card. |
+| `notion_status_failed` | string | `"Needs attention"` | The status of a card the factory gave up on. |
+| `notion_status_backlog` | string | `"Backlog"` | The status of a new leftover card. |
 | `spec_review` | bool | true | `factory new` runs the read-only spec reviewer on the spec and its plans before any job exists. A `CHANGES` or missing verdict refuses the call, and `--accept-spec "<reason>"` overrides it. The reviews are saved under `<state>/spec-reviews/`. The check for risky paths without a user decision runs whatever this is. |
 | `spec_review_budget_weighted` | integer | `100000` | Cap on one spec review run. A run that reaches it is refused as not finished. Above 0. |
 | `log_level` | string | unset (logs at `info`) | Level of the JSON log file `log.jsonl`: `error`, `warn`, `info`, `debug` or `trace`. Any other value is a config error. The environment variable `FACTORY_LOG` (for example `debug` or `factory_engine=debug,info`) overrides it; an invalid value is ignored with a note. |
 | `risk_paths` | string list | 19 built-in globs | Diffs touching these paths stop for a human after review. Replaces the preset list. See "Globs". |
 | `cargo_lock_check` | bool | true | Lets a diff whose only risky paths are Cargo files (`Cargo.toml`, `Cargo.lock`) skip the risky stop when no outside code changed. A Cargo file counts only when every `risk_paths` glob that matches it names only Cargo files. All of these must hold: the lock gains and loses no outside crate; `cargo metadata --locked` passes in a clean export of the head commit; no path crate or target leaves the project and no build script changed; and the changed manifests gain no `package.build`, `package.links`, `lib.proc-macro` (or `proc_macro`), `cargo-features`, `[patch]` or `[replace]` change. Dependency tables may change freely. Anything unclear stays risky. Off means Cargo files stay risky by path. Cargo may download crates that are already in the lock. |
+
+With `intake = true` and `intake_source = "notion"`, the token file, the data source, the app and a non-empty trusted list are required. Names must not be blank or have surrounding whitespace, and the five statuses must differ, ignoring case.
 
 ### Checks and gates
 

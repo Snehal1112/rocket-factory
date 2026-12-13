@@ -11,6 +11,12 @@ pub fn run_intake_command(ctx: &CliCtx, dry_run: bool) -> Result<String, CliErro
         ctx.runnable()?;
     }
     let d = ctx.driver()?;
+    // A Notion project must never fall back to the GitHub queue.
+    if d.config().intake && d.config().uses_notion() {
+        return Err(CliError::Refused(
+            "intake: the Notion source is not available in this version".to_string(),
+        ));
+    }
     let source = GithubSource::new(d.config(), d.raw_tracker());
     let outcome = factory_engine::run_intake(&d, &source, dry_run)?;
     Ok(render_outcome(&outcome))

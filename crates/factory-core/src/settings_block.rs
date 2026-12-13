@@ -90,6 +90,7 @@ const GROUPS: &[(&str, &[Key])] = &[
     (
         "Issue intake.",
         &[
+            ("intake_source", None),
             ("intake", None),
             ("intake_label", None),
             ("priority_labels", None),
@@ -97,6 +98,35 @@ const GROUPS: &[(&str, &[Key])] = &[
             ("intake_trusted", None),
             ("intake_model", None),
             ("intake_budget_weighted", None),
+        ],
+    ),
+    (
+        "Notion intake.",
+        &[
+            (
+                "notion_token_file",
+                Some("\"~/.factory/keys/notion.key\"  # Needed for intake_source notion."),
+            ),
+            (
+                "notion_data_source",
+                Some(
+                    "\"d9824bdc-8445-4327-be8b-5b47500af6ce\"  # Needed for intake_source notion.",
+                ),
+            ),
+            (
+                "notion_app",
+                Some("\"project\"  # Needed for intake_source notion."),
+            ),
+            ("notion_trusted", None),
+            ("notion_app_property", None),
+            ("notion_status_property", None),
+            ("notion_priority_property", None),
+            ("notion_priorities", None),
+            ("notion_status_ready", None),
+            ("notion_status_running", None),
+            ("notion_status_done", None),
+            ("notion_status_failed", None),
+            ("notion_status_backlog", None),
         ],
     ),
     (

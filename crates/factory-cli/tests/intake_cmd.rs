@@ -117,6 +117,22 @@ fn intake_dry_run_names_the_issue() {
     assert_eq!(*runner.drafter_calls.lock().expect("lock"), 0);
 }
 
+/// Until the Notion source exists, a Notion project must not fall back to the GitHub queue.
+#[test]
+fn a_notion_project_never_runs_the_github_queue() {
+    let (fx, tracker, runner) = fixture(true);
+    let config = "min_free_disk_mb = 0\nintake = true\nintake_source = \"notion\"\nnotion_token_file = \"~/n.key\"\nnotion_data_source = \"d9824bdc-8445-4327-be8b-5b47500af6ce\"\nnotion_app = \"rocket\"\nnotion_trusted = [\"6794760a-1f15-45cd-9c65-0dfe42f5135a\"]\n";
+    std::fs::write(fx.root.join(".claude/factory/config.toml"), config).expect("config");
+    let err = fx.run(&["intake", "--once"]).expect_err("refused");
+    assert!(
+        err.to_string()
+            .contains("the Notion source is not available"),
+        "{err}"
+    );
+    assert!(tracker.edits.lock().expect("lock").is_empty());
+    assert_eq!(*runner.drafter_calls.lock().expect("lock"), 0);
+}
+
 #[test]
 fn intake_without_a_flag_runs_one_pass() {
     let (fx, tracker, runner) = fixture(true);
