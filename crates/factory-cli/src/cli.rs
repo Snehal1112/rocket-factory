@@ -218,6 +218,9 @@ pub enum Command {
         /// Name the item that would be picked and change nothing.
         #[arg(long)]
         dry_run: bool,
+        /// Check the Notion setup, list the ready cards and their last editors, and change nothing.
+        #[arg(long, conflicts_with_all = ["once", "dry_run"])]
+        check: bool,
     },
     /// Track a feature that is still being specified.
     Spec {
@@ -653,13 +656,18 @@ mod tests {
             let mut argv = vec!["factory", "intake"];
             argv.extend_from_slice(args);
             match Cli::try_parse_from(argv).expect("parses").command {
-                Command::Intake { once, dry_run } => (once, dry_run),
+                Command::Intake { once, dry_run, .. } => (once, dry_run),
                 other => panic!("not an intake: {other:?}"),
             }
         };
         assert_eq!(flags(&["--once"]), (true, false));
         assert_eq!(flags(&["--dry-run"]), (false, true));
         assert_eq!(flags(&[]), (false, false));
+        for other in ["--once", "--dry-run"] {
+            let err = Cli::try_parse_from(["factory", "intake", "--check", other]);
+            let err = err.expect_err("conflict");
+            assert_eq!(err.kind(), ErrorKind::ArgumentConflict);
+        }
     }
 
     #[test]

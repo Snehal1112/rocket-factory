@@ -163,6 +163,21 @@ impl<'a> NotionSource<'a> {
         Ok(items.len())
     }
 
+    /// The cards that are ready for this project, first one first. `schema` must have no setup
+    /// problems.
+    pub(super) fn ready_cards(&self, schema: Schema) -> Result<Vec<Page>, EngineError> {
+        *self.schema.borrow_mut() = Some(schema);
+        let filter = [
+            self.status_choice(&self.cfg.notion_status_ready)?,
+            self.app_choice(),
+        ];
+        let pages = self
+            .client
+            .query(self.data_source()?, &filter)
+            .map_err(|e| notion_err("cannot list the ready cards", e))?;
+        Ok(order_ready(pages, self.cfg))
+    }
+
     /// The line of the merged comment about the follow-ups: counts and fixed words only. A failure
     /// is logged and written to the job ledger, and never stops the move to done.
     fn follow_up_line(&self, driver: &Driver, item: &WorkItem, job: &str) -> String {
@@ -212,16 +227,7 @@ impl WorkSource for NotionSource<'_> {
                 problems.join("; ")
             )));
         }
-        *self.schema.borrow_mut() = Some(schema);
-        let filter = [
-            self.status_choice(&self.cfg.notion_status_ready)?,
-            self.app_choice(),
-        ];
-        let pages = self
-            .client
-            .query(self.data_source()?, &filter)
-            .map_err(|e| notion_err("cannot list the ready cards", e))?;
-        for card in order_ready(pages, self.cfg) {
+        for card in self.ready_cards(schema)? {
             let skip = |msg: &str| {
                 let item = WorkKey::Card(card.id.clone()).label();
                 tracing::warn!(event = "intake.skip", item = %item, actor = %card.last_edited_by, msg);

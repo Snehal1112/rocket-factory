@@ -1,11 +1,12 @@
-//! `factory intake`: one pass of the issue or card queue, printed as one line.
+//! `factory intake`: one pass of the issue or card queue, printed as one line, and the check of
+//! the Notion setup.
 
 use std::sync::Arc;
 
 use factory_agent::read_secret_file;
 use factory_core::Config;
 use factory_engine::notion::NotionClient;
-use factory_engine::{GithubSource, IntakeOutcome, NotionSource};
+use factory_engine::{check_setup, missing_settings, GithubSource, IntakeOutcome, NotionSource};
 
 use crate::commands::{CliCtx, CliError};
 
@@ -30,6 +31,28 @@ pub fn run_intake_command(ctx: &CliCtx, dry_run: bool) -> Result<String, CliErro
         factory_engine::run_intake(&d, &source, dry_run)?
     };
     Ok(render_outcome(&outcome, cfg))
+}
+
+/// Reports what `intake` would see in Notion. It only reads, so it also runs with intake off.
+pub fn run_intake_check(ctx: &CliCtx) -> Result<String, CliError> {
+    let d = ctx.driver()?;
+    let cfg = d.config();
+    if !cfg.uses_notion() {
+        return Err(CliError::Refused(
+            "intake --check needs intake_source = \"notion\"".to_string(),
+        ));
+    }
+    // Without its token file no client can be made, so the settings are looked at first.
+    let report = match missing_settings(cfg) {
+        Some(report) => report,
+        None => check_setup(cfg, &*notion_client(ctx, cfg)?),
+    };
+    let text = report.lines.join("\n");
+    if report.ok {
+        Ok(text)
+    } else {
+        Err(CliError::Refused(text))
+    }
 }
 
 /// The injected client, else one with the token from `notion_token_file`.

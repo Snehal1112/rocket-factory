@@ -9,7 +9,8 @@ use factory_agent::{AgentRun, AgentRunner, AgentSpec};
 use factory_engine::notion::NotionClient;
 use factory_engine::{IssueInfo, LabelEvent, Tracker};
 use notion::{
-    blocks_json, no_sleep, page_json, schema_json, FakeNotion, Reply, Seen, EDITOR, PAGE, SOURCE,
+    blocks_json, no_sleep, page_json, schema_json, FakeNotion, Reply, Seen, EDITOR, OTHER, PAGE,
+    SOURCE, STRANGER,
 };
 use serde_json::json;
 
@@ -90,12 +91,10 @@ impl AgentRunner for Refuser {
 /// A project that takes its work from Notion, with `token_file` as its token setting.
 fn fixture(intake: bool, token_file: &str) -> (Fixture, Arc<Untouched>, Arc<Refuser>) {
     let mut fx = Fixture::new();
-    let config = format!(
-        "min_free_disk_mb = 0\nintake = {intake}\nintake_source = \"notion\"\n\
-         notion_token_file = \"{token_file}\"\nnotion_data_source = \"{SOURCE}\"\n\
-         notion_app = \"rocket\"\nnotion_trusted = [\"{EDITOR}\"]\n"
+    write_config(
+        &fx,
+        &format!("intake = {intake}\nnotion_token_file = \"{token_file}\""),
     );
-    std::fs::write(fx.root.join(".claude/factory/config.toml"), config).expect("config");
     let tracker = Arc::new(Untouched::default());
     let runner = Arc::new(Refuser {
         drafter_calls: Mutex::new(0),
@@ -190,4 +189,211 @@ fn intake_off_needs_no_token() {
     let (fx, _, _) = fixture(false, "/nonexistent/notion.key");
     let out = fx.run(&["intake", "--once"]).expect("intake");
     assert_eq!(out, "intake is off");
+}
+
+/// Writes the complete Notion settings with `EDITOR` trusted. A line of `extra` replaces the line
+/// of the same key, and a line with a key alone removes it.
+fn write_config(fx: &Fixture, extra: &str) {
+    let base = format!(
+        "min_free_disk_mb = 0\nintake = true\nintake_source = \"notion\"\n\
+         notion_token_file = \"/nonexistent/notion.key\"\nnotion_data_source = \"{SOURCE}\"\n\
+         notion_app = \"rocket\"\nnotion_trusted = [\"{EDITOR}\"]\n"
+    );
+    let key = |line: &str| {
+        line.split('=')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    };
+    let replaced: Vec<String> = extra.lines().map(key).collect();
+    let config: String = base
+        .lines()
+        .filter(|line| !replaced.contains(&key(line)))
+        .chain(extra.lines().filter(|line| line.contains('=')))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(fx.root.join(".claude/factory/config.toml"), config).expect("config");
+}
+
+/// A project with those settings and an injected client for the server.
+fn notion_fixture(server: &FakeNotion, extra: &str) -> Fixture {
+    let (mut fx, _, _) = fixture(true, "/nonexistent/notion.key");
+    write_config(&fx, extra);
+    let client = NotionClient::with_base(&server.base(), server.secret(), no_sleep);
+    fx.ctx = fx.ctx.clone().with_notion(Arc::new(client));
+    fx
+}
+
+fn named(name: &str) -> Reply {
+    Reply::json(200, json!({"object": "user", "name": name}))
+}
+
+/// The replies of a check of one card with `title` by `EDITOR`, then the reply for its name.
+fn one_card(title: &str, user: Reply) -> FakeNotion {
+    FakeNotion::start(vec![
+        Reply::json(200, schema_json()),
+        list(vec![page_json(PAGE, title, "Ready", "rocket", EDITOR)]),
+        user,
+    ])
+}
+
+fn check_error(fx: &Fixture) -> String {
+    fx.run(&["intake", "--check"])
+        .expect_err("a problem")
+        .to_string()
+}
+
+#[test]
+fn intake_check_lists_ready_cards_and_editors() {
+    let server = FakeNotion::start(vec![
+        Reply::json(200, schema_json()),
+        list(vec![
+            page_json(PAGE, "Add a button", "Ready", "rocket", EDITOR),
+            page_json(OTHER, "Export to CSV", "Ready", "rocket", STRANGER),
+        ]),
+        named("Alice"),
+        named("Bob"),
+    ]);
+    let fx = notion_fixture(&server, "");
+    let out = fx.run(&["intake", "--check"]).expect("check");
+    assert_eq!(
+        out,
+        format!(
+            "setup: ok\nready cards for rocket: 2\n\
+             - Add a button: last edited by Alice ({EDITOR}), would be taken\n\
+             - Export to CSV: last edited by Bob ({STRANGER}), last editor is not trusted"
+        )
+    );
+    assert!(server.seen().iter().all(is_read), "{:?}", server.seen());
+}
+
+#[test]
+fn intake_check_looks_up_each_editor_once() {
+    let server = FakeNotion::start(vec![
+        Reply::json(200, schema_json()),
+        list(vec![
+            page_json(PAGE, "One", "Ready", "rocket", EDITOR),
+            page_json(OTHER, "Two", "Ready", "rocket", EDITOR),
+        ]),
+        named("Alice"),
+    ]);
+    let fx = notion_fixture(&server, "");
+    let out = fx.run(&["intake", "--check"]).expect("check");
+    assert_eq!(out.matches("by Alice (").count(), 2, "{out}");
+    assert_eq!(server.seen().len(), 3, "{:?}", server.seen());
+}
+
+#[test]
+fn intake_check_works_with_no_trusted_ids() {
+    let server = one_card("Add a button", named("Alice"));
+    let fx = notion_fixture(&server, "intake = false\nnotion_trusted");
+    let out = fx.run(&["intake", "--check"]).expect("check");
+    let line = format!("by Alice ({EDITOR}), last editor is not trusted");
+    assert!(out.ends_with(&line), "{out}");
+}
+
+#[test]
+fn intake_check_names_missing_settings_and_changes_nothing() {
+    let server = FakeNotion::start(Vec::new());
+    let fx = notion_fixture(&server, "intake = false\nnotion_app");
+    assert_eq!(check_error(&fx), "problem: notion_app is not set");
+    assert!(server.seen().is_empty(), "{:?}", server.seen());
+}
+
+#[test]
+fn intake_check_names_a_missing_token_file() {
+    let (fx, _, _) = fixture(false, "/nonexistent/notion.key");
+    write_config(&fx, "intake = false\nnotion_token_file\nnotion_data_source");
+    assert_eq!(
+        check_error(&fx),
+        "problem: notion_token_file is not set\nproblem: notion_data_source is not set"
+    );
+}
+
+#[test]
+fn intake_check_names_a_missing_status_option() {
+    let mut schema = schema_json();
+    schema["properties"]["Status"]["status"]["options"]
+        .as_array_mut()
+        .expect("options")
+        .retain(|option| option["name"] != "Done");
+    let server = FakeNotion::start(vec![Reply::json(200, schema)]);
+    let fx = notion_fixture(&server, "");
+    assert_eq!(
+        check_error(&fx),
+        "problem: property \"Status\" has no option \"Done\""
+    );
+}
+
+#[test]
+fn intake_check_reports_a_refused_token() {
+    let reply = json!({"code": "unauthorized", "message": "bad ntn_topsecret"});
+    let server = FakeNotion::start(vec![Reply::json(401, reply)]);
+    let fx = notion_fixture(&server, "");
+    assert_eq!(check_error(&fx), "problem: Notion replied 401 unauthorized");
+    assert_eq!(server.seen().len(), 1, "{:?}", server.seen());
+}
+
+#[test]
+fn intake_check_reports_a_failed_query() {
+    let server = FakeNotion::start(vec![
+        Reply::json(200, schema_json()),
+        Reply::json(400, json!({"code": "validation_error"})),
+    ]);
+    let fx = notion_fixture(&server, "");
+    let err = check_error(&fx);
+    assert!(err.starts_with("problem: "), "{err}");
+    assert!(
+        err.ends_with("Notion replied 400 validation_error"),
+        "{err}"
+    );
+}
+
+#[test]
+fn intake_check_refuses_a_github_project() {
+    let server = FakeNotion::start(Vec::new());
+    let fx = notion_fixture(&server, "intake_source = \"github\"");
+    assert_eq!(
+        check_error(&fx),
+        "intake --check needs intake_source = \"notion\""
+    );
+    assert!(server.seen().is_empty(), "{:?}", server.seen());
+}
+
+#[test]
+fn an_unreadable_user_name_prints_the_id() {
+    let refused = Reply::json(403, json!({"code": "restricted_resource"}));
+    let server = one_card("Add a button", refused);
+    let fx = notion_fixture(&server, "");
+    let out = fx.run(&["intake", "--check"]).expect("check");
+    let line = format!("- Add a button: last edited by {EDITOR}, would be taken");
+    assert!(out.ends_with(&line), "{out}");
+}
+
+#[test]
+fn a_card_title_is_printed_without_control_characters() {
+    // The name is only control characters, so the id stands alone.
+    let server = one_card("Red\u{1b}[31m\nline", named("\u{7}\n"));
+    let fx = notion_fixture(&server, "");
+    let out = fx.run(&["intake", "--check"]).expect("check");
+    let line = format!("- Red [31m line: last edited by {EDITOR}, would be taken");
+    assert!(out.ends_with(&line), "{out}");
+}
+
+#[test]
+fn intake_check_cuts_a_long_title() {
+    let server = one_card(&"é".repeat(90), named("Alice"));
+    let fx = notion_fixture(&server, "");
+    let out = fx.run(&["intake", "--check"]).expect("check");
+    let title = format!("- {}: last edited", "é".repeat(80));
+    assert!(out.contains(&title), "{out}");
+}
+
+#[test]
+fn no_ready_cards_is_not_a_problem() {
+    let server = FakeNotion::start(vec![Reply::json(200, schema_json()), list(Vec::new())]);
+    let fx = notion_fixture(&server, "");
+    let out = fx.run(&["intake", "--check"]).expect("check");
+    assert_eq!(out, "setup: ok\nready cards for rocket: 0");
 }
