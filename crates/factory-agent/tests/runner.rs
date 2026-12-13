@@ -593,14 +593,17 @@ fn the_runner_debug_output_holds_no_key() {
     assert!(!format!("{r:?}").contains("sk-secret-value"));
 }
 
-/// Writes an executable shell script and returns a runner that starts it.
+/// Writes an executable shell script into `dir` and runs it as the agent with `spec`.
+///
+/// A child forked by a parallel test can still hold the script's write handle until it execs.
+/// Starting the script then fails with "Text file busy", so a busy start is retried.
 #[cfg(unix)]
-fn script_runner(dir: &std::path::Path, body: &str) -> ClaudeRunner {
+fn run_script(dir: &std::path::Path, body: &str, spec: &AgentSpec) -> AgentRun {
     use std::os::unix::fs::PermissionsExt;
     let path = dir.join("agent.sh");
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write script");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    ClaudeRunner::new(
+    let runner = ClaudeRunner::new(
         path,
         Caps {
             agent: true,
@@ -609,7 +612,21 @@ fn script_runner(dir: &std::path::Path, body: &str) -> ClaudeRunner {
             agents_file: true,
         },
         EventSink::null("001"),
-    )
+    );
+    let busy = |run: &AgentRun| {
+        run.error
+            .as_deref()
+            .is_some_and(|e| e.contains("Text file busy"))
+    };
+    let mut run = runner.run(spec);
+    for _ in 0..50 {
+        if !busy(&run) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        run = runner.run(spec);
+    }
+    run
 }
 
 #[cfg(unix)]
@@ -618,8 +635,8 @@ fn an_agent_child_is_a_group_leader() {
     let tmp = tempfile::tempdir().expect("tmp");
     let body = "echo \"$$ $(ps -o pgid= -p $$ | tr -d ' ')\" > pids.txt\n\
         echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\",\"session_id\":\"fake-1\"}'";
-    let run = script_runner(tmp.path(), body).run(&spec("ok", tmp.path()));
-    assert_eq!(run.stop_reason, StopReason::Done);
+    let run = run_script(tmp.path(), body, &spec("ok", tmp.path()));
+    assert_eq!(run.stop_reason, StopReason::Done, "{:?}", run.error);
     let text = std::fs::read_to_string(tmp.path().join("pids.txt")).expect("pids");
     let nums: Vec<&str> = text.split_whitespace().collect();
     assert_eq!(nums.len(), 2, "{text}");
@@ -633,8 +650,8 @@ fn a_stopped_agent_group_is_killed() {
     let body = "sleep 60 &\necho $! > grandchild.txt\nwait";
     let mut s = spec("ok", tmp.path());
     s.stall_after = Some(Duration::from_millis(400));
-    let run = script_runner(tmp.path(), body).run(&s);
-    assert_eq!(run.stop_reason, StopReason::Stalled);
+    let run = run_script(tmp.path(), body, &s);
+    assert_eq!(run.stop_reason, StopReason::Stalled, "{:?}", run.error);
     let pid: i32 = std::fs::read_to_string(tmp.path().join("grandchild.txt"))
         .expect("grandchild")
         .trim()
