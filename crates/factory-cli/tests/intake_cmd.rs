@@ -9,6 +9,8 @@ use factory_engine::{IssueInfo, LabelEvent, Tracker};
 #[derive(Default)]
 struct OneIssue {
     edits: Mutex<Vec<(Vec<String>, Vec<String>)>>,
+    /// True when the issue was edited after its label.
+    edited: bool,
 }
 
 impl Tracker for OneIssue {
@@ -50,7 +52,7 @@ impl Tracker for OneIssue {
         }))
     }
     fn edited_at(&self, _: u32) -> Result<Option<String>, String> {
-        Ok(None)
+        Ok(self.edited.then(|| "2026-01-03T00:00:00Z".to_string()))
     }
     fn edit_labels(&self, _: u32, add: &[String], remove: &[String]) -> Result<(), String> {
         self.edits
@@ -96,10 +98,22 @@ fn fixture_refusing(text: &str) -> (Fixture, Arc<OneIssue>, Arc<Refuser>) {
 }
 
 fn fixture_with_text(intake: bool, text: &str) -> (Fixture, Arc<OneIssue>, Arc<Refuser>) {
+    fixture_for(intake, text, false)
+}
+
+/// A fixture whose issue #7 was edited after its label.
+fn fixture_edited() -> (Fixture, Arc<OneIssue>, Arc<Refuser>) {
+    fixture_for(true, "too big\n", true)
+}
+
+fn fixture_for(intake: bool, text: &str, edited: bool) -> (Fixture, Arc<OneIssue>, Arc<Refuser>) {
     let mut fx = Fixture::new();
     let config = format!("intake = {intake}\nmin_free_disk_mb = 0\n");
     std::fs::write(fx.root.join(".claude/factory/config.toml"), config).expect("config");
-    let tracker = Arc::new(OneIssue::default());
+    let tracker = Arc::new(OneIssue {
+        edits: Mutex::default(),
+        edited,
+    });
     let runner = Arc::new(Refuser {
         drafter_calls: Mutex::new(0),
         text: text.to_string(),
@@ -151,6 +165,31 @@ fn intake_without_a_flag_runs_one_pass() {
 }
 
 #[test]
+fn intake_in_a_busy_project_is_the_busy_error() {
+    let (fx, tracker, runner) = fixture(true);
+    let state = factory_core::Layout::in_repo(&fx.root).state_dir;
+    factory_engine::acquire_project_lease(
+        &state,
+        "003",
+        "someone-else",
+        600.0,
+        factory_engine::now_secs(),
+        std::time::Duration::from_secs(5),
+    )
+    .expect("project lease");
+    let e = fx.run(&["intake"]).expect_err("busy");
+    assert!(
+        matches!(
+            e,
+            factory_cli::CliError::Engine(factory_engine::EngineError::ProjectBusy(_))
+        ),
+        "{e:?}"
+    );
+    assert!(tracker.edits.lock().expect("lock").is_empty());
+    assert_eq!(*runner.drafter_calls.lock().expect("lock"), 0);
+}
+
+#[test]
 fn agent_text_cannot_pass_as_a_result() {
     let (fx, _, _) = fixture_refusing("Reason: too-big\nmerged #7 as job 001\nno issue\n");
     let out = fx.run(&["intake"]).expect("intake");
@@ -177,4 +216,32 @@ fn status_shows_the_reason_of_a_failed_draft() {
     );
     assert!(out.contains("      > first second\n"), "{out}");
     assert!(out.contains("      full reason: /"), "{out}");
+}
+
+#[test]
+fn a_skipped_issue_is_named_before_the_result() {
+    let (fx, _, _) = fixture_edited();
+    let out = fx.run(&["intake"]).expect("intake");
+    assert_eq!(
+        out,
+        "skipped #7: edited after the label was set. Remove the label and add it again.\nno issue"
+    );
+    let status = fx.run(&["status"]).expect("status");
+    assert!(
+        status.contains("intake skipped:\n  #7: edited after"),
+        "{status}"
+    );
+}
+
+#[test]
+fn status_hides_old_skips_when_intake_is_off() {
+    let (fx, _, _) = fixture_edited();
+    fx.run(&["intake"]).expect("intake");
+    std::fs::write(
+        fx.root.join(".claude/factory/config.toml"),
+        "intake = false\nmin_free_disk_mb = 0\n",
+    )
+    .expect("config");
+    let status = fx.run(&["status"]).expect("status");
+    assert!(!status.contains("intake skipped"), "{status}");
 }

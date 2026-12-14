@@ -252,6 +252,8 @@ long agent step does not let them expire. If a renewal finds another owner holdi
 start of its next loop iteration with the busy error. `kb-refresh` takes the project lease like `run` does, so a
 busy project refuses it with the same message.
 
+An intake pass takes the project lease under the job name `intake` before it calls the source and keeps it to the end, so a manual `run`, `approve` or `retry` is refused as busy while it drafts. A pass that finds the project busy changes no label, card or file and exits with 75. A dry run takes no lease. The busy text for `intake` names no `factory cancel` command, because no such job exists: it advises deleting the `project.lease` file.
+
 The dead-owner check looks up the pid in this machine's process table, through one library (`sysinfo`) on both
 Linux and macOS. A state folder shared through a container bind mount or a network filesystem can show a live
 owner as gone, so run the drivers of one project from one machine.

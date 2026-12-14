@@ -11,8 +11,8 @@ use factory_agent::{AgentRun, StopReason};
 use factory_core::{AgentFile, Config, Stage};
 use factory_engine::{
     create_job, run_intake, run_series, Driver, EngineError, GithubSource, IntakeOutcome,
-    IntakeReport, IssueInfo, WorkItem, WorkKey, WorkSource, STATE_DONE, STATE_NEEDS_HUMAN,
-    STATE_RUNNING,
+    IntakeReport, IssueInfo, LabelEvent, Picked, Skip, SkipReason, WorkItem, WorkKey, WorkSource,
+    STATE_DONE, STATE_NEEDS_HUMAN, STATE_RUNNING,
 };
 
 struct Intake {
@@ -160,6 +160,86 @@ fn pass(it: &Intake) -> IntakeOutcome {
 
 fn s(text: &str) -> Vec<String> {
     vec![text.to_string()]
+}
+
+/// Like `setup`, with the lease owner `pass-a` on the driver.
+fn setup_owned(draft: impl Fn(&Path) + Send + Sync + 'static) -> Intake {
+    let mut it = setup(draft);
+    it.driver = it.driver.with_lease_owner("pass-a");
+    it
+}
+
+/// Takes the project lease for another owner, as a second pass or a job would.
+fn hold_by(
+    state: &Path,
+    owner: &str,
+) -> Result<factory_engine::LeaseTake, factory_engine::ProjectLeaseError> {
+    factory_engine::acquire_project_lease(
+        state,
+        "001",
+        owner,
+        600.0,
+        factory_engine::now_secs(),
+        std::time::Duration::from_secs(5),
+    )
+}
+
+fn hold_by_other(it: &Intake) {
+    hold_by(&it.driver.layout().state_dir, "someone-else").expect("other holds");
+}
+
+#[test]
+fn a_pass_on_a_busy_project_changes_nothing() {
+    let it = setup_owned(one_plan);
+    hold_by_other(&it);
+    let err = github_pass(&it.driver, &it.tracker, false).expect_err("busy");
+    assert!(matches!(err, EngineError::ProjectBusy(_)), "{err}");
+    assert!(it.tracker.calls().is_empty(), "{:?}", it.tracker.calls());
+    assert!(!it.driver.layout().intake_dir().exists());
+    assert!(it.driver.store().load().expect("board").drafts.is_empty());
+}
+
+#[test]
+fn two_passes_claim_one_issue_once() {
+    let second = Arc::new(Mutex::new(None));
+    let sink = second.clone();
+    let it = setup_owned(move |draft| {
+        let state = draft.ancestors().nth(3).expect("state folder");
+        *sink.lock().expect("lock") = Some(hold_by(state, "someone-else"));
+        one_plan(draft);
+    });
+    pass(&it);
+    let taken = second.lock().expect("lock").take().expect("drafter ran");
+    match taken.expect_err("the second pass is refused") {
+        factory_engine::ProjectLeaseError::Held { job, .. } => assert_eq!(job, "intake"),
+        other => panic!("{other}"),
+    }
+    let adds = edits(&it)
+        .iter()
+        .filter(|(_, add, _)| add == &s(STATE_RUNNING))
+        .count();
+    assert_eq!(adds, 1);
+    assert!(!it.driver.layout().project_lease_file().exists());
+}
+
+#[test]
+fn a_dry_run_works_in_a_busy_project() {
+    let it = setup_owned(one_plan);
+    hold_by_other(&it);
+    assert!(matches!(
+        github_pass(&it.driver, &it.tracker, true).expect("dry run"),
+        IntakeOutcome::DryRun {
+            item: WorkKey::Issue(7),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_failed_pass_releases_the_lease() {
+    let it = setup_owned(|draft| std::fs::write(draft.join("refused.md"), "no\n").expect("refuse"));
+    pass(&it);
+    assert!(!it.driver.layout().project_lease_file().exists());
 }
 
 #[test]
@@ -1200,6 +1280,313 @@ fn a_build_failure_leaves_no_draft_card() {
     assert!(drafts(&it).is_empty(), "{:?}", drafts(&it));
 }
 
+/// A setup where issue 7 carries `factory: running` and is no longer listed, as after a crash.
+fn setup_running(issues: Vec<IssueInfo>) -> Intake {
+    let it = setup_with(config(), issues, one_plan, "fine\nVERDICT: APPROVE");
+    it.tracker.clone().with_labels(7, &[STATE_RUNNING]);
+    it
+}
+
+fn claim_file(it: &Intake, number: u32) -> std::path::PathBuf {
+    it.driver
+        .layout()
+        .intake_item_dir(&number.to_string())
+        .join("claim.json")
+}
+
+/// Leaves the claim file of a pass that died, as plain JSON.
+fn orphan(it: &Intake, number: u32, jobs: &[&str]) {
+    let path = claim_file(it, number);
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    let text = serde_json::json!({"item": number.to_string(), "jobs": jobs}).to_string();
+    std::fs::write(path, text).expect("claim file");
+}
+
+#[test]
+fn an_unwritable_claim_file_claims_nothing() {
+    let it = setup(one_plan);
+    let dir = it.driver.layout().intake_dir();
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(dir.join("7"), "not a folder").expect("plain file");
+    let err = github_pass(&it.driver, &it.tracker, false).expect_err("no claim file");
+    assert!(
+        err.to_string().contains("cannot write the claim file"),
+        "{err}"
+    );
+    assert!(edits(&it).is_empty(), "{:?}", edits(&it));
+    assert!(comments(&it).is_empty());
+}
+
+#[test]
+fn an_orphaned_claim_is_settled_once() {
+    let it = setup_running(Vec::new());
+    orphan(&it, 7, &[]);
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    assert_eq!(
+        edits(&it),
+        vec![(7, s(STATE_NEEDS_HUMAN), s(STATE_RUNNING))]
+    );
+    let said = comments(&it);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0]
+            .1
+            .contains("reason: interrupted\nThe pass was cut off before it finished."),
+        "{}",
+        said[0].1
+    );
+    assert!(!said[0].1.contains("job:"), "{}", said[0].1);
+    assert!(!claim_file(&it, 7).exists());
+}
+
+#[test]
+fn an_orphaned_claim_names_its_job() {
+    let cfg = Config {
+        fix_rounds: 0,
+        ..config()
+    };
+    let it = setup_changes_for("002", cfg);
+    pass(&it);
+    let stages = |it: &Intake| {
+        let board = it.driver.store().load().expect("board");
+        ["001", "002"].map(|id| board.find(id).expect("job").stage)
+    };
+    let before = stages(&it);
+    assert_eq!(before[0], Stage::Merged);
+    {
+        let mut state = it.tracker.state.lock().expect("lock");
+        state.issues.clear();
+        state.comments.clear();
+        state.labels.insert(7, s(STATE_RUNNING));
+    }
+    orphan(&it, 7, &["001", "002"]);
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    let said = comments(&it);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].1.contains("reason: interrupted"), "{}", said[0].1);
+    assert!(said[0].1.contains("job: 002"), "{}", said[0].1);
+    assert_eq!(stages(&it), before);
+}
+
+#[test]
+fn a_claim_a_person_moved_is_dropped() {
+    let moved = setup_running(Vec::new());
+    moved
+        .tracker
+        .state
+        .lock()
+        .expect("lock")
+        .labels
+        .insert(7, s("factory"));
+    let closed = setup_running(Vec::new());
+    closed.tracker.state.lock().expect("lock").closed.insert(7);
+    for it in [moved, closed] {
+        orphan(&it, 7, &["001"]);
+        assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+        assert!(edits(&it).is_empty(), "{:?}", edits(&it));
+        assert!(comments(&it).is_empty());
+        assert!(!claim_file(&it, 7).exists());
+    }
+}
+
+#[test]
+fn a_claim_the_source_cannot_read_is_kept() {
+    let it = setup_running(vec![issue(8)]);
+    it.tracker
+        .clone()
+        .with_label_actor(8, "factory", "alice")
+        .fail_on("labels_of");
+    orphan(&it, 7, &[]);
+    pass(&it);
+    assert!(claim_file(&it, 7).exists());
+    assert!(
+        edits(&it)
+            .iter()
+            .any(|(n, add, _)| *n == 8 && add == &s(STATE_RUNNING)),
+        "{:?}",
+        edits(&it)
+    );
+    assert!(edits(&it).iter().all(|(n, _, _)| *n == 8));
+}
+
+#[test]
+fn a_broken_claim_file_is_left_alone() {
+    let it = setup_running(Vec::new());
+    let path = claim_file(&it, 7);
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&path, "{").expect("claim file");
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    assert!(edits(&it).is_empty());
+    assert_eq!(std::fs::read_to_string(&path).expect("kept"), "{");
+}
+
+#[test]
+fn a_dry_run_settles_no_claim() {
+    let it = setup_running(Vec::new());
+    orphan(&it, 7, &[]);
+    assert_eq!(
+        github_pass(&it.driver, &it.tracker, true).expect("dry run"),
+        IntakeOutcome::NoIssue
+    );
+    assert!(edits(&it).is_empty());
+    assert!(claim_file(&it, 7).exists());
+}
+
+#[test]
+fn the_claim_file_lives_as_long_as_the_claim() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    for refuse in [false, true] {
+        let sink = seen.clone();
+        let it = setup(move |draft| {
+            let file = draft.parent().expect("item dir").join("claim.json");
+            sink.lock()
+                .expect("lock")
+                .push(std::fs::read_to_string(file).expect("claim file while drafting"));
+            if refuse {
+                std::fs::write(draft.join("refused.md"), "no\n").expect("refuse");
+            } else {
+                one_plan(draft);
+            }
+        });
+        pass(&it);
+        assert!(!claim_file(&it, 7).exists(), "refuse {refuse}");
+    }
+    for text in seen.lock().expect("lock").iter() {
+        let value: serde_json::Value = serde_json::from_str(text).expect("json");
+        assert_eq!(value, serde_json::json!({"item": "7", "jobs": []}));
+    }
+}
+
+#[test]
+fn a_source_error_after_the_claim_keeps_the_file() {
+    let it = setup(one_plan);
+    it.tracker.fail_on("comment");
+    github_pass(&it.driver, &it.tracker, false).expect_err("the comment fails");
+    let text = std::fs::read_to_string(claim_file(&it, 7)).expect("claim file");
+    let value: serde_json::Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(value, serde_json::json!({"item": "7", "jobs": ["001"]}));
+}
+
+/// Sets who added the intake label to issue 7, and when.
+fn label_event(it: &Intake, actor: &str, at: &str) {
+    it.tracker.state.lock().expect("lock").actors.insert(
+        (7, "factory".to_string()),
+        LabelEvent {
+            actor: actor.to_string(),
+            at: at.to_string(),
+        },
+    );
+}
+
+/// Issue 7 was labelled by `alice` at `label_at` and edited a year later.
+fn setup_edited(label_at: &str) -> Intake {
+    let it = setup(one_plan);
+    relabel_and_edit(&it, label_at, "2027-01-01T00:00:00Z");
+    it
+}
+
+fn relabel_and_edit(it: &Intake, label_at: &str, edited_at: &str) {
+    label_event(it, "alice", label_at);
+    it.tracker.clone().with_edited_at(7, edited_at);
+}
+
+fn skipped_json(it: &Intake) -> std::path::PathBuf {
+    it.driver.layout().intake_dir().join("skipped.json")
+}
+
+#[test]
+fn an_edited_issue_is_told_once_per_label() {
+    let it = setup_edited("2026-12-01T00:00:00Z");
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    assert_eq!(
+        comments(&it),
+        vec![(
+            7,
+            "factory: skipped\nThis issue was edited after the intake label was set. \
+             A trusted user must remove the label and add it again."
+                .to_string()
+        )]
+    );
+    assert!(edits(&it).is_empty());
+    // A new label event that is followed by another edit is told again.
+    relabel_and_edit(&it, "2026-12-02T00:00:00Z", "2026-12-03T00:00:00Z");
+    pass(&it);
+    assert_eq!(comments(&it).len(), 2);
+}
+
+#[test]
+fn an_untrusted_label_posts_nothing() {
+    let it = setup(one_plan);
+    label_event(&it, "mallory", "2026-12-01T00:00:00Z");
+    let report = report(&it);
+    assert_eq!(report.outcome, IntakeOutcome::NoIssue);
+    assert_eq!(
+        report.skipped,
+        vec![Skip {
+            key: WorkKey::Issue(7),
+            why: SkipReason::Untrusted
+        }]
+    );
+    assert!(comments(&it).is_empty());
+    assert!(edits(&it).is_empty());
+}
+
+#[test]
+fn a_failed_skip_comment_is_tried_again() {
+    let it = setup_edited("2026-12-01T00:00:00Z");
+    it.tracker.fail_on("comment");
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    assert!(comments(&it).is_empty());
+    it.tracker.clear_failures();
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    assert_eq!(comments(&it).len(), 1);
+}
+
+#[test]
+fn an_unwritable_told_file_posts_nothing() {
+    let it = setup_edited("2026-12-01T00:00:00Z");
+    let dir = it.driver.layout().intake_dir();
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(dir.join("7"), "not a folder").expect("plain file");
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    assert!(comments(&it).is_empty());
+}
+
+#[test]
+fn a_dry_run_writes_and_posts_nothing() {
+    let it = setup_edited("2026-12-01T00:00:00Z");
+    let report = run_intake(
+        &it.driver,
+        &GithubSource::new(it.driver.config(), &it.tracker),
+        true,
+    )
+    .expect("dry run");
+    assert_eq!(report.outcome, IntakeOutcome::NoIssue);
+    assert_eq!(report.skipped.len(), 1);
+    assert!(comments(&it).is_empty());
+    assert!(!skipped_json(&it).exists());
+    assert!(!it.driver.layout().intake_item_dir("7").exists());
+}
+
+#[test]
+fn skipped_json_is_replaced_by_the_next_pass() {
+    let it = setup_edited("2026-12-01T00:00:00Z");
+    pass(&it);
+    assert_eq!(
+        factory_engine::read_skipped(it.driver.layout()),
+        vec![
+            "skipped #7: edited after the label was set. Remove the label and add it again."
+                .to_string()
+        ]
+    );
+    it.tracker.state.lock().expect("lock").issues.clear();
+    pass(&it);
+    assert!(factory_engine::read_skipped(it.driver.layout()).is_empty());
+    assert!(skipped_json(&it).exists());
+}
+
 /// A source with one scripted item that records what the pass asks of it.
 struct FakeSource {
     item: Option<WorkItem>,
@@ -1225,8 +1612,19 @@ impl FakeSource {
 }
 
 impl WorkSource for FakeSource {
-    fn pick(&self) -> Result<Option<WorkItem>, EngineError> {
-        Ok(self.item.clone())
+    fn pick(&self) -> Result<Picked, EngineError> {
+        Ok(Picked {
+            item: self.item.clone(),
+            skipped: Vec::new(),
+        })
+    }
+
+    fn tell_skipped(&self, _skip: &Skip) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    fn is_claimed(&self, _key: &WorkKey) -> Result<bool, EngineError> {
+        Ok(false)
     }
 
     fn claim(&self, _item: &WorkItem) -> Result<(), EngineError> {

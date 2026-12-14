@@ -18,7 +18,7 @@ use factory_engine::{
 
 use crate::cli::{Cli, Command, SpecCmd};
 use crate::costs::{estimate_lines, render_costs, render_trend};
-use crate::status::{render_parked, render_project_line, render_status};
+use crate::status::{render_intake_skipped, render_parked, render_project_line, render_status};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CliError {
@@ -413,6 +413,10 @@ pub fn dispatch(cli: Cli, ctx: &CliCtx) -> Result<String, CliError> {
             let lease = project_lease_status(&d.layout().state_dir, now_secs());
             let mut out = render_project_line(&lease);
             out.push_str(&render_status(&board, d.config()));
+            out.push_str(&render_intake_skipped(
+                &factory_engine::read_skipped(d.layout()),
+                d.config(),
+            ));
             out.push_str(&render_parked(&board, |j| ParkRecord::read(&d.job_dir(j))));
             Ok(out)
         }
