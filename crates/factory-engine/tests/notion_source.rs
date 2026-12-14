@@ -363,7 +363,8 @@ fn try_pass(
     let SeriesFixture { tmp, main, driver } = fx;
     let driver = driver.with_tracker(Box::new(tracker.clone()));
     let client = client(&server);
-    let outcome = run_intake(&driver, &NotionSource::new(driver.config(), &client), false);
+    let outcome = run_intake(&driver, &NotionSource::new(driver.config(), &client), false)
+        .map(|report| report.outcome);
     Pass {
         outcome,
         server,

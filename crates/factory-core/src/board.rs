@@ -697,6 +697,12 @@ pub struct Draft {
     /// The reason code of a failed draft, such as `draft-refused`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// The cleaned reason text of a failed draft, for the dashboard and `factory status`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// The path of the reason file that holds the full reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail_file: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

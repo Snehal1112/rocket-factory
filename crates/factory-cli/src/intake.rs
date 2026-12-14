@@ -23,7 +23,7 @@ pub fn run_intake_command(ctx: &CliCtx, dry_run: bool) -> Result<String, CliErro
         return Ok(render_outcome(&IntakeOutcome::Off, cfg));
     }
     // A Notion project must never fall back to the GitHub queue.
-    let outcome = if cfg.uses_notion() {
+    let report = if cfg.uses_notion() {
         let client =
             notion_client(ctx, cfg).map_err(|e| CliError::Refused(format!("intake: {e}")))?;
         factory_engine::run_intake(&d, &NotionSource::new(cfg, &client), dry_run)?
@@ -31,7 +31,7 @@ pub fn run_intake_command(ctx: &CliCtx, dry_run: bool) -> Result<String, CliErro
         let source = GithubSource::new(cfg, d.raw_tracker());
         factory_engine::run_intake(&d, &source, dry_run)?
     };
-    Ok(render_outcome(&outcome, cfg))
+    Ok(render_outcome(&report.outcome, cfg))
 }
 
 /// Reports what `intake` would see in Notion. It only reads, so it also runs with intake off.

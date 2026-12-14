@@ -2,7 +2,7 @@
 
 use factory_core::{slugify, Draft, DRAFT_STAGES};
 
-use crate::{Driver, EngineError, StoreError, WorkKey};
+use crate::{Detail, Driver, EngineError, StoreError, WorkKey};
 
 fn spec_path(driver: &Driver, date: &str, slug: &str) -> String {
     let layout = driver.layout();
@@ -50,6 +50,8 @@ pub fn start_draft(
             updated_at: now,
             issue: None,
             note: None,
+            detail: None,
+            detail_file: None,
         };
         board.drafts.push(draft.clone());
         Ok(draft)
@@ -78,6 +80,8 @@ pub(crate) fn start_intake_draft(
             updated_at: now,
             issue: key.issue_number(),
             note: None,
+            detail: None,
+            detail_file: None,
         };
         board.drafts.push(draft.clone());
         Ok(draft)
@@ -85,11 +89,12 @@ pub(crate) fn start_intake_draft(
     Ok(draft)
 }
 
-/// Marks the card of an intake pass as failed, with the reason code of the pass.
+/// Marks the card of an intake pass as failed, with the reason code and detail of the pass.
 pub(crate) fn fail_intake_draft(
     driver: &Driver,
     key: &WorkKey,
     code: &str,
+    detail: &Detail,
     now: f64,
 ) -> Result<Draft, EngineError> {
     let slug = key.slug();
@@ -101,6 +106,8 @@ pub(crate) fn fail_intake_draft(
             .ok_or_else(|| StoreError::Other(format!("no draft named {slug}")))?;
         draft.stage = "draft-failed".to_string();
         draft.note = Some(code.to_string());
+        draft.detail = Some(detail.text.clone());
+        draft.detail_file = detail.file.as_ref().map(|p| p.display().to_string());
         draft.updated_at = now;
         Ok(draft.clone())
     })?;

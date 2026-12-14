@@ -167,6 +167,16 @@ impl Layout {
         self.state_dir.join("intake")
     }
 
+    /// The folder of one intake item. `item` is `WorkKey::dir_name()`.
+    pub fn intake_item_dir(&self, item: &str) -> PathBuf {
+        self.intake_dir().join(item)
+    }
+
+    /// The reason files of one intake item.
+    pub fn intake_reasons_dir(&self, item: &str) -> PathBuf {
+        self.intake_item_dir(item).join("reasons")
+    }
+
     /// The usage log of the spec reviews. No job owns those runs, so their tokens are logged here.
     pub fn spec_review_usage_file(&self) -> PathBuf {
         self.spec_reviews_dir().join("usage.jsonl")
@@ -381,6 +391,19 @@ mod tests {
         assert_eq!(
             l.intake_dir(),
             PathBuf::from("/r/.superpowers/factory/intake")
+        );
+    }
+
+    #[test]
+    fn the_reasons_dir_is_under_the_item_dir() {
+        let l = Layout::in_repo(Path::new("/r"));
+        assert_eq!(
+            l.intake_item_dir("7"),
+            PathBuf::from("/r/.superpowers/factory/intake/7")
+        );
+        assert_eq!(
+            l.intake_reasons_dir("card-x"),
+            PathBuf::from("/r/.superpowers/factory/intake/card-x/reasons")
         );
     }
 
