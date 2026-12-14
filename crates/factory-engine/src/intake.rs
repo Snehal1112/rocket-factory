@@ -10,8 +10,8 @@ use factory_core::{agents_file, check_kb_path, is_agent_file_name, Config, Job, 
 use crate::intake_refusal::{parse_refusal, sentence_of, DETAILS_LINE};
 use crate::tracker::{is_github_time, IssueInfo, LabelEvent};
 use crate::{
-    create_job_with_spec_accepting, run_series, Driver, EngineError, Picked, RunEnd, Skip,
-    SkipReason, SpecMode, Tracker, WorkItem, WorkKey, WorkSource,
+    create_job_with_spec_accepting, run_series, Driver, EngineError, IntakeSources, Picked, RunEnd,
+    Skip, SkipReason, SpecMode, SpecRefusal, Tracker, WorkItem, WorkKey, WorkSource,
 };
 
 /// Set while an issue is being drafted and built.
@@ -31,7 +31,12 @@ const DRAFT_ATTEMPTS: u32 = 2;
 
 /// True when a redraft can fix the error: a refusal of the spec or a failed check of the draft.
 fn redraftable(e: &EngineError) -> bool {
-    matches!(e, EngineError::SpecRefused(_) | EngineError::Invalid(_))
+    match e {
+        // A second draft cannot invent the owner's answer.
+        EngineError::SpecRefused(SpecRefusal::RiskyWithoutSource(_)) => false,
+        EngineError::SpecRefused(_) | EngineError::Invalid(_) => true,
+        _ => false,
+    }
 }
 
 /// What one intake pass did.
@@ -942,7 +947,11 @@ fn draft_loop(
             Some(&draft),
             None,
             None,
-            SpecMode::Intake(&tree),
+            SpecMode::Intake(IntakeSources {
+                tree: &tree,
+                title: &item.title,
+                body: &item.body,
+            }),
         ) {
             Ok(job) => break job,
             Err(e) if attempt < DRAFT_ATTEMPTS && redraftable(&e) => {
@@ -950,10 +959,12 @@ fn draft_loop(
                 attempt += 1;
             }
             Err(e) => {
-                let code = if matches!(e, EngineError::SpecRefused(_)) {
-                    "spec-review"
-                } else {
-                    "draft-invalid"
+                let code = match &e {
+                    EngineError::SpecRefused(SpecRefusal::RiskyWithoutSource(_)) => {
+                        "needs-decision"
+                    }
+                    EngineError::SpecRefused(_) => "spec-review",
+                    _ => "draft-invalid",
                 };
                 return Err(failure(code, key, e));
             }
@@ -1029,6 +1040,7 @@ mod tests {
             crate::SpecRefusal::ReviewerMissing
         )));
         for e in [
+            EngineError::SpecRefused(crate::SpecRefusal::RiskyWithoutSource("risky".to_string())),
             EngineError::Io("disk".to_string()),
             EngineError::Git("git".to_string()),
             EngineError::Core("core".to_string()),

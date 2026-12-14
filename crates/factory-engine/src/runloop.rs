@@ -3,8 +3,8 @@ use std::path::Path;
 use factory_core::{Job, Ledger, ParkKind, ParkPart, SeriesPos, Stage};
 
 use crate::{
-    merge_stage, now_secs, park_with_parts, parse_series, today, Driver, EngineError, MergeResult,
-    StageOutcome, WorkKey,
+    merge_stage, now_secs, park_with_parts, parse_series, today, Driver, EngineError,
+    IntakeSources, MergeResult, SpecRefusal, StageOutcome, WorkKey,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -391,15 +391,14 @@ pub(crate) fn validate_series(
     start: &Path,
     spec_path: Option<&Path>,
     accept_spec: Option<&str>,
-    intake_tree: Option<&Path>,
+    intake: Option<IntakeSources<'_>>,
     parse: impl Fn(&Path, &Path) -> Result<crate::Series, EngineError>,
 ) -> Result<Validated, EngineError> {
     // Every failure here comes from the drafted files, so it is a validation error.
-    validate_series_inner(driver, start, spec_path, accept_spec, intake_tree, parse).map_err(|e| {
-        match e {
-            EngineError::SpecRefused(r) => EngineError::SpecRefused(r),
-            other => EngineError::Invalid(other.to_string()),
-        }
+    validate_series_inner(driver, start, spec_path, accept_spec, intake, parse).map_err(|e| match e
+    {
+        EngineError::SpecRefused(r) => EngineError::SpecRefused(r),
+        other => EngineError::Invalid(other.to_string()),
     })
 }
 
@@ -408,11 +407,11 @@ fn validate_series_inner(
     start: &Path,
     spec_path: Option<&Path>,
     accept_spec: Option<&str>,
-    intake_tree: Option<&Path>,
+    intake: Option<IntakeSources<'_>>,
     parse: impl Fn(&Path, &Path) -> Result<crate::Series, EngineError>,
 ) -> Result<Validated, EngineError> {
     // Nobody can answer a refusal of an unattended draft, so a reason to accept has no effect there.
-    let accept_spec = accept_spec.filter(|_| intake_tree.is_none());
+    let accept_spec = accept_spec.filter(|_| intake.is_none());
     // Absolute paths keep `Next plan:` lookups and the stored plan files right from any directory.
     let absolute = |path: &Path| {
         std::fs::canonicalize(path)
@@ -467,25 +466,33 @@ fn validate_series_inner(
                 )));
             }
         }
-        if let Some(tree) = intake_tree {
-            crate::spec_check::check_intake_decisions(&text, tree).map_err(|message| {
-                EngineError::SpecRefused(crate::spec_check::SpecRefusal::UnsourcedDecision(message))
-            })?;
-        }
-        // A spec that touches risky paths needs a decision the user answered.
         let mut plan_texts: Vec<String> = Vec::new();
         for plan in &series.plans {
             plan_texts.push(std::fs::read_to_string(&plan.path).map_err(|e| {
                 EngineError::Msg(format!("cannot read {}: {e}", plan.path.display()))
             })?);
         }
+        if let Some(sources) = &intake {
+            let risky_paths = crate::spec_check::risky_plan_paths(&plan_texts, driver.config());
+            crate::spec_check::check_intake_decisions(&text, sources, !risky_paths.is_empty())
+                .map_err(|refusal| {
+                    EngineError::SpecRefused(match refusal {
+                        SpecRefusal::RiskyWithoutSource(message) => {
+                            let named = crate::spec_check::named_paths(&risky_paths);
+                            SpecRefusal::RiskyWithoutSource(format!("{message} ({named})"))
+                        }
+                        other => other,
+                    })
+                })?;
+        }
+        // A spec that touches risky paths needs a decision the user answered.
         // A refusal stops here, unless the user gave a reason to go on. A risky spec the user did not
         // answer is refused before the agent runs, so an accepted one never pays for a review.
         let plan_paths: Vec<std::path::PathBuf> =
             series.plans.iter().map(|p| p.path.clone()).collect();
         // An intake spec has sourced decisions and a review instead of a user's answer. Without the
         // review, a risky intake spec keeps the refusal.
-        let risky = if intake_tree.is_some() && driver.config().spec_review {
+        let risky = if intake.is_some() && driver.config().spec_review {
             None
         } else {
             crate::spec_check::risky_without_user_decision(&text, &plan_texts, driver.config())
@@ -497,7 +504,7 @@ fn validate_series_inner(
                 &spec,
                 &plan_paths,
                 accept_spec.is_some(),
-                intake_tree,
+                intake.as_ref().map(|sources| sources.tree),
             )
             .err(),
         };
@@ -521,7 +528,7 @@ fn validate_series_inner(
         spec_text,
         accepted,
         review_ran,
-        intake: intake_tree.is_some(),
+        intake: intake.is_some(),
     })
 }
 
@@ -563,9 +570,9 @@ pub fn create_job_with_spec(
 pub enum SpecMode<'a> {
     /// A person is in the loop. A reason turns a spec refusal into a pass and is recorded.
     Accept(Option<&'a str>),
-    /// The spec was drafted unattended. Its decisions must cite files of this tree, and nothing
-    /// can override a refusal.
-    Intake(&'a Path),
+    /// The spec was drafted unattended. Its decisions must cite files of the tree or quote the
+    /// issue, and nothing can override a refusal.
+    Intake(IntakeSources<'a>),
 }
 
 /// Like `create_job_with_spec`, with the `SpecMode` that judges the spec.
@@ -578,9 +585,9 @@ pub fn create_job_with_spec_accepting(
     model: Option<&str>,
     mode: SpecMode<'_>,
 ) -> Result<Job, EngineError> {
-    let (accept_spec, intake_tree) = match mode {
+    let (accept_spec, intake) = match mode {
         SpecMode::Accept(reason) => (reason, None),
-        SpecMode::Intake(tree) => (None, Some(tree)),
+        SpecMode::Intake(sources) => (None, Some(sources)),
     };
     // A spec with no plans would be skipped without a word, so refuse it.
     if spec_path.is_some() && plan.is_none() {
@@ -606,7 +613,7 @@ pub fn create_job_with_spec_accepting(
         start,
         spec_path,
         accept_spec,
-        intake_tree,
+        intake,
         |root, start| {
             crate::parse_series_with(root, start, Some(crate::series::MAX_TASKS_PER_PLAN))
                 .map_err(EngineError::from)
@@ -627,7 +634,7 @@ pub fn create_job_with_spec_accepting(
     crate::gate_record::record_spec_gates(driver, &members, Some(&validated), on);
     // The job is made either way. The warning only tells the reader how little the user decided.
     let mut first = first;
-    if intake_tree.is_none()
+    if intake.is_none()
         && spec_text
             .as_deref()
             .is_some_and(|text| user_decisions(text) == 0)
@@ -1249,7 +1256,12 @@ mod tests {
         accept: Option<&str>,
         tree: Option<&Path>,
     ) -> Result<Validated, EngineError> {
-        validate_series(d, plans, None, accept, tree, |root, start| {
+        let intake = tree.map(|tree| IntakeSources {
+            tree,
+            title: "Demo",
+            body: "The notes hold the answer.",
+        });
+        validate_series(d, plans, None, accept, intake, |root, start| {
             crate::parse_series_with(root, start, None).map_err(EngineError::from)
         })
     }
