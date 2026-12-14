@@ -159,7 +159,7 @@ Done when: one checkable result per line.
 Leave out: what this card does not cover.
 ```
 
-The template is advice. The factory does not check for these lines, but a clear card gives a better spec.
+The template is advice. The factory does not check for these lines, but a clear card gives a better spec. When the card states a choice, write it in one clear sentence on one line, such as `Use JSON for the export.` The drafter can quote it as the source of that decision. On a change to a risky path a quote alone is not enough, so the project docs must answer it too.
 
 ## 10. Reason codes
 
@@ -176,7 +176,7 @@ A card at `Needs attention` has one of these codes in its comment. Fix the cause
 | `draft-refused` | The drafter would not build it unattended, and gave no usable code. | Say what to change and what "done" looks like. Run `factory --project <name> status` for the reason. |
 | `draft-invalid` | No usable draft, or the drafter used all its turns. | Make the card smaller and clearer. |
 | `drafter-failed` | The drafter could not run. | Read the log and run `factory presets refresh`. |
-| `spec-review` | The drafted spec was refused twice, for example because a decision had no source in the repository. | Write the decision on the card or in the project docs. |
+| `spec-review` | The drafted spec was refused twice, for example because a decision had no source in the repository. | Write the decision on the card in one clear sentence, or in the project docs. The drafter can quote the card for it. |
 | `over-budget` | The drafter hit `intake_budget_weighted`. | Make the card smaller, or raise the budget. |
 | `build-failed` | A job parked or failed. | Run `factory --project <name> status` and look at the job. |
 

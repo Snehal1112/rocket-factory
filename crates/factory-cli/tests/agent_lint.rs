@@ -312,8 +312,35 @@ fn intake_drafter_can_write_only_and_pins_its_rules() -> TestResult {
                 "Decided by: call",
                 "## Read first",
                 "Source:",
+                "`Reason: <code>`",
+                "already-built",
+                "too-big",
+                "unclear",
+                "needs-decision",
+                "`Found: <path>:<line>`",
+                "issue \"<quote>\"",
+                "Leave `## Decisions` out",
             ],
         )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn the_intake_drafters_differ_only_in_their_stack() -> TestResult {
+    let rest = |preset: &str| -> Result<String, String> {
+        let text = read(&preset_agent(preset, "factory-intake-drafter.md"))?;
+        let (head, tail) = text.split_once("## Stack").ok_or("no stack section")?;
+        let (_, tail) = tail
+            .split_once("\n## ")
+            .ok_or("no section after the stack")?;
+        Ok(format!("{head}{tail}"))
+    };
+    let rust = rest("rust")?;
+    for preset in PRESETS {
+        if rest(preset)? != rust {
+            return Err(format!("{preset}: the drafter rules differ from rust"));
+        }
     }
     Ok(())
 }
