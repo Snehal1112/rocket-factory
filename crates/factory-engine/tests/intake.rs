@@ -1280,6 +1280,179 @@ fn a_build_failure_leaves_no_draft_card() {
     assert!(drafts(&it).is_empty(), "{:?}", drafts(&it));
 }
 
+/// A setup where issue 7 carries `factory: running` and is no longer listed, as after a crash.
+fn setup_running(issues: Vec<IssueInfo>) -> Intake {
+    let it = setup_with(config(), issues, one_plan, "fine\nVERDICT: APPROVE");
+    it.tracker.clone().with_labels(7, &[STATE_RUNNING]);
+    it
+}
+
+fn claim_file(it: &Intake, number: u32) -> std::path::PathBuf {
+    it.driver
+        .layout()
+        .intake_item_dir(&number.to_string())
+        .join("claim.json")
+}
+
+/// Leaves the claim file of a pass that died, as plain JSON.
+fn orphan(it: &Intake, number: u32, jobs: &[&str]) {
+    let path = claim_file(it, number);
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    let text = serde_json::json!({"item": number.to_string(), "jobs": jobs}).to_string();
+    std::fs::write(path, text).expect("claim file");
+}
+
+#[test]
+fn an_orphaned_claim_is_settled_once() {
+    let it = setup_running(Vec::new());
+    orphan(&it, 7, &[]);
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    assert_eq!(
+        edits(&it),
+        vec![(7, s(STATE_NEEDS_HUMAN), s(STATE_RUNNING))]
+    );
+    let said = comments(&it);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0]
+            .1
+            .contains("reason: interrupted\nThe pass was cut off before it finished."),
+        "{}",
+        said[0].1
+    );
+    assert!(!said[0].1.contains("job:"), "{}", said[0].1);
+    assert!(!claim_file(&it, 7).exists());
+}
+
+#[test]
+fn an_orphaned_claim_names_its_job() {
+    let cfg = Config {
+        fix_rounds: 0,
+        ..config()
+    };
+    let it = setup_changes_for("002", cfg);
+    pass(&it);
+    let stages = |it: &Intake| {
+        let board = it.driver.store().load().expect("board");
+        ["001", "002"].map(|id| board.find(id).expect("job").stage)
+    };
+    let before = stages(&it);
+    assert_eq!(before[0], Stage::Merged);
+    {
+        let mut state = it.tracker.state.lock().expect("lock");
+        state.issues.clear();
+        state.comments.clear();
+        state.labels.insert(7, s(STATE_RUNNING));
+    }
+    orphan(&it, 7, &["001", "002"]);
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    let said = comments(&it);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].1.contains("reason: interrupted"), "{}", said[0].1);
+    assert!(said[0].1.contains("job: 002"), "{}", said[0].1);
+    assert_eq!(stages(&it), before);
+}
+
+#[test]
+fn a_claim_a_person_moved_is_dropped() {
+    let moved = setup_running(Vec::new());
+    moved
+        .tracker
+        .state
+        .lock()
+        .expect("lock")
+        .labels
+        .insert(7, s("factory"));
+    let closed = setup_running(Vec::new());
+    closed.tracker.state.lock().expect("lock").closed.insert(7);
+    for it in [moved, closed] {
+        orphan(&it, 7, &["001"]);
+        assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+        assert!(edits(&it).is_empty(), "{:?}", edits(&it));
+        assert!(comments(&it).is_empty());
+        assert!(!claim_file(&it, 7).exists());
+    }
+}
+
+#[test]
+fn a_claim_the_source_cannot_read_is_kept() {
+    let it = setup_running(vec![issue(8)]);
+    it.tracker
+        .clone()
+        .with_label_actor(8, "factory", "alice")
+        .fail_on("labels_of");
+    orphan(&it, 7, &[]);
+    pass(&it);
+    assert!(claim_file(&it, 7).exists());
+    assert!(
+        edits(&it)
+            .iter()
+            .any(|(n, add, _)| *n == 8 && add == &s(STATE_RUNNING)),
+        "{:?}",
+        edits(&it)
+    );
+    assert!(edits(&it).iter().all(|(n, _, _)| *n == 8));
+}
+
+#[test]
+fn a_broken_claim_file_is_left_alone() {
+    let it = setup_running(Vec::new());
+    let path = claim_file(&it, 7);
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&path, "{").expect("claim file");
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    assert!(edits(&it).is_empty());
+    assert_eq!(std::fs::read_to_string(&path).expect("kept"), "{");
+}
+
+#[test]
+fn a_dry_run_settles_no_claim() {
+    let it = setup_running(Vec::new());
+    orphan(&it, 7, &[]);
+    assert_eq!(
+        github_pass(&it.driver, &it.tracker, true).expect("dry run"),
+        IntakeOutcome::NoIssue
+    );
+    assert!(edits(&it).is_empty());
+    assert!(claim_file(&it, 7).exists());
+}
+
+#[test]
+fn the_claim_file_lives_as_long_as_the_claim() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    for refuse in [false, true] {
+        let sink = seen.clone();
+        let it = setup(move |draft| {
+            let file = draft.parent().expect("item dir").join("claim.json");
+            sink.lock()
+                .expect("lock")
+                .push(std::fs::read_to_string(file).expect("claim file while drafting"));
+            if refuse {
+                std::fs::write(draft.join("refused.md"), "no\n").expect("refuse");
+            } else {
+                one_plan(draft);
+            }
+        });
+        pass(&it);
+        assert!(!claim_file(&it, 7).exists(), "refuse {refuse}");
+    }
+    for text in seen.lock().expect("lock").iter() {
+        let value: serde_json::Value = serde_json::from_str(text).expect("json");
+        assert_eq!(value, serde_json::json!({"item": "7", "jobs": []}));
+    }
+}
+
+#[test]
+fn a_source_error_after_the_claim_keeps_the_file() {
+    let it = setup(one_plan);
+    it.tracker.fail_on("comment");
+    github_pass(&it.driver, &it.tracker, false).expect_err("the comment fails");
+    let text = std::fs::read_to_string(claim_file(&it, 7)).expect("claim file");
+    let value: serde_json::Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(value, serde_json::json!({"item": "7", "jobs": ["001"]}));
+}
+
 /// A source with one scripted item that records what the pass asks of it.
 struct FakeSource {
     item: Option<WorkItem>,
@@ -1307,6 +1480,10 @@ impl FakeSource {
 impl WorkSource for FakeSource {
     fn pick(&self) -> Result<Option<WorkItem>, EngineError> {
         Ok(self.item.clone())
+    }
+
+    fn is_claimed(&self, _key: &WorkKey) -> Result<bool, EngineError> {
+        Ok(false)
     }
 
     fn claim(&self, _item: &WorkItem) -> Result<(), EngineError> {

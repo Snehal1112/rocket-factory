@@ -234,6 +234,33 @@ fn claim_sets_the_running_status() {
 }
 
 #[test]
+fn is_claimed_reads_the_status() {
+    let key = WorkKey::card(PAGE).expect("id");
+    let claimed = |reply: Vec<Reply>| {
+        let server = FakeNotion::start(reply);
+        let client = client(&server);
+        let cfg = cfg();
+        NotionSource::new(&cfg, &client).is_claimed(&key)
+    };
+    let card = |status: &str| page_json(PAGE, "Add a button", status, "rocket", EDITOR);
+    let mut trashed = card("Building");
+    trashed["in_trash"] = json!(true);
+    assert!(claimed(vec![Reply::json(200, card("Building"))]).expect("building"));
+    assert!(!claimed(vec![Reply::json(200, card("Ready"))]).expect("ready"));
+    assert!(!claimed(vec![Reply::json(200, trashed)]).expect("trashed"));
+    let down = || Reply::json(500, json!({"code": "internal_server_error"}));
+    claimed((0..6).map(|_| down()).collect()).expect_err("a 500 reply");
+    // An issue key is refused before any call.
+    let server = FakeNotion::start(Vec::new());
+    let client = client(&server);
+    let cfg = cfg();
+    NotionSource::new(&cfg, &client)
+        .is_claimed(&WorkKey::Issue(7))
+        .expect_err("an issue key");
+    assert!(server.seen().is_empty());
+}
+
+#[test]
 fn a_select_status_is_written_as_a_select() {
     let mut schema = schema_json();
     let options = schema["properties"]["Status"]["status"].clone();

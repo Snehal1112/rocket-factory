@@ -188,5 +188,5 @@ If you approve a parked job instead of cancelling it, the merge does not move th
 - Images, files and embeds reach the drafter only as `[attachment]`, bookmarks as `[link]`. Linked pages and page mentions become `[linked page]` and are not opened.
 - Card comments are not read.
 - `Done` means merged into your local base branch. The factory does not push or deploy.
-- If Notion fails after the claim, the card stays at `Building` until you move it.
+- If Notion fails after the claim, the card stays at `Building` until the next pass on this machine settles it: it moves the card to the failed status with the reason `interrupted`, unless you moved it first. The job stays on the board and `factory run <id>` continues it.
 - Two machines that serve the same app from one database can both claim one card.

@@ -366,6 +366,24 @@ impl WorkSource for GithubSource<'_> {
         Ok(pick_issue(self.cfg, self.tracker)?.map(issue_item))
     }
 
+    fn is_claimed(&self, key: &WorkKey) -> Result<bool, EngineError> {
+        let number = key.issue_number().ok_or_else(|| {
+            EngineError::Msg(format!("intake: {} is not a GitHub issue", key.label()))
+        })?;
+        let closed = self
+            .tracker
+            .is_closed(number)
+            .map_err(|e| tracker_err("cannot read the issue state", e))?;
+        if closed {
+            return Ok(false);
+        }
+        let labels = self
+            .tracker
+            .labels_of(number)
+            .map_err(|e| tracker_err("cannot read the issue labels", e))?;
+        Ok(labels.iter().any(|l| l.eq_ignore_ascii_case(STATE_RUNNING)))
+    }
+
     fn claim(&self, item: &WorkItem) -> Result<(), EngineError> {
         self.relabel(
             number_of(item)?,
@@ -453,6 +471,9 @@ pub fn run_intake(
     } else {
         Some(driver.hold_project(INTAKE_LEASE)?)
     };
+    if !dry_run {
+        settle_orphans(driver, source);
+    }
     let Some(item) = source.pick()? else {
         return Ok(IntakeReport::of(IntakeOutcome::NoIssue));
     };
@@ -467,6 +488,13 @@ pub fn run_intake(
             reason: format!("the first eligible {kind} by priority, then age"),
         }));
     }
+    // The claim file comes first, so a crash after the claim leaves a trace the next pass settles.
+    crate::intake_state::write_claim(driver.layout(), key, &[]).map_err(|e| {
+        EngineError::Msg(format!(
+            "intake: cannot write the claim file of {}: {e}",
+            key.label()
+        ))
+    })?;
     source.claim(&item)?;
     let now = crate::clock::now_secs();
     if let Err(e) = crate::drafts::start_intake_draft(
@@ -484,12 +512,16 @@ pub fn run_intake(
     };
     let jobs = match drafted {
         Ok(jobs) => jobs,
-        Err(f) => return settle_failure(driver, source, &item, &f),
+        Err(f) => return settle_and_drop(driver, source, &item, &f),
     };
+    if let Err(e) = crate::intake_state::write_claim(driver.layout(), key, &jobs) {
+        tracing::warn!(event = "intake.claim", item = %key.label(), msg = %e);
+    }
     source.picked_up(&item, &jobs)?;
     let cause = match run_series(driver, &jobs[0]) {
         Ok(RunEnd::Merged) => {
             source.merged(driver, &item, &jobs)?;
+            drop_claim_logged(driver, key);
             return Ok(IntakeReport::of(IntakeOutcome::Merged {
                 item: item.key,
                 jobs,
@@ -500,7 +532,58 @@ pub fn run_intake(
     };
     let mut f = failure("build-failed", key, cause);
     f.job = Some(first_unmerged(driver, &jobs));
-    settle_failure(driver, source, &item, &f)
+    settle_and_drop(driver, source, &item, &f)
+}
+
+/// Deletes the claim file of `key`. A failure is logged, because the next pass checks the claim again.
+fn drop_claim_logged(driver: &Driver, key: &WorkKey) {
+    if let Err(e) = crate::intake_state::drop_claim(driver.layout(), key) {
+        tracing::warn!(event = "intake.claim", item = %key.label(), msg = %e);
+    }
+}
+
+/// Settles the failure, then drops the claim file when the source took it.
+fn settle_and_drop(
+    driver: &Driver,
+    source: &dyn WorkSource,
+    item: &WorkItem,
+    f: &Failure,
+) -> Result<IntakeReport, EngineError> {
+    let report = settle_failure(driver, source, item, f)?;
+    drop_claim_logged(driver, &item.key);
+    Ok(report)
+}
+
+/// Settles every claim file left on disk. Under the project lease no other pass is alive, so each
+/// one is an orphan. An item that is no longer marked as taken is only forgotten, and one that is
+/// still marked fails as `interrupted`. A source error or a failed settling keeps the file.
+fn settle_orphans(driver: &Driver, source: &dyn WorkSource) {
+    for claim in crate::intake_state::read_claims(driver.layout()) {
+        let key = claim.key;
+        match source.is_claimed(&key) {
+            Err(e) => tracing::warn!(event = "intake.claim", item = %key.label(), msg = %e),
+            Ok(false) => drop_claim_logged(driver, &key),
+            Ok(true) => {
+                let mut f = failure(
+                    "interrupted",
+                    &key,
+                    "the pass was cut off before it finished",
+                );
+                if !claim.jobs.is_empty() {
+                    f.job = Some(first_unmerged(driver, &claim.jobs));
+                }
+                let item = WorkItem {
+                    key,
+                    title: String::new(),
+                    body: String::new(),
+                    refusal: None,
+                };
+                if let Err(e) = settle_and_drop(driver, source, &item, &f) {
+                    tracing::warn!(event = "intake.claim", item = %item.key.label(), msg = %e);
+                }
+            }
+        }
+    }
 }
 
 /// The fixed line of the merged comment about the follow-ups: issue numbers and fixed words only.

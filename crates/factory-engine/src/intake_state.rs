@@ -1,7 +1,91 @@
-//! The files an intake pass leaves in the intake folder: here the reason files.
+//! The files an intake pass leaves in the intake folder: the claim file and the reason files.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+
+use factory_core::{write_atomic, Layout};
+use serde::{Deserialize, Serialize};
+
+use crate::WorkKey;
+
+/// The claim file of one item folder.
+const CLAIM_FILE: &str = "claim.json";
+
+/// What `claim.json` holds. `item` is `WorkKey::dir_name()`.
+#[derive(Serialize, Deserialize)]
+struct ClaimFile {
+    item: String,
+    jobs: Vec<String>,
+}
+
+/// An item a pass took and has not settled yet.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Claim {
+    pub key: WorkKey,
+    pub jobs: Vec<String>,
+}
+
+fn claim_path(layout: &Layout, key: &WorkKey) -> PathBuf {
+    layout.intake_item_dir(&key.dir_name()).join(CLAIM_FILE)
+}
+
+/// Writes the claim file of `key`, with the jobs it has so far.
+pub(crate) fn write_claim(layout: &Layout, key: &WorkKey, jobs: &[String]) -> std::io::Result<()> {
+    let path = claim_path(layout, key);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let file = ClaimFile {
+        item: key.dir_name(),
+        jobs: jobs.to_vec(),
+    };
+    write_atomic(&path, &serde_json::to_vec_pretty(&file)?)
+        .map_err(|e| std::io::Error::other(e.to_string()))
+}
+
+/// Deletes the claim file of `key`. A missing file is fine.
+pub(crate) fn drop_claim(layout: &Layout, key: &WorkKey) -> std::io::Result<()> {
+    match std::fs::remove_file(claim_path(layout, key)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Reads one claim file. The item must name the folder the file is in.
+fn read_claim(path: &Path, folder: &str) -> Result<Claim, String> {
+    let file: ClaimFile = serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    let key = WorkKey::from_dir_name(&file.item)
+        .filter(|_| file.item == folder)
+        .ok_or_else(|| format!("the item {:?} does not match its folder", file.item))?;
+    Ok(Claim {
+        key,
+        jobs: file.jobs,
+    })
+}
+
+/// Every readable claim, sorted by folder name. One that cannot be read is logged and left alone.
+pub(crate) fn read_claims(layout: &Layout) -> Vec<Claim> {
+    let Ok(entries) = std::fs::read_dir(layout.intake_dir()) else {
+        return Vec::new();
+    };
+    let mut folders: Vec<(String, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path().join(CLAIM_FILE))))
+        .filter(|(_, path)| path.exists())
+        .collect();
+    folders.sort();
+    folders
+        .into_iter()
+        .filter_map(|(folder, path)| match read_claim(&path, &folder) {
+            Ok(claim) => Some(claim),
+            Err(msg) => {
+                tracing::warn!(event = "intake.claim", file = %path.display(), msg);
+                None
+            }
+        })
+        .collect()
+}
 
 /// How many reason files of one item are kept.
 const KEEP_REASONS: usize = 20;
@@ -79,6 +163,43 @@ pub(crate) fn clean_detail(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn layout(dir: &Path) -> Layout {
+        Layout::in_repo(dir)
+    }
+
+    #[test]
+    fn a_claim_round_trips_and_drops() {
+        let dir = tempfile::tempdir().expect("dir");
+        let layout = layout(dir.path());
+        let key = WorkKey::Issue(7);
+        write_claim(&layout, &key, &[]).expect("write");
+        write_claim(&layout, &key, &["001".to_string(), "002".to_string()]).expect("again");
+        assert_eq!(
+            read_claims(&layout),
+            vec![Claim {
+                key: key.clone(),
+                jobs: vec!["001".to_string(), "002".to_string()]
+            }]
+        );
+        drop_claim(&layout, &key).expect("drop");
+        assert!(read_claims(&layout).is_empty());
+        drop_claim(&layout, &key).expect("a second drop");
+    }
+
+    #[test]
+    fn a_broken_claim_is_not_read() {
+        let dir = tempfile::tempdir().expect("dir");
+        let layout = layout(dir.path());
+        let broken = layout.intake_item_dir("7").join(CLAIM_FILE);
+        let moved = layout.intake_item_dir("8").join(CLAIM_FILE);
+        for (path, text) in [(&broken, "{"), (&moved, r#"{"item": "7", "jobs": []}"#)] {
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, text).expect("write");
+        }
+        assert!(read_claims(&layout).is_empty());
+        assert!(broken.exists() && moved.exists());
+    }
 
     #[test]
     fn a_reason_file_is_never_overwritten() {

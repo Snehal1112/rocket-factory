@@ -22,6 +22,10 @@ pub trait WorkSource {
     /// Takes the item, so no later pass picks it again.
     fn claim(&self, item: &WorkItem) -> Result<(), EngineError>;
 
+    /// True when the item is still marked as taken by a pass. An error when the source cannot say, or
+    /// when the key belongs to another kind of source.
+    fn is_claimed(&self, key: &WorkKey) -> Result<bool, EngineError>;
+
     /// The item got these jobs.
     fn picked_up(&self, item: &WorkItem, jobs: &[String]) -> Result<(), EngineError>;
 
@@ -83,6 +87,15 @@ impl WorkKey {
         }
     }
 
+    /// The key whose `dir_name` is exactly `name`. `None` for any other text and for issue 0.
+    pub fn from_dir_name(name: &str) -> Option<WorkKey> {
+        let key = match name.strip_prefix("card-") {
+            Some(id) => WorkKey::card(id)?,
+            None => WorkKey::Issue(name.parse().ok().filter(|n| *n != 0)?),
+        };
+        (key.dir_name() == name).then_some(key)
+    }
+
     pub fn label(&self) -> String {
         match self {
             WorkKey::Issue(number) => format!("#{number}"),
@@ -128,5 +141,23 @@ mod tests {
         assert_eq!(card.dir_name(), "card-d9824bdc84454327be8b5b47500af6ce");
         assert_eq!(card.label(), "card 5b47500af6ce");
         assert_eq!(WorkKey::card("../x"), None);
+    }
+
+    #[test]
+    fn a_dir_name_reads_back() {
+        let id = "d9824bdc84454327be8b5b47500af6ce";
+        assert_eq!(WorkKey::from_dir_name("7"), Some(WorkKey::Issue(7)));
+        assert_eq!(
+            WorkKey::from_dir_name(&format!("card-{id}")),
+            WorkKey::card(id)
+        );
+        for bad in ["0", "07", "+7", "..", "card-x", "usage.jsonl", ""] {
+            assert_eq!(WorkKey::from_dir_name(bad), None, "{bad:?}");
+        }
+        // A dashed id is a page id, but not the name the folder has.
+        assert_eq!(
+            WorkKey::from_dir_name("card-d9824bdc-8445-4327-be8b-5b47500af6ce"),
+            None
+        );
     }
 }

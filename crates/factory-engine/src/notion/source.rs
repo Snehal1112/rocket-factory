@@ -207,11 +207,16 @@ fn notion_err(what: &str, error: NotionError) -> EngineError {
 
 /// The page id of an item this source picked.
 fn card_id(item: &WorkItem) -> Result<&str, EngineError> {
-    match &item.key {
+    card_of(&item.key)
+}
+
+/// The page id of a key of this source.
+fn card_of(key: &WorkKey) -> Result<&str, EngineError> {
+    match key {
         WorkKey::Card(id) => Ok(id),
         WorkKey::Issue(_) => Err(EngineError::Msg(format!(
             "intake: {} is not a Notion card",
-            item.key.label()
+            key.label()
         ))),
     }
 }
@@ -241,6 +246,18 @@ impl WorkSource for NotionSource<'_> {
             }
         }
         Ok(None)
+    }
+
+    fn is_claimed(&self, key: &WorkKey) -> Result<bool, EngineError> {
+        let page = self
+            .client
+            .page(card_of(key)?)
+            .map_err(|e| notion_err("cannot read the card", e))?;
+        Ok(!page.in_trash
+            && page
+                .choices
+                .get(&self.cfg.notion_status_property)
+                .is_some_and(|status| *status == self.cfg.notion_status_running))
     }
 
     fn claim(&self, item: &WorkItem) -> Result<(), EngineError> {
