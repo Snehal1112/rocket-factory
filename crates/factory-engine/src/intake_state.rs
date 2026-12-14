@@ -3,7 +3,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use factory_core::{write_atomic, Layout};
+use factory_core::{normalize_id, write_atomic, Layout};
 use serde::{Deserialize, Serialize};
 
 use crate::WorkKey;
@@ -63,10 +63,13 @@ fn read_claim(path: &Path, folder: &str) -> Result<Claim, String> {
     let key = WorkKey::from_dir_name(&file.item)
         .filter(|_| file.item == folder)
         .ok_or_else(|| format!("the item {:?} does not match its folder", file.item))?;
-    Ok(Claim {
-        key,
-        jobs: file.jobs,
-    })
+    // A job id reaches a public comment, so only a plain numeric id is kept.
+    let jobs = file
+        .jobs
+        .into_iter()
+        .filter(|id| normalize_id(id).is_ok())
+        .collect();
+    Ok(Claim { key, jobs })
 }
 
 /// Every readable claim, sorted by folder name. One that cannot be read is logged and left alone.
@@ -250,6 +253,19 @@ mod tests {
         drop_claim(&layout, &key).expect("drop");
         assert!(read_claims(&layout).is_empty());
         drop_claim(&layout, &key).expect("a second drop");
+    }
+
+    #[test]
+    fn a_claim_keeps_only_plain_job_ids() {
+        let dir = tempfile::tempdir().expect("dir");
+        let layout = layout(dir.path());
+        let path = layout.intake_item_dir("7").join(CLAIM_FILE);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        let text = r#"{"item": "7", "jobs": ["001", "see /etc/passwd", "", "12x", "1002"]}"#;
+        std::fs::write(&path, text).expect("write");
+        let claims = read_claims(&layout);
+        assert_eq!(claims.len(), 1);
+        assert_eq!(claims[0].jobs, vec!["001".to_string(), "1002".to_string()]);
     }
 
     #[test]

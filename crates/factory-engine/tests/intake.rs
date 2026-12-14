@@ -1303,6 +1303,21 @@ fn orphan(it: &Intake, number: u32, jobs: &[&str]) {
 }
 
 #[test]
+fn an_unwritable_claim_file_claims_nothing() {
+    let it = setup(one_plan);
+    let dir = it.driver.layout().intake_dir();
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(dir.join("7"), "not a folder").expect("plain file");
+    let err = github_pass(&it.driver, &it.tracker, false).expect_err("no claim file");
+    assert!(
+        err.to_string().contains("cannot write the claim file"),
+        "{err}"
+    );
+    assert!(edits(&it).is_empty(), "{:?}", edits(&it));
+    assert!(comments(&it).is_empty());
+}
+
+#[test]
 fn an_orphaned_claim_is_settled_once() {
     let it = setup_running(Vec::new());
     orphan(&it, 7, &[]);
