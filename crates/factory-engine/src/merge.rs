@@ -526,6 +526,8 @@ fn try_merge(driver: &Driver, id: &str) -> Result<Step, EngineError> {
                 "nothing to merge, head already in {main}"
             ))),
             MergeOutcome::Refused { reason } => Ok(Step::plain(format!("merge refused: {reason}"))),
+            // The next turn of the loop syncs.
+            MergeOutcome::BaseMoved => continue,
         };
     }
     Ok(Step::resume(

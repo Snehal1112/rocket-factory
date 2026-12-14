@@ -220,6 +220,12 @@ fn sync_with(
             MergeOutcome::Refused { reason } => {
                 return Ok(SyncOutcome::Parked(format!("sync refused: {reason}"), None))
             }
+            MergeOutcome::BaseMoved => {
+                return Ok(SyncOutcome::Parked(
+                    "sync refused: the base branch moved".into(),
+                    None,
+                ))
+            }
             MergeOutcome::UpToDate => None,
             MergeOutcome::Merged {
                 merge_sha,

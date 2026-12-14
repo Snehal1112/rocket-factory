@@ -10,7 +10,8 @@ use std::collections::BTreeSet;
 /// driver can park the job with a reason instead of crashing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeOutcome {
-    /// A new two-parent merge commit. For a sync this is the new job head.
+    /// A new commit: a two-parent merge commit for a sync, where it is the new job head, or
+    /// the one-parent job commit of a squash on the base branch.
     /// `unsigned` is the reason it is unsigned when signing was on but failed.
     Merged {
         merge_sha: String,
@@ -18,6 +19,8 @@ pub enum MergeOutcome {
     },
     /// Nothing to merge, the target already contains the other side.
     UpToDate,
+    /// The base branch has commits the head does not hold. Nothing was changed.
+    BaseMoved,
     /// The merge conflicts. Nothing was changed on disk or in any ref.
     Conflict { paths: Vec<String> },
     /// A safety check failed. Nothing was changed.
@@ -37,6 +40,27 @@ fn restore(repo: &Repository, ours: &Commit<'_>) {
     cb.force();
     // Best effort. The original error is the one the caller sees.
     let _ = repo.checkout_tree(ours.as_object(), Some(&mut cb));
+}
+
+/// Checks `created` out without overwriting local files. A file in the way gives the refusal
+/// to return. Any other error puts the checkout back on `ours` and is returned.
+fn checkout_safe(
+    repo: &Repository,
+    created: &Commit<'_>,
+    ours: &Commit<'_>,
+) -> Result<Option<MergeOutcome>> {
+    let mut cb = CheckoutBuilder::new();
+    cb.safe();
+    let Err(e) = repo.checkout_tree(created.as_object(), Some(&mut cb)) else {
+        return Ok(None);
+    };
+    if e.code() == ErrorCode::Conflict || e.class() == ErrorClass::Checkout {
+        return Ok(Some(MergeOutcome::Refused {
+            reason: format!("local files would be overwritten: {}", e.message()),
+        }));
+    }
+    restore(repo, ours);
+    Err(e.into())
 }
 
 /// Merges `theirs` into `ours` and moves `branch_ref` to the result.
@@ -82,16 +106,8 @@ pub(crate) fn commit_merge(
         });
     }
 
-    let mut cb = CheckoutBuilder::new();
-    cb.safe();
-    if let Err(e) = repo.checkout_tree(created.as_object(), Some(&mut cb)) {
-        if e.code() == ErrorCode::Conflict || e.class() == ErrorClass::Checkout {
-            return Ok(MergeOutcome::Refused {
-                reason: format!("local files would be overwritten: {}", e.message()),
-            });
-        }
-        restore(repo, ours);
-        return Err(e.into());
+    if let Some(refused) = checkout_safe(repo, &created, ours)? {
+        return Ok(refused);
     }
     let moved = repo
         .find_reference(branch_ref)
@@ -136,5 +152,151 @@ impl Repo {
         }
         let branch_ref = format!("refs/heads/{}", self.base);
         commit_merge(&self.inner, &branch_ref, &main, &head, message)
+    }
+
+    /// Lands the reviewed head of `branch` on the base branch as one commit with the same files.
+    ///
+    /// The commit has the old base tip as its only parent and the tree of the head. Refuses
+    /// when the branch tip is not exactly `head_sha` or when main is not ready (see
+    /// `preflight_main`). Returns `BaseMoved` when the base tip is not on the head, and
+    /// `UpToDate` when the base tip already has the files of the head. The two refs of
+    /// `record_landed` are written before the base branch moves, so a crash in between
+    /// leaves a ref that is not on the base branch and counts for nothing.
+    pub fn merge_squash(
+        &self,
+        branch: &str,
+        head_sha: &str,
+        message: &str,
+    ) -> Result<MergeOutcome> {
+        let tip = self.tip(branch)?;
+        let head = self.commit_of(head_sha)?;
+        let head_id = head.id().to_string();
+        if tip != head_id {
+            return Ok(MergeOutcome::Refused {
+                reason: format!(
+                    "branch {branch} is at {} but the reviewed head is {}",
+                    short(&tip),
+                    short(&head_id)
+                ),
+            });
+        }
+        if let Preflight::Busy { reason, .. } = self.preflight_main()? {
+            return Ok(MergeOutcome::Refused { reason });
+        }
+        let main = self.branch_commit(&self.base)?;
+        let main_id = main.id().to_string();
+        if !self.is_ancestor(&main_id, &head_id)? {
+            return Ok(MergeOutcome::BaseMoved);
+        }
+        if main.tree_id() == head.tree_id() {
+            self.record_landed(branch, &head_id, &main_id)?;
+            return Ok(MergeOutcome::UpToDate);
+        }
+        let tree = head.tree()?;
+        let sig = signature(&self.inner)?;
+        let (new_id, unsigned) = write_commit(&self.inner, None, &sig, message, &tree, &[&main])?;
+        let created = self.inner.find_commit(new_id)?;
+        if created.parent_count() != 1
+            || created.parent_id(0)? != main.id()
+            || created.tree_id() != head.tree_id()
+        {
+            return Ok(MergeOutcome::Refused {
+                reason: "the job commit has the wrong parent or tree, nothing was changed".into(),
+            });
+        }
+        self.record_landed(branch, &head_id, &new_id.to_string())?;
+
+        if let Some(refused) = checkout_safe(&self.inner, &created, &main)? {
+            return Ok(refused);
+        }
+        let branch_ref = format!("refs/heads/{}", self.base);
+        if !move_base(&self.inner, &branch_ref, &main, &created)? {
+            return Ok(MergeOutcome::BaseMoved);
+        }
+        Ok(MergeOutcome::Merged {
+            merge_sha: new_id.to_string(),
+            unsigned,
+        })
+    }
+}
+
+/// Moves `branch_ref` from `ours` to `new`. False when the ref moved meanwhile, and then the
+/// checkout is put on the current tip. The caller has `new` checked out.
+fn move_base(
+    repo: &Repository,
+    branch_ref: &str,
+    ours: &Commit<'_>,
+    new: &Commit<'_>,
+) -> Result<bool> {
+    match repo.reference_matching(branch_ref, new.id(), true, ours.id(), "factory: merge") {
+        Ok(_) => Ok(true),
+        Err(e) if e.code() == ErrorCode::Modified => {
+            let current = repo.find_reference(branch_ref)?.peel_to_commit()?;
+            restore(repo, &current);
+            Ok(false)
+        }
+        Err(e) => {
+            restore(repo, ours);
+            Err(e.into())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn commit_on_main(repo: &Repository, file: &str, parent: &Commit<'_>) -> git2::Oid {
+        let sig = Signature::now("t", "t@t").expect("sig");
+        std::fs::write(repo.workdir().expect("workdir").join(file), "x\n").expect("write");
+        let mut index = repo.index().expect("index");
+        index.add_path(std::path::Path::new(file)).expect("add");
+        let tree = repo
+            .find_tree(index.write_tree().expect("tree"))
+            .expect("find tree");
+        repo.commit(Some("refs/heads/main"), &sig, &sig, file, &tree, &[parent])
+            .expect("commit")
+    }
+
+    #[test]
+    fn a_commit_in_the_window_is_kept() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let repo = Repository::init(dir.path()).expect("init");
+        repo.config()
+            .expect("config")
+            .set_bool("commit.gpgsign", false)
+            .expect("gpgsign");
+        repo.set_head("refs/heads/main").expect("head");
+        let sig = Signature::now("t", "t@t").expect("sig");
+        let empty = repo
+            .find_tree(repo.treebuilder(None).expect("tb").write().expect("write"))
+            .expect("tree");
+        let ours = repo
+            .commit(Some("refs/heads/main"), &sig, &sig, "ours", &empty, &[])
+            .expect("ours");
+        let ours = repo.find_commit(ours).expect("ours commit");
+        // The commit object of the job, with no ref on it.
+        let blob = repo.blob(b"j\n").expect("blob");
+        let mut tb = repo.treebuilder(Some(&empty)).expect("tb");
+        tb.insert("job.txt", blob, 0o100644).expect("insert");
+        let job_tree = repo.find_tree(tb.write().expect("write")).expect("tree");
+        let new = repo
+            .commit(None, &sig, &sig, "job", &job_tree, &[&ours])
+            .expect("new");
+        let new = repo.find_commit(new).expect("new commit");
+        let theirs = commit_on_main(&repo, "person.txt", &ours);
+        let mut cb = CheckoutBuilder::new();
+        cb.force();
+        repo.checkout_tree(new.as_object(), Some(&mut cb))
+            .expect("checkout");
+
+        let moved = move_base(&repo, "refs/heads/main", &ours, &new).expect("move");
+
+        assert!(!moved);
+        let tip = repo.find_reference("refs/heads/main").expect("main");
+        assert_eq!(tip.target(), Some(theirs));
+        assert!(dir.path().join("person.txt").is_file());
+        assert!(!dir.path().join("job.txt").exists());
+        assert!(repo.statuses(None).expect("statuses").is_empty());
     }
 }
