@@ -1,7 +1,6 @@
 //! The Notion database of a project as a source of work.
 
 use std::cell::RefCell;
-use std::path::Path;
 
 use factory_core::config::Config;
 
@@ -261,17 +260,16 @@ impl WorkSource for NotionSource<'_> {
         self.comment(card, &format!("merged as job {}\n{line}", jobs.join(", ")))
     }
 
-    /// Comments the reason code and the job. The draft folder is a local path, so it stays out.
-    fn failed(
-        &self,
-        item: &WorkItem,
-        code: &str,
-        job: Option<&str>,
-        _draft: &Path,
-    ) -> Result<(), EngineError> {
+    /// Comments the reason code, its fixed sentence and the job. No local path goes into it.
+    fn failed(&self, item: &WorkItem, code: &str, job: Option<&str>) -> Result<(), EngineError> {
         let card = card_id(item)?;
         self.set_status(card, &self.cfg.notion_status_failed)?;
-        let mut text = format!("reason: {code}");
+        let mut text = format!("reason: {code}\n");
+        if let Some(sentence) = crate::intake_refusal::sentence_of(code) {
+            text.push_str(&sentence.replace("issue", "card"));
+            text.push('\n');
+        }
+        text.push_str(crate::intake_refusal::DETAILS_LINE);
         if let Some(job) = job {
             text.push_str(&format!("\njob: {job}"));
         }

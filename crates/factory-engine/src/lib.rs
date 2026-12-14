@@ -18,6 +18,8 @@ mod escalation;
 mod followups;
 mod gate_record;
 mod intake;
+mod intake_refusal;
+mod intake_state;
 mod jobmsg;
 mod kb;
 mod lease;
@@ -82,9 +84,10 @@ pub use drafts::{find_draft, remove_draft, set_draft_stage, start_draft};
 pub use followups::{follow_ups, FollowUp};
 pub use gate_record::{record_approve, record_gate, GateTarget};
 pub use intake::{
-    pick_next, run_intake, GithubSource, IntakeOutcome, STATE_DONE, STATE_NEEDS_HUMAN,
-    STATE_RUNNING,
+    pick_next, quote_untrusted, run_intake, Detail, GithubSource, IntakeOutcome, IntakeReport,
+    STATE_DONE, STATE_NEEDS_HUMAN, STATE_RUNNING,
 };
+pub use intake_refusal::sentence_of;
 pub use kb::{kb_prompt, kb_spec, parse_kb_reply, KbOutcome, KB_AGENT};
 pub use lease::{acquire_lease, lease_is_live, release_lease, Lease, LeaseError};
 pub use lock::{lock_board, BoardLock};

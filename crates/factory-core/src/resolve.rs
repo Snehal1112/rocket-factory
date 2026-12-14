@@ -998,6 +998,8 @@ mod tests {
         "crates/factory-engine/src/followups.rs",
         "crates/factory-engine/src/gate_record.rs",
         "crates/factory-engine/src/intake.rs",
+        "crates/factory-engine/src/intake_refusal.rs",
+        "crates/factory-engine/src/intake_state.rs",
         "crates/factory-engine/src/jobmsg.rs",
         "crates/factory-engine/src/kb.rs",
         "crates/factory-engine/src/lease.rs",

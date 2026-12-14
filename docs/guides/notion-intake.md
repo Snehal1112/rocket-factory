@@ -169,7 +169,11 @@ A card at `Needs attention` has one of these codes in its comment. Fix the cause
 |---|---|---|
 | `card-unsupported-content` | The page holds a block or a text item that the factory does not read, such as a synced block or a database. No agent ran. | Replace it with plain text on the card itself. |
 | `card-too-long` | More than 60,000 characters or 1,000 blocks, more than 100 requests to read it, or more than 10 levels of nesting. No agent ran. | Split the card. |
-| `draft-refused` | The drafter would not build it unattended. | Say what to change and what "done" looks like. Read the log. |
+| `already-built` | The drafter found this work on the base branch, at a file and line it named. | Check the code, then move the card to `Done`. |
+| `too-big` | The card is too big for one unattended run. | Split the card. |
+| `unclear` | The card does not say clearly enough what to build. | Say what to build and what "done" looks like. |
+| `needs-decision` | The card leaves a choice open that a person must make. | Write the choice on the card, then set it to `Ready` again. |
+| `draft-refused` | The drafter would not build it unattended, and gave no usable code. | Say what to change and what "done" looks like. Run `factory --project <name> status` for the reason. |
 | `draft-invalid` | No usable draft, or the drafter used all its turns. | Make the card smaller and clearer. |
 | `drafter-failed` | The drafter could not run. | Read the log and run `factory presets refresh`. |
 | `spec-review` | The drafted spec was refused twice, for example because a decision had no source in the repository. | Write the decision on the card or in the project docs. |

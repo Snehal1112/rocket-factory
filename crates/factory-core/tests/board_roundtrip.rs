@@ -80,6 +80,8 @@ fn drafts_round_trip_with_every_field() {
             updated_at: 12.5,
             issue: Some(7),
             note: Some("draft-refused".to_string()),
+            detail: Some("Four features in one.".to_string()),
+            detail_file: Some("/state/intake/7/reasons/1-too-big.md".to_string()),
         }],
         ..Default::default()
     };
@@ -90,8 +92,16 @@ fn drafts_round_trip_with_every_field() {
     bare.drafts[0].spec_file = None;
     bare.drafts[0].issue = None;
     bare.drafts[0].note = None;
+    bare.drafts[0].detail = None;
+    bare.drafts[0].detail_file = None;
     let text = serde_json::to_string(&bare).expect("json");
-    for key in ["spec_file", "\"issue\"", "\"note\""] {
+    for key in [
+        "spec_file",
+        "\"issue\"",
+        "\"note\"",
+        "detail",
+        "detail_file",
+    ] {
         assert!(!text.contains(key), "{key} in {text}");
     }
     assert_eq!(

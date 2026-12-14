@@ -7,6 +7,7 @@ use std::time::Duration;
 use factory_agent::{AgentSpec, StopReason};
 use factory_core::{agents_file, check_kb_path, is_agent_file_name, Config, Job, Stage};
 
+use crate::intake_refusal::{parse_refusal, sentence_of, DETAILS_LINE};
 use crate::tracker::{is_github_time, IssueInfo, LabelEvent};
 use crate::{
     create_job_with_spec_accepting, run_series, Driver, EngineError, RunEnd, SpecMode, Tracker,
@@ -48,21 +49,59 @@ pub enum IntakeOutcome {
     Failed { item: WorkKey, reason: String },
 }
 
+/// Why a pass gave up, for the machine the factory runs on. It can hold agent text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Detail {
+    /// The cleaned text of the reason.
+    pub text: String,
+    /// The reason file, or None when it could not be written.
+    pub file: Option<PathBuf>,
+}
+
+/// What one intake pass did, and why it failed when it did.
+#[derive(Debug, PartialEq)]
+pub struct IntakeReport {
+    pub outcome: IntakeOutcome,
+    /// Set when the pass failed.
+    pub detail: Option<Detail>,
+}
+
+impl IntakeReport {
+    fn of(outcome: IntakeOutcome) -> Self {
+        Self {
+            outcome,
+            detail: None,
+        }
+    }
+}
+
 /// Why a pass gave up on its item: the reason code of the comment and the job when one exists.
 struct Failure {
     code: &'static str,
     job: Option<String>,
+    /// The cause that goes to the log.
+    cause: String,
+    /// The drafter's refusal paragraph, which is agent text.
+    refusal: Option<String>,
+    /// The refusal of the first draft, when the second one failed too.
+    first_refusal: Option<String>,
 }
 
 /// Logs the cause, which the fixed comment leaves out, and returns the failure.
 fn failure(code: &'static str, key: &WorkKey, cause: impl std::fmt::Display) -> Failure {
     tracing::warn!(event = "intake.fail", item = %key.label(), code, msg = %cause);
-    Failure { code, job: None }
+    Failure {
+        code,
+        job: None,
+        cause: cause.to_string(),
+        refusal: None,
+        first_refusal: None,
+    }
 }
 
 /// Puts `> ` before every line of `text`. A line break is `\r\n` or one of `\n`, `\r`, U+000B,
 /// U+000C, U+0085, U+2028 and U+2029. Empty text gives one `> ` line.
-pub(crate) fn quote_untrusted(text: &str) -> String {
+pub fn quote_untrusted(text: &str) -> String {
     let is_break = |c: char| {
         matches!(
             c,
@@ -364,14 +403,8 @@ impl WorkSource for GithubSource<'_> {
     }
 
     /// Swaps `factory: running` for `factory: needs-human` and posts the fixed comment: the reason
-    /// code, the job when one exists and the draft folder. Agent text never goes into it.
-    fn failed(
-        &self,
-        item: &WorkItem,
-        code: &str,
-        job: Option<&str>,
-        draft: &Path,
-    ) -> Result<(), EngineError> {
+    /// code, its sentence and the job when one exists. Agent text and local paths never go into it.
+    fn failed(&self, item: &WorkItem, code: &str, job: Option<&str>) -> Result<(), EngineError> {
         let number = number_of(item)?;
         self.relabel(
             number,
@@ -380,10 +413,14 @@ impl WorkSource for GithubSource<'_> {
             "cannot label the issue needs-human",
         )?;
         let mut text = format!("{STATE_NEEDS_HUMAN}\nreason: {code}\n");
-        if let Some(job) = job {
-            text.push_str(&format!("job: {job}\n"));
+        if let Some(sentence) = sentence_of(code) {
+            text.push_str(sentence);
+            text.push('\n');
         }
-        text.push_str(&format!("draft: {}", draft.display()));
+        text.push_str(DETAILS_LINE);
+        if let Some(job) = job {
+            text.push_str(&format!("\njob: {job}"));
+        }
         self.comment(number, &text)
     }
 }
@@ -395,10 +432,10 @@ pub fn run_intake(
     driver: &Driver,
     source: &dyn WorkSource,
     dry_run: bool,
-) -> Result<IntakeOutcome, EngineError> {
+) -> Result<IntakeReport, EngineError> {
     let cfg = driver.config();
     if !cfg.intake {
-        return Ok(IntakeOutcome::Off);
+        return Ok(IntakeReport::of(IntakeOutcome::Off));
     }
     // The drafter is confined by Claude-only grants. Codex would give it a shell that reads the disk.
     if cfg.agent_cli() == "codex" {
@@ -408,7 +445,7 @@ pub fn run_intake(
     }
     check_drafter_agent(driver)?;
     let Some(item) = source.pick()? else {
-        return Ok(IntakeOutcome::NoIssue);
+        return Ok(IntakeReport::of(IntakeOutcome::NoIssue));
     };
     let key = &item.key;
     if dry_run {
@@ -416,10 +453,10 @@ pub fn run_intake(
             WorkKey::Issue(_) => "issue",
             WorkKey::Card(_) => "card",
         };
-        return Ok(IntakeOutcome::DryRun {
+        return Ok(IntakeReport::of(IntakeOutcome::DryRun {
             item: key.clone(),
             reason: format!("the first eligible {kind} by priority, then age"),
-        });
+        }));
     }
     source.claim(&item)?;
     let now = crate::clock::now_secs();
@@ -432,34 +469,29 @@ pub fn run_intake(
     ) {
         tracing::warn!(event = "intake.card", item = %key.label(), msg = %e);
     }
-    let draft = driver
-        .layout()
-        .intake_dir()
-        .join(key.dir_name())
-        .join("draft");
     let drafted = match item.refusal {
         Some(code) => Err(failure(code, key, "the source refused the item")),
         None => draft_jobs(driver, &item),
     };
     let jobs = match drafted {
         Ok(jobs) => jobs,
-        Err(f) => return settle_failure(driver, source, &item, &f, &draft),
+        Err(f) => return settle_failure(driver, source, &item, &f),
     };
     source.picked_up(&item, &jobs)?;
     let cause = match run_series(driver, &jobs[0]) {
         Ok(RunEnd::Merged) => {
             source.merged(driver, &item, &jobs)?;
-            return Ok(IntakeOutcome::Merged {
+            return Ok(IntakeReport::of(IntakeOutcome::Merged {
                 item: item.key,
                 jobs,
-            });
+            }));
         }
         Ok(RunEnd::NeedsHuman(why)) => why,
         Err(e) => e.to_string(),
     };
     let mut f = failure("build-failed", key, cause);
     f.job = Some(first_unmerged(driver, &jobs));
-    settle_failure(driver, source, &item, &f, &draft)
+    settle_failure(driver, source, &item, &f)
 }
 
 /// The fixed line of the merged comment about the follow-ups: issue numbers and fixed words only.
@@ -497,26 +529,67 @@ fn first_unmerged(driver: &Driver, jobs: &[String]) -> String {
         .unwrap_or_else(|| jobs[0].clone())
 }
 
-/// Shows the failure on the board when no job does, then tells the source.
+/// The text of the reason file: the raw reason, agent text included.
+fn reason_file_text(key: &WorkKey, f: &Failure) -> String {
+    let mut text = format!("item: {}\ncode: {}\n", key.label(), f.code);
+    if let Some(job) = &f.job {
+        text.push_str(&format!("job: {job}\n"));
+    }
+    text.push_str(&format!("cause: {}\n", f.cause));
+    if let Some(refusal) = f.refusal.as_deref().filter(|r| *r != f.cause) {
+        text.push_str(&format!("\n{refusal}\n"));
+    }
+    if let Some(first) = &f.first_refusal {
+        text.push_str(&format!("\nFirst draft refused:\n{first}\n"));
+    }
+    text
+}
+
+/// Keeps the reason, shows the failure on the board when no job does, then tells the source.
+/// A reason file or card that cannot be written is logged and never stops the settling.
 fn settle_failure(
     driver: &Driver,
     source: &dyn WorkSource,
     item: &WorkItem,
     f: &Failure,
-    draft: &Path,
-) -> Result<IntakeOutcome, EngineError> {
+) -> Result<IntakeReport, EngineError> {
+    let key = &item.key;
+    let now = crate::clock::now_secs();
+    let shown = f
+        .refusal
+        .as_deref()
+        .filter(|r| !r.trim().is_empty())
+        .unwrap_or(&f.cause);
+    let written = crate::intake_state::write_reason(
+        &driver.layout().intake_reasons_dir(&key.dir_name()),
+        now as u64,
+        f.code,
+        &reason_file_text(key, f),
+    );
+    let file = match written {
+        Ok(path) => Some(path),
+        Err(e) => {
+            tracing::warn!(event = "intake.reason", item = %key.label(), msg = %e);
+            None
+        }
+    };
+    let detail = Detail {
+        text: crate::intake_state::clean_detail(shown),
+        file,
+    };
     // With a job, its card shows the failure. Without one, the draft card does.
     if f.job.is_none() {
-        let marked =
-            crate::drafts::fail_intake_draft(driver, &item.key, f.code, crate::clock::now_secs());
-        if let Err(e) = marked {
-            tracing::warn!(event = "intake.card", item = %item.key.label(), msg = %e);
+        if let Err(e) = crate::drafts::fail_intake_draft(driver, key, f.code, &detail, now) {
+            tracing::warn!(event = "intake.card", item = %key.label(), msg = %e);
         }
     }
-    source.failed(item, f.code, f.job.as_deref(), draft)?;
-    Ok(IntakeOutcome::Failed {
-        item: item.key.clone(),
-        reason: f.code.to_string(),
+    source.failed(item, f.code, f.job.as_deref())?;
+    Ok(IntakeReport {
+        outcome: IntakeOutcome::Failed {
+            item: key.clone(),
+            reason: f.code.to_string(),
+        },
+        detail: Some(detail),
     })
 }
 
@@ -595,9 +668,22 @@ fn write_drafter_agents(driver: &Driver, dir: &Path) -> Result<Option<PathBuf>, 
 /// spec review refusal gets one redraft with the findings, and any other error fails at once. Returns the ids of the series' jobs, each
 /// marked with the item. No job is created without a drafted spec and plans.
 fn draft_jobs(driver: &Driver, item: &WorkItem) -> Result<Vec<String>, Failure> {
+    let mut findings = None;
+    draft_loop(driver, item, &mut findings).map_err(|mut f| {
+        f.first_refusal = findings;
+        f
+    })
+}
+
+/// The body of `draft_jobs`. `findings` is the refusal of the first draft once there was a redraft.
+fn draft_loop(
+    driver: &Driver,
+    item: &WorkItem,
+    findings: &mut Option<String>,
+) -> Result<Vec<String>, Failure> {
     let key = &item.key;
     let invalid = |cause: &dyn std::fmt::Display| failure("draft-invalid", key, cause);
-    let base = driver.layout().intake_dir().join(key.dir_name());
+    let base = driver.layout().intake_item_dir(&key.dir_name());
     std::fs::create_dir_all(&base).map_err(|e| invalid(&e))?;
     // Real paths, so a symlink cannot widen a grant.
     let base = base.canonicalize().map_err(|e| invalid(&e))?;
@@ -613,7 +699,6 @@ fn draft_jobs(driver: &Driver, item: &WorkItem) -> Result<Vec<String>, Failure> 
         .map_err(|e| invalid(&e))?;
     let slug = key.slug();
     let feature = item_feature(item);
-    let mut findings: Option<String> = None;
     let mut attempt = 1;
     let first = loop {
         reset_dir(&draft).map_err(|e| invalid(&e))?;
@@ -649,12 +734,19 @@ fn draft_jobs(driver: &Driver, item: &WorkItem) -> Result<Vec<String>, Failure> 
                 ))
             }
         }
-        if draft.join("refused.md").is_file() {
-            return Err(failure(
-                "draft-refused",
-                key,
-                "the drafter wrote refused.md",
-            ));
+        let refused = draft.join("refused.md");
+        // A symlink is not followed, so the file cannot lead out of the draft folder.
+        let is_refusal = std::fs::symlink_metadata(&refused).is_ok_and(|m| m.is_file());
+        if is_refusal {
+            // An empty, unreadable or non-UTF-8 file still settles, as `draft-refused`.
+            let bytes = std::fs::read(&refused).unwrap_or_else(|e| {
+                tracing::warn!(event = "intake.fail", item = %key.label(), msg = %e);
+                Vec::new()
+            });
+            let refusal = parse_refusal(&String::from_utf8_lossy(&bytes), &tree);
+            let mut f = failure(refusal.code, key, "the drafter wrote refused.md");
+            f.refusal = Some(refusal.text);
+            return Err(f);
         }
         if !draft.join("spec.md").is_file() || !has_plan(&draft) {
             return Err(invalid(&empty_draft_cause(&run.result_text)));
@@ -670,7 +762,7 @@ fn draft_jobs(driver: &Driver, item: &WorkItem) -> Result<Vec<String>, Failure> 
         ) {
             Ok(job) => break job,
             Err(e) if attempt < DRAFT_ATTEMPTS && redraftable(&e) => {
-                findings = Some(e.to_string());
+                *findings = Some(e.to_string());
                 attempt += 1;
             }
             Err(e) => {

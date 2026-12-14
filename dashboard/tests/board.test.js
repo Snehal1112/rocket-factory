@@ -1057,6 +1057,17 @@ test("a merged card compares the actual cost with the estimate range", () => {
   assert.doesNotMatch(noActual, /Cost /);
 });
 
+test("a failed intake draft shows its detail, closed and escaped", () => {
+  const html = board.renderDraftCard(
+    makeDraft({ slug: "issue-7", stage: "draft-failed", issue: 7, note: "too-big", detail: "<img src=x>\nsecond", detail_file: "/s/r.md" }),
+  );
+  assert.match(html, /<details class="draft-detail"><summary>Why<\/summary>/);
+  assert.match(html, /&lt;img src=x&gt;/);
+  assert.doesNotMatch(html, /<img/);
+  assert.match(html, /\/s\/r\.md/);
+  assert.doesNotMatch(board.renderDraftCard(makeDraft()), /draft-detail/);
+});
+
 function makeDraft(overrides) {
   return Object.assign(
     {

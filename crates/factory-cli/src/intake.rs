@@ -6,7 +6,10 @@ use std::sync::Arc;
 use factory_agent::read_secret_file;
 use factory_core::Config;
 use factory_engine::notion::NotionClient;
-use factory_engine::{check_setup, missing_settings, GithubSource, IntakeOutcome, NotionSource};
+use factory_engine::{
+    check_setup, missing_settings, quote_untrusted, sentence_of, GithubSource, IntakeOutcome,
+    IntakeReport, NotionSource,
+};
 
 use crate::commands::{CliCtx, CliError};
 
@@ -23,7 +26,7 @@ pub fn run_intake_command(ctx: &CliCtx, dry_run: bool) -> Result<String, CliErro
         return Ok(render_outcome(&IntakeOutcome::Off, cfg));
     }
     // A Notion project must never fall back to the GitHub queue.
-    let outcome = if cfg.uses_notion() {
+    let report = if cfg.uses_notion() {
         let client =
             notion_client(ctx, cfg).map_err(|e| CliError::Refused(format!("intake: {e}")))?;
         factory_engine::run_intake(&d, &NotionSource::new(cfg, &client), dry_run)?
@@ -31,7 +34,30 @@ pub fn run_intake_command(ctx: &CliCtx, dry_run: bool) -> Result<String, CliErro
         let source = GithubSource::new(cfg, d.raw_tracker());
         factory_engine::run_intake(&d, &source, dry_run)?
     };
-    Ok(render_outcome(&outcome, cfg))
+    Ok(render_report(&report, cfg))
+}
+
+/// The sentence of a failed pass, its quoted detail and the reason file, then the result line.
+/// The detail is agent text, so every line of it is quoted and none can pass as a result.
+fn render_report(report: &IntakeReport, cfg: &Config) -> String {
+    let mut out = String::new();
+    if let IntakeOutcome::Failed { reason, .. } = &report.outcome {
+        if let Some(sentence) = sentence_of(reason) {
+            out.push_str(sentence);
+            out.push('\n');
+        }
+        if let Some(detail) = &report.detail {
+            if !detail.text.is_empty() {
+                out.push_str(&quote_untrusted(&detail.text));
+                out.push('\n');
+            }
+            if let Some(file) = &detail.file {
+                out.push_str(&format!("full reason: {}\n", file.display()));
+            }
+        }
+    }
+    out.push_str(&render_outcome(&report.outcome, cfg));
+    out
 }
 
 /// Reports what `intake` would see in Notion. It only reads, so it also runs with intake off.

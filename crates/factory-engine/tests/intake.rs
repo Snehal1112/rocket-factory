@@ -11,7 +11,8 @@ use factory_agent::{AgentRun, StopReason};
 use factory_core::{AgentFile, Config, Stage};
 use factory_engine::{
     create_job, run_intake, run_series, Driver, EngineError, GithubSource, IntakeOutcome,
-    IssueInfo, WorkItem, WorkKey, WorkSource, STATE_DONE, STATE_NEEDS_HUMAN, STATE_RUNNING,
+    IntakeReport, IssueInfo, WorkItem, WorkKey, WorkSource, STATE_DONE, STATE_NEEDS_HUMAN,
+    STATE_RUNNING,
 };
 
 struct Intake {
@@ -141,6 +142,16 @@ fn github_pass(
         &GithubSource::new(driver.config(), tracker),
         dry_run,
     )
+    .map(|report| report.outcome)
+}
+
+fn report(it: &Intake) -> IntakeReport {
+    run_intake(
+        &it.driver,
+        &GithubSource::new(it.driver.config(), &it.tracker),
+        false,
+    )
+    .expect("run_intake")
 }
 
 fn pass(it: &Intake) -> IntakeOutcome {
@@ -157,15 +168,14 @@ fn the_github_calls_of_a_merge_and_a_failure_do_not_change() {
 [(7, ["factory: running"], ["factory"]), (7, ["factory: done"], ["factory: running"])]
 [(7, "factory picked this up as job 001"), (7, "merged as job 001\nfollow-ups filed as #201")]
 [(7, ["factory: running"], ["factory"]), (7, ["factory: needs-human"], ["factory: running"])]
-["7 factory: needs-human\nreason: draft-refused"]"#;
+["7 factory: needs-human\nreason: draft-refused\nThe drafter would not build this unattended.\nDetails are on the factory machine: run factory status."]"#;
     let merged = setup(one_plan_with_follow_ups);
     pass(&merged);
     let failed = setup(|draft| std::fs::write(draft.join("refused.md"), "no\n").expect("refused"));
     pass(&failed);
-    // The draft folder is in a temporary place, so its line is cut.
     let said: Vec<String> = comments(&failed)
         .iter()
-        .map(|(n, text)| format!("{n} {}", text.split("\ndraft: ").next().unwrap_or_default()))
+        .map(|(n, text)| format!("{n} {text}"))
         .collect();
     let actual = format!(
         "{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
@@ -280,7 +290,7 @@ fn a_refused_draft_labels_the_issue_needs_human() {
     assert!(said[0].1.contains("draft-refused"), "{}", said[0].1);
     let draft = it.driver.layout().intake_dir().join("7").join("draft");
     assert!(
-        said[0].1.contains(&draft.display().to_string()),
+        !said[0].1.contains(&draft.display().to_string()),
         "{}",
         said[0].1
     );
@@ -292,8 +302,93 @@ fn a_failure_comment_never_contains_agent_text() {
         std::fs::write(draft.join("refused.md"), "SECRET-MARKER too big").expect("refused");
     });
     pass(&it);
+    let intake_dir = it.driver.layout().intake_dir().display().to_string();
     for (_, body) in comments(&it) {
         assert!(!body.contains("SECRET-MARKER"), "{body}");
+        assert!(!body.contains(&intake_dir), "{body}");
+    }
+}
+
+#[test]
+fn a_refusal_code_reaches_the_comment() {
+    let it = setup(|draft| {
+        std::fs::write(
+            draft.join("refused.md"),
+            "Reason: needs-decision\nSECRET-MARKER\n",
+        )
+        .expect("refused");
+    });
+    assert_eq!(
+        pass(&it),
+        IntakeOutcome::Failed {
+            item: WorkKey::Issue(7),
+            reason: "needs-decision".to_string()
+        }
+    );
+    assert_eq!(
+        comments(&it),
+        vec![(
+            7,
+            "factory: needs-human\nreason: needs-decision\n\
+             The issue leaves a choice open that a person must make.\n\
+             Details are on the factory machine: run factory status."
+                .to_string()
+        )]
+    );
+}
+
+#[test]
+fn already_built_needs_a_real_file_and_line() {
+    let it = setup(|draft| {
+        std::fs::write(
+            draft.join("refused.md"),
+            "Reason: already-built\nFound: README.md:1\nIt exists.\n",
+        )
+        .expect("refused");
+    });
+    assert_eq!(
+        pass(&it),
+        IntakeOutcome::Failed {
+            item: WorkKey::Issue(7),
+            reason: "already-built".to_string()
+        }
+    );
+    let all = comments(&it);
+    assert!(
+        all[0].1.contains(
+            "The drafter found this work on the base branch. Check it, then close the issue."
+        ),
+        "{all:?}"
+    );
+    let it = setup(|draft| {
+        std::fs::write(
+            draft.join("refused.md"),
+            "Reason: already-built\nFound: README.md:9999\nIt exists.\n",
+        )
+        .expect("refused");
+    });
+    assert_eq!(
+        pass(&it),
+        IntakeOutcome::Failed {
+            item: WorkKey::Issue(7),
+            reason: "draft-refused".to_string()
+        }
+    );
+}
+
+#[test]
+fn a_refusal_without_text_still_settles() {
+    for bytes in [&b"\xff\xfe"[..], &b""[..]] {
+        let it = setup(move |draft| {
+            std::fs::write(draft.join("refused.md"), bytes).expect("refused");
+        });
+        assert_eq!(
+            pass(&it),
+            IntakeOutcome::Failed {
+                item: WorkKey::Issue(7),
+                reason: "draft-refused".to_string()
+            }
+        );
     }
 }
 
@@ -665,7 +760,7 @@ fn a_job_that_ends_needs_human_labels_the_issue_with_its_job_id() {
     assert!(last.contains("reason: build-failed"), "{last}");
     assert!(last.contains("job: 001"), "{last}");
     let draft = it.driver.layout().intake_dir().join("7").join("draft");
-    assert!(last.contains(&draft.display().to_string()), "{last}");
+    assert!(!last.contains(&draft.display().to_string()), "{last}");
     assert!(!last.contains("REVIEWER-TEXT"), "{last}");
     assert_eq!(it.tracker.state.lock().expect("lock").closes.len(), 0);
 }
@@ -979,6 +1074,104 @@ fn a_refused_draft_leaves_a_failed_card_with_the_reason_code() {
     assert_eq!(cards[0].issue, Some(7));
 }
 
+fn reason_files(it: &Intake) -> Vec<std::path::PathBuf> {
+    let dir = it.driver.layout().intake_reasons_dir("7");
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .expect("reasons dir")
+        .map(|e| e.expect("entry").path())
+        .collect();
+    files.sort();
+    files
+}
+
+fn refuse_with(text: &'static str) -> impl Fn(&Path) + Send + Sync + 'static {
+    move |draft| std::fs::write(draft.join("refused.md"), text).expect("refused")
+}
+
+#[test]
+fn a_second_pass_keeps_the_first_reason_file() {
+    let it = setup(refuse_with("Reason: too-big\nSECRET-ONE\n"));
+    pass(&it);
+    pass(&it);
+    let files = reason_files(&it);
+    assert_eq!(files.len(), 2, "{files:?}");
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("read");
+        for part in ["#7", "too-big", "SECRET-ONE"] {
+            assert!(text.contains(part), "{part} in {text}");
+        }
+    }
+}
+
+#[test]
+fn the_first_refusal_is_in_the_reason_file() {
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let it = setup(move |draft| {
+        if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            let spec = GOOD_SPEC.replace("in one step.", "in one step. TBD");
+            std::fs::write(draft.join("spec.md"), spec).expect("spec");
+            std::fs::write(draft.join("plan-01-a.md"), plan(1, "none")).expect("plan");
+        } else {
+            refuse_with("Reason: unclear\nSECRET-TWO\n")(draft);
+        }
+    });
+    pass(&it);
+    let files = reason_files(&it);
+    assert_eq!(files.len(), 1, "{files:?}");
+    let text = std::fs::read_to_string(&files[0]).expect("read");
+    assert!(text.contains("still has"), "{text}");
+    assert!(text.contains("SECRET-TWO"), "{text}");
+}
+
+#[test]
+fn the_draft_card_carries_the_detail() {
+    let it = setup(refuse_with("Reason: unclear\nSECRET-TWO\n"));
+    let got = report(&it);
+    let card = &drafts(&it)[0];
+    let files = reason_files(&it);
+    assert_eq!(card.note.as_deref(), Some("unclear"));
+    assert_eq!(card.detail.as_deref(), Some("SECRET-TWO"));
+    assert_eq!(
+        card.detail_file.as_deref(),
+        Some(files[0].display().to_string().as_str())
+    );
+    let detail = got.detail.expect("detail");
+    assert_eq!(detail.text, "SECRET-TWO");
+    assert_eq!(detail.file, Some(files[0].clone()));
+}
+
+#[test]
+fn a_failed_drafter_shows_its_cause() {
+    let it = setup_full(
+        config(),
+        vec![issue(7)],
+        |_| {},
+        "x",
+        "fine\nVERDICT: APPROVE",
+        failed,
+    );
+    pass(&it);
+    let detail = drafts(&it)[0].detail.clone().expect("detail");
+    assert!(detail.contains("the drafter stopped"), "{detail}");
+}
+
+#[test]
+fn an_unwritable_reason_file_does_not_stop_the_settling() {
+    let it = setup(|draft| {
+        // A plain file where the reasons folder belongs.
+        let reasons = draft.parent().expect("item dir").join("reasons");
+        std::fs::write(reasons, "not a folder").expect("reasons file");
+        refuse_with("Reason: unclear\nWhy.\n")(draft);
+    });
+    let got = report(&it);
+    assert_eq!(got.detail.expect("detail").file, None);
+    assert_eq!(
+        edits(&it).last(),
+        Some(&(7, s(STATE_NEEDS_HUMAN), s(STATE_RUNNING)))
+    );
+    assert_eq!(comments(&it).len(), 1);
+}
+
 #[test]
 fn a_second_pass_replaces_the_failed_card() {
     let it = setup(refuse);
@@ -1053,13 +1246,7 @@ impl WorkSource for FakeSource {
         self.record(format!("merged {}", jobs.join(", ")))
     }
 
-    fn failed(
-        &self,
-        _item: &WorkItem,
-        code: &str,
-        job: Option<&str>,
-        _draft: &Path,
-    ) -> Result<(), EngineError> {
+    fn failed(&self, _item: &WorkItem, code: &str, job: Option<&str>) -> Result<(), EngineError> {
         self.record(format!("failed {code} {}", job.unwrap_or("-")))
     }
 }
@@ -1081,7 +1268,9 @@ fn card_key() -> WorkKey {
 fn a_card_item_runs_the_same_pass() {
     let it = setup(one_plan);
     let source = FakeSource::new(card_item("Add a button", None));
-    let out = run_intake(&it.driver, &source, false).expect("pass");
+    let out = run_intake(&it.driver, &source, false)
+        .expect("pass")
+        .outcome;
     assert_eq!(
         out,
         IntakeOutcome::Merged {
@@ -1103,7 +1292,9 @@ fn a_card_item_runs_the_same_pass() {
 fn a_refused_item_starts_no_agent() {
     let it = setup(one_plan);
     let source = FakeSource::new(card_item("x", Some("card-too-long")));
-    let out = run_intake(&it.driver, &source, false).expect("pass");
+    let out = run_intake(&it.driver, &source, false)
+        .expect("pass")
+        .outcome;
     assert_eq!(
         out,
         IntakeOutcome::Failed {
@@ -1128,7 +1319,9 @@ fn a_card_job_has_no_issue_even_with_a_link_in_its_title() {
         "Fix https://github.com/o/r/issues/99 and #12",
         None,
     ));
-    let out = run_intake(&it.driver, &source, false).expect("pass");
+    let out = run_intake(&it.driver, &source, false)
+        .expect("pass")
+        .outcome;
     assert!(matches!(out, IntakeOutcome::Merged { .. }), "{out:?}");
     let board = it.driver.store().load().expect("board");
     let job = &board.jobs[0];
@@ -1151,7 +1344,9 @@ fn an_empty_title_becomes_untitled_card() {
 fn a_dry_run_of_a_card_claims_nothing() {
     let it = setup(one_plan);
     let source = FakeSource::new(card_item("Add a button", None));
-    let out = run_intake(&it.driver, &source, true).expect("dry run");
+    let out = run_intake(&it.driver, &source, true)
+        .expect("dry run")
+        .outcome;
     assert!(
         matches!(&out, IntakeOutcome::DryRun { item, .. } if *item == card_key()),
         "{out:?}"

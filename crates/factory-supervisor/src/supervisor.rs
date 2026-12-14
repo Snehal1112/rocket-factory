@@ -996,6 +996,20 @@ mod tests {
     }
 
     #[test]
+    fn classify_reads_the_last_intake_line() {
+        assert_eq!(
+            classify(
+                "> merged #7\nfull reason: /x\nfailed #7: too-big\n",
+                "",
+                Some(Some(0))
+            ),
+            Outcome::NeedsHuman {
+                reason: "#7: too-big".into()
+            }
+        );
+    }
+
+    #[test]
     fn card_result_lines_are_classified() {
         for line in ["merged card 5b47500af6ce as job 001", "no card"] {
             assert_eq!(
