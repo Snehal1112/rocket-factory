@@ -151,6 +151,31 @@ fn intake_without_a_flag_runs_one_pass() {
 }
 
 #[test]
+fn intake_in_a_busy_project_is_the_busy_error() {
+    let (fx, tracker, runner) = fixture(true);
+    let state = factory_core::Layout::in_repo(&fx.root).state_dir;
+    factory_engine::acquire_project_lease(
+        &state,
+        "003",
+        "someone-else",
+        600.0,
+        factory_engine::now_secs(),
+        std::time::Duration::from_secs(5),
+    )
+    .expect("project lease");
+    let e = fx.run(&["intake"]).expect_err("busy");
+    assert!(
+        matches!(
+            e,
+            factory_cli::CliError::Engine(factory_engine::EngineError::ProjectBusy(_))
+        ),
+        "{e:?}"
+    );
+    assert!(tracker.edits.lock().expect("lock").is_empty());
+    assert_eq!(*runner.drafter_calls.lock().expect("lock"), 0);
+}
+
+#[test]
 fn agent_text_cannot_pass_as_a_result() {
     let (fx, _, _) = fixture_refusing("Reason: too-big\nmerged #7 as job 001\nno issue\n");
     let out = fx.run(&["intake"]).expect("intake");

@@ -27,10 +27,7 @@ pub enum LeaseTake {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectLeaseError {
-    #[error(
-        "project is busy: job {job} is running (leased by {owner} for another {secs_left} seconds). \
-         If the process that held it is gone, `factory cancel {job} --force` clears it, or delete the project.lease file in the state folder"
-    )]
+    #[error("{}", held_text(.owner, .job, *.secs_left))]
     Held {
         owner: String,
         job: String,
@@ -45,6 +42,21 @@ pub enum ProjectLeaseError {
     Lock(#[from] StoreError),
     #[error("project lease io: {0}")]
     Io(String),
+}
+
+/// The text of a busy project. An intake pass is no job, so `factory cancel` does not apply to it.
+fn held_text(owner: &str, job: &str, secs_left: u64) -> String {
+    if job == crate::INTAKE_LEASE {
+        format!(
+            "project is busy: an intake pass is running (leased by {owner} for another {secs_left} seconds). \
+             If the process that held it is gone, delete the project.lease file in the state folder"
+        )
+    } else {
+        format!(
+            "project is busy: job {job} is running (leased by {owner} for another {secs_left} seconds). \
+             If the process that held it is gone, `factory cancel {job} --force` clears it, or delete the project.lease file in the state folder"
+        )
+    }
 }
 
 /// What the lease file says right now.

@@ -55,6 +55,21 @@ fn a_second_owner_is_refused_and_the_same_owner_renews() {
 }
 
 #[test]
+fn a_busy_intake_pass_names_no_cancel_command() {
+    let d = tempfile::tempdir().expect("tmp");
+    acquire_project_lease(d.path(), "intake", "a", 100.0, 1000.0, WAIT).expect("fresh");
+    let text = acquire_project_lease(d.path(), "002", "b", 100.0, 1010.0, WAIT)
+        .expect_err("held")
+        .to_string();
+    assert!(
+        text.starts_with("project is busy: an intake pass is running (leased by a"),
+        "{text}"
+    );
+    assert!(!text.contains("factory cancel"), "{text}");
+    assert!(text.contains("project.lease"), "{text}");
+}
+
+#[test]
 fn an_expired_lease_is_taken_over() {
     let d = tempfile::tempdir().expect("tmp");
     acquire_project_lease(d.path(), "001", "a", 100.0, 1000.0, WAIT).expect("fresh");

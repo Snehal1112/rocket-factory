@@ -162,6 +162,86 @@ fn s(text: &str) -> Vec<String> {
     vec![text.to_string()]
 }
 
+/// Like `setup`, with the lease owner `pass-a` on the driver.
+fn setup_owned(draft: impl Fn(&Path) + Send + Sync + 'static) -> Intake {
+    let mut it = setup(draft);
+    it.driver = it.driver.with_lease_owner("pass-a");
+    it
+}
+
+/// Takes the project lease for another owner, as a second pass or a job would.
+fn hold_by(
+    state: &Path,
+    owner: &str,
+) -> Result<factory_engine::LeaseTake, factory_engine::ProjectLeaseError> {
+    factory_engine::acquire_project_lease(
+        state,
+        "001",
+        owner,
+        600.0,
+        factory_engine::now_secs(),
+        std::time::Duration::from_secs(5),
+    )
+}
+
+fn hold_by_other(it: &Intake) {
+    hold_by(&it.driver.layout().state_dir, "someone-else").expect("other holds");
+}
+
+#[test]
+fn a_pass_on_a_busy_project_changes_nothing() {
+    let it = setup_owned(one_plan);
+    hold_by_other(&it);
+    let err = github_pass(&it.driver, &it.tracker, false).expect_err("busy");
+    assert!(matches!(err, EngineError::ProjectBusy(_)), "{err}");
+    assert!(it.tracker.calls().is_empty(), "{:?}", it.tracker.calls());
+    assert!(!it.driver.layout().intake_dir().exists());
+    assert!(it.driver.store().load().expect("board").drafts.is_empty());
+}
+
+#[test]
+fn two_passes_claim_one_issue_once() {
+    let second = Arc::new(Mutex::new(None));
+    let sink = second.clone();
+    let it = setup_owned(move |draft| {
+        let state = draft.ancestors().nth(3).expect("state folder");
+        *sink.lock().expect("lock") = Some(hold_by(state, "someone-else"));
+        one_plan(draft);
+    });
+    pass(&it);
+    let taken = second.lock().expect("lock").take().expect("drafter ran");
+    match taken.expect_err("the second pass is refused") {
+        factory_engine::ProjectLeaseError::Held { job, .. } => assert_eq!(job, "intake"),
+        other => panic!("{other}"),
+    }
+    let adds = edits(&it)
+        .iter()
+        .filter(|(_, add, _)| add == &s(STATE_RUNNING))
+        .count();
+    assert_eq!(adds, 1);
+    assert!(!it.driver.layout().project_lease_file().exists());
+}
+
+#[test]
+fn a_dry_run_works_in_a_busy_project() {
+    let it = setup_owned(one_plan);
+    hold_by_other(&it);
+    assert!(matches!(
+        github_pass(&it.driver, &it.tracker, true).expect("dry run"),
+        IntakeOutcome::DryRun {
+            item: WorkKey::Issue(7),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_failed_pass_releases_the_lease() {
+    let it = setup_owned(|draft| std::fs::write(draft.join("refused.md"), "no\n").expect("refuse"));
+    pass(&it);
+    assert!(!it.driver.layout().project_lease_file().exists());
+}
+
 #[test]
 fn the_github_calls_of_a_merge_and_a_failure_do_not_change() {
     const GOLDEN: &str = r#"["list_labelled factory", "labelled_by 7 factory", "edited_at 7", "edit_labels 7", "comment 7", "repo_name", "labels_of 7", "create SECRET-TITLE other work", "edit_labels 7", "comment 7", "close 7"]

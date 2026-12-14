@@ -85,7 +85,7 @@ pub use followups::{follow_ups, FollowUp};
 pub use gate_record::{record_approve, record_gate, GateTarget};
 pub use intake::{
     pick_next, quote_untrusted, run_intake, Detail, GithubSource, IntakeOutcome, IntakeReport,
-    STATE_DONE, STATE_NEEDS_HUMAN, STATE_RUNNING,
+    INTAKE_LEASE, STATE_DONE, STATE_NEEDS_HUMAN, STATE_RUNNING,
 };
 pub use intake_refusal::sentence_of;
 pub use kb::{kb_prompt, kb_spec, parse_kb_reply, KbOutcome, KB_AGENT};

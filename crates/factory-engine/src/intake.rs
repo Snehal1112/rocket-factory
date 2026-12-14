@@ -425,6 +425,9 @@ impl WorkSource for GithubSource<'_> {
     }
 }
 
+/// The job name in the project lease file while an intake pass runs.
+pub const INTAKE_LEASE: &str = "intake";
+
 /// Runs one intake pass: pick an item of `source`, claim it, draft, build and settle it.
 /// A source error before the claim leaves the item alone. One after it ends the pass with the
 /// error, and the item stays claimed until a person changes it.
@@ -444,6 +447,12 @@ pub fn run_intake(
         ));
     }
     check_drafter_agent(driver)?;
+    // A dry run changes nothing, so it takes no lease. The guard lives to the end of the pass.
+    let _lease = if dry_run {
+        None
+    } else {
+        Some(driver.hold_project(INTAKE_LEASE)?)
+    };
     let Some(item) = source.pick()? else {
         return Ok(IntakeReport::of(IntakeOutcome::NoIssue));
     };
