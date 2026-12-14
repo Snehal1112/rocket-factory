@@ -50,7 +50,7 @@ fn merge_moves_the_base_branch_only() {
     let base_before = fx.branch_tip(BASE);
     let repo = fx.repo().with_base_branch(BASE);
     let merge_sha = match repo
-        .merge_no_ff(
+        .merge_squash(
             "factory/001-x",
             &head.to_string(),
             "chore(factory): merge job 001 x",

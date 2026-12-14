@@ -200,7 +200,7 @@ impl Repo {
             }
             if let Ok(tip) = self.tip(&wt.branch) {
                 let main = self.tip(&self.base)?;
-                if !self.is_ancestor(&tip, &main)? {
+                if !self.is_ancestor(&tip, &main)? && !self.landed(&wt.branch, &tip)? {
                     return Err(GitError::Refused(format!(
                         "branch {} has commits that are not on {}",
                         wt.branch, self.base

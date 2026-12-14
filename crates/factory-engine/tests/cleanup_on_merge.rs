@@ -30,6 +30,25 @@ fn a_merge_removes_the_worktree_and_branch() {
 }
 
 #[test]
+fn the_cleanup_after_a_squash_removes_the_branch_and_keeps_the_refs() {
+    let fx = common::approved_job_with_cleanup();
+    let job = fx.driver.job(&fx.id).expect("job");
+    let worktree = PathBuf::from(job.worktree.clone().expect("worktree"));
+    let merged = merge_stage(&fx.driver, &fx.id).expect("merge");
+    assert!(matches!(merged, MergeResult::Merged(_)), "{merged:?}");
+    assert!(!worktree.exists());
+    assert!(!branch_exists(&fx, &job.branch));
+    assert!(fx.driver.job(&fx.id).expect("job").cleaned);
+    let repo = git2::Repository::open(&fx.main).expect("open");
+    let kept = repo
+        .find_reference("refs/factory/jobs/001-hello")
+        .expect("jobs ref")
+        .target()
+        .expect("target");
+    assert_eq!(kept.to_string(), fx.head);
+}
+
+#[test]
 fn a_dirty_worktree_is_kept_and_reported() {
     let fx = common::approved_job_with_cleanup();
     let job = fx.driver.job(&fx.id).expect("job");

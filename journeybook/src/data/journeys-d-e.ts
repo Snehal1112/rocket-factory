@@ -465,7 +465,7 @@ git -C ~/code/my-app stash pop`,
         assert: "Output is merged <sha>",
         notes:
           "A `parked: <reason>` result leaves the job in needs-human with the new reason. A cancelled job is refused with `job N was cancelled`. Use `rework` to revive it.",
-        why: "The merge is the same as an automatic one: it merges the reviewed change with a merge commit into your base branch.",
+        why: "The merge is the same as an automatic one: it lands the reviewed change as one commit on your base branch.",
         after: "The change is in your local base branch. Nothing was pushed, so run `git push` when you are ready. The worktree and job branch are removed right after the merge unless `cleanup_on_merge = false`.",
         related: [{ id: "D54", rel: "depends" }],
         source: "factory-user-guide.md § 6.5 factory approve; factory-user-guide.md § 6.8 factory cleanup; factory-user-guide.md § 5 Your first feature, start to finish",

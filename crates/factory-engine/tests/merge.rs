@@ -17,10 +17,12 @@ fn merges_the_reviewed_head_with_the_driver_message() {
         commit.message().expect("msg").lines().next(),
         Some("feat: say hello")
     );
-    assert_eq!(
-        commit.parent_id(1).expect("second parent").to_string(),
-        fx.head
-    );
+    assert_eq!(commit.parent_count(), 1);
+    assert_eq!(commit.parent_id(0).expect("parent").to_string(), before);
+    let head = repo
+        .find_commit(git2::Oid::from_str(&fx.head).expect("oid"))
+        .expect("head");
+    assert_eq!(commit.tree_id(), head.tree_id());
     let job = fx.driver.job(&fx.id).expect("job");
     assert_eq!(job.stage, factory_core::Stage::Merged);
     let ledger =
@@ -118,9 +120,24 @@ fn a_dirty_main_parks_as_main_busy() {
 fn main_moved_triggers_a_sync_then_merges() {
     let fx = common::approved_job();
     common::commit_file(&fx.main, "other.md", "o");
+    let before = fx.driver.job(&fx.id).expect("job").head.expect("head");
     let r = merge_stage(&fx.driver, &fx.id).expect("stage");
     assert!(matches!(r, MergeResult::Merged(_)), "got {r:?}");
-    assert_eq!(fx.driver.job(&fx.id).expect("job").syncs, 1);
+    let job = fx.driver.job(&fx.id).expect("job");
+    assert_eq!(job.syncs, 1);
+    // The sync merge commit stays on the job branch and never reaches main.
+    let synced = job.head.expect("head");
+    assert_ne!(synced, before);
+    let repo = git2::Repository::open(&fx.main).expect("open");
+    let tip = repo
+        .find_commit(git2::Oid::from_str(&common::main_tip(&fx.main)).expect("oid"))
+        .expect("tip");
+    assert_eq!(tip.parent_count(), 1);
+    assert!(!fx
+        .driver
+        .repo()
+        .is_ancestor(&synced, &tip.id().to_string())
+        .expect("ancestor"));
 }
 
 #[test]
@@ -542,11 +559,15 @@ fn two_projects_merge_into_one_repo() {
     for file in ["apps/web/new.md", "apps/api/new.md"] {
         assert!(tree.get_path(std::path::Path::new(file)).is_ok(), "{file}");
     }
-    for branch in ["factory/web/001-hello", "factory/api/001-hello"] {
-        let tip = repo.revparse_single(branch).expect("branch").id();
+    for name in ["web/001-hello", "api/001-hello"] {
+        let landed = repo
+            .find_reference(&format!("refs/factory/landed/{name}"))
+            .expect("landed ref")
+            .target()
+            .expect("target");
         assert!(
-            repo.graph_descendant_of(main_id, tip).expect("graph"),
-            "{branch} was lost"
+            landed == main_id || repo.graph_descendant_of(main_id, landed).expect("graph"),
+            "{name} was lost"
         );
     }
 }
@@ -816,4 +837,173 @@ fn no_message_agent_runs_for_a_merge_or_a_sync() {
         merge_stage(&fx.driver, &fx.id).expect("merge"),
         MergeResult::Merged(_)
     ));
+}
+
+/// Puts the files of the job head on main as one commit without its history, as a person would.
+fn squash_by_hand(fx: &common::MergeFixture) -> String {
+    common::commit_file(&fx.main, "docs/hello.txt", "hello\n");
+    // Another message keeps this commit from equaling the job head when both are made in one second.
+    common::amend_head(&fx.main, "squash by hand")
+}
+
+/// The branch name of the job.
+fn branch_of(fx: &common::MergeFixture) -> String {
+    fx.driver.job(&fx.id).expect("job").branch
+}
+
+/// The commits reachable from main, newest first, as `(summary, parent count)`.
+fn main_log(fx: &common::MergeFixture) -> Vec<(String, usize)> {
+    let repo = git2::Repository::open(&fx.main).expect("open");
+    let mut walk = repo.revwalk().expect("revwalk");
+    walk.push_ref("refs/heads/main").expect("main");
+    walk.map(|id| {
+        let commit = repo.find_commit(id.expect("id")).expect("commit");
+        (
+            commit.summary().unwrap_or("").to_string(),
+            commit.parent_count(),
+        )
+    })
+    .collect()
+}
+
+#[test]
+fn files_already_on_the_base_end_as_merged() {
+    let fx = common::approved_job();
+    let sha = squash_by_hand(&fx);
+    let r = merge_stage(&fx.driver, &fx.id).expect("stage");
+    assert_eq!(r, MergeResult::Merged(sha.clone()));
+    assert_eq!(common::main_tip(&fx.main), sha);
+    let job = fx.driver.job(&fx.id).expect("job");
+    assert_eq!(job.stage, factory_core::Stage::Merged);
+    assert_eq!(job.syncs, 0);
+    assert!(
+        fx.ledger()
+            .contains("the files of this job were already on main, no commit added"),
+        "{}",
+        fx.ledger()
+    );
+    assert!(fx
+        .driver
+        .repo()
+        .landed(&job.branch, &fx.head)
+        .expect("landed"));
+}
+
+#[test]
+fn a_job_lands_as_one_commit_without_wip_commits() {
+    let fx = common::approved_job();
+    let wt = common::worktree_of(&fx);
+    common::commit_file(&wt, "second.txt", "two\n");
+    let head = common::amend_head(&wt, "wip: fix round 2");
+    common::record_head(&fx, &head);
+    let before = main_log(&fx).len();
+    let old_tip = common::main_tip(&fx.main);
+    let MergeResult::Merged(sha) = merge_stage(&fx.driver, &fx.id).expect("merge") else {
+        panic!("expected a merge");
+    };
+    let log = main_log(&fx);
+    assert_eq!(log.len(), before + 1);
+    assert!(log.iter().all(|(s, _)| !s.starts_with("wip:")), "{log:?}");
+    assert_eq!(log[0], ("feat: say hello".to_string(), 1));
+    let repo = git2::Repository::open(&fx.main).expect("open");
+    let commit = repo
+        .find_commit(git2::Oid::from_str(&sha).expect("oid"))
+        .expect("commit");
+    assert_eq!(commit.parent_id(0).expect("parent").to_string(), old_tip);
+    let head = repo
+        .find_commit(git2::Oid::from_str(&head).expect("oid"))
+        .expect("head");
+    assert_eq!(commit.tree_id(), head.tree_id());
+}
+
+#[test]
+fn a_crash_after_the_landing_adds_no_second_commit() {
+    let fx = common::approved_job();
+    let factory_git::MergeOutcome::Merged { merge_sha, .. } = fx
+        .driver
+        .repo()
+        .merge_squash(&branch_of(&fx), &fx.head, "feat: say hello")
+        .expect("squash")
+    else {
+        panic!("expected a squash");
+    };
+    let r = merge_stage(&fx.driver, &fx.id).expect("stage");
+    assert_eq!(r, MergeResult::Merged(merge_sha.clone()));
+    assert_eq!(common::main_tip(&fx.main), merge_sha);
+}
+
+#[test]
+fn a_crash_before_the_landing_merges_again() {
+    let fx = common::approved_job();
+    let branch = branch_of(&fx);
+    // The refs were written, but main did not move, so the landed commit is not on main.
+    fx.driver
+        .repo()
+        .record_landed(&branch, &fx.head, &fx.head)
+        .expect("record");
+    let before = main_log(&fx).len();
+    let MergeResult::Merged(sha) = merge_stage(&fx.driver, &fx.id).expect("stage") else {
+        panic!("expected a merge");
+    };
+    assert_eq!(main_log(&fx).len(), before + 1);
+    assert_eq!(common::main_tip(&fx.main), sha);
+    let repo = git2::Repository::open(&fx.main).expect("open");
+    let landed = repo
+        .find_reference("refs/factory/landed/001-hello")
+        .expect("landed ref")
+        .target()
+        .expect("target");
+    assert_eq!(landed.to_string(), sha);
+}
+
+#[test]
+fn a_hand_squash_with_newer_commits_syncs_and_ends_as_merged() {
+    let fx = common::approved_job();
+    squash_by_hand(&fx);
+    let later = common::commit_file(&fx.main, "later.md", "later\n");
+    let r = merge_stage(&fx.driver, &fx.id).expect("stage");
+    assert!(matches!(r, MergeResult::Merged(_)), "got {r:?}");
+    assert_eq!(common::main_tip(&fx.main), later);
+    assert_eq!(fx.driver.job(&fx.id).expect("job").syncs, 1);
+}
+
+#[test]
+fn a_deleted_branch_after_a_hand_squash_ends_as_merged() {
+    let fx = common::approved_job();
+    let sha = squash_by_hand(&fx);
+    let job = fx.driver.job(&fx.id).expect("job");
+    let path = std::path::PathBuf::from(job.worktree.clone().expect("worktree"));
+    let wt = factory_git::Worktree {
+        name: path
+            .file_name()
+            .expect("name")
+            .to_string_lossy()
+            .into_owned(),
+        path,
+        branch: job.branch.clone(),
+        base: job.base.clone().expect("base"),
+    };
+    fx.driver.repo().remove_worktree(&wt, true).expect("remove");
+    let r = merge_stage(&fx.driver, &fx.id).expect("stage");
+    assert_eq!(r, MergeResult::Merged(sha));
+}
+
+#[test]
+fn a_rework_after_a_landing_lands_again() {
+    let fx = common::approved_job();
+    let first = fx
+        .driver
+        .repo()
+        .merge_squash(&branch_of(&fx), &fx.head, "feat: say hello")
+        .expect("squash");
+    assert!(matches!(first, factory_git::MergeOutcome::Merged { .. }));
+    let landed_once = main_log(&fx).len();
+    let wt = common::worktree_of(&fx);
+    let head = common::commit_file(&wt, "docs/rework.txt", "again\n");
+    common::record_head(&fx, &head);
+    let r = merge_stage(&fx.driver, &fx.id).expect("stage");
+    assert!(matches!(r, MergeResult::Merged(_)), "got {r:?}");
+    assert_eq!(main_log(&fx).len(), landed_once + 1);
+    assert!(fx.main.join("docs/hello.txt").exists());
+    assert!(fx.main.join("docs/rework.txt").exists());
 }

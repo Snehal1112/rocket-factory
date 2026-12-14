@@ -264,7 +264,7 @@ Your three choices:
 
 `approve` is refused when the code review never ran. Add `--without-review` only if you mean it. Cancelling one plan of a series leaves the later plans waiting, so cancel each of them. A merge removes the worktree and the branch by itself (`cleanup_on_merge`), unless the worktree holds untracked or modified files. After a cancel, or when a worktree was kept, `factory cleanup <id>` removes them.
 
-After a merge, your base branch has a new merge commit. Check it, then push it yourself with `git push`.
+After a merge, your base branch has one new commit for the job. Its working commits stay under `refs/factory/jobs/<name>`. Check it, then push it yourself with `git push`.
 
 ### Using the command line without Claude Code
 
@@ -416,7 +416,7 @@ Fail-closed rule: if any layer is broken or has an unknown key, the project is t
   logs/<name>/<request>.out|.err supervisor run output
 ```
 
-Your repository only gets the committed spec and plans, the `factory/NNN-slug` branches, the merge commits, and one line in `.git/info/exclude` for the agent files. You do not need to change `.gitignore`.
+Your repository only gets the committed spec and plans, the `factory/NNN-slug` branches, the job commits, the hidden `refs/factory/` refs, and one line in `.git/info/exclude` for the agent files. You do not need to change `.gitignore`.
 
 ## 14. When something goes wrong
 

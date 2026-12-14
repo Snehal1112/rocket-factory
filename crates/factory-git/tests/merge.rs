@@ -19,7 +19,7 @@ fn a_signed_merge_into_main_has_a_gpgsig() {
     let (_, head) = fx.job_branch("factory/001-x", &[("job.txt", "j\n")]);
     let outcome = fx
         .repo()
-        .merge_no_ff("factory/001-x", &head, MSG)
+        .merge_squash("factory/001-x", &head, MSG)
         .expect("merge");
     match outcome {
         MergeOutcome::Merged {
@@ -51,7 +51,7 @@ fn an_unsigned_merge_reports_the_reason() {
     let (_, head) = fx.job_branch("factory/001-x", &[("job.txt", "j\n")]);
     let outcome = fx
         .repo()
-        .merge_no_ff("factory/001-x", &head, MSG)
+        .merge_squash("factory/001-x", &head, MSG)
         .expect("merge");
     match outcome {
         MergeOutcome::Merged {
@@ -151,18 +151,24 @@ fn base_state_reports_current_main_moved_merged_and_tokens() {
     let fx = Fixture::new();
     let (base, head) = fx.job_branch("factory/001-x", &[("job.txt", "j\n")]);
     let repo = fx.repo();
-    let check = repo.base_state(&base, &head).expect("state");
+    let check = repo
+        .base_state("factory/001-x", &base, &head)
+        .expect("state");
     assert_eq!(check.state, BaseState::Current);
     assert_eq!(check.main_sha, base);
     assert_eq!(check.state.as_token(), "ok");
 
     commit_files(&fx.git(), &[("other.txt", "o\n")], "main moves");
-    let moved = repo.base_state(&base, &head).expect("moved");
+    let moved = repo
+        .base_state("factory/001-x", &base, &head)
+        .expect("moved");
     assert_eq!(moved.state, BaseState::MainMoved);
     assert_eq!(moved.state.as_token(), "main-moved");
 
     point_branch_at(&fx.git(), "main", &head);
-    let merged = repo.base_state(&base, &head).expect("merged");
+    let merged = repo
+        .base_state("factory/001-x", &base, &head)
+        .expect("merged");
     assert_eq!(merged.state, BaseState::Merged);
     assert_eq!(merged.state.as_token(), "merged");
 }
@@ -174,7 +180,10 @@ fn base_state_says_base_not_main_when_the_base_has_unrelated_commits() {
     // The job base is the unrelated commit, which is not on main.
     let head =
         commit_to_branch(&fx.git(), "factory/001-x", &[("mine.txt", "m\n")], "mine").to_string();
-    let check = fx.repo().base_state(&unrelated, &head).expect("state");
+    let check = fx
+        .repo()
+        .base_state("factory/001-x", &unrelated, &head)
+        .expect("state");
     assert_eq!(check.state, BaseState::BaseNotMain);
     assert_eq!(check.state.as_token(), "base-not-main");
 }
@@ -184,18 +193,25 @@ fn base_state_refuses_a_job_with_no_commits() {
     let fx = Fixture::new();
     let sha = fx.main_sha();
     assert!(matches!(
-        fx.repo().base_state(&sha, &sha),
+        fx.repo().base_state("factory/001-x", &sha, &sha),
         Err(GitError::Refused(_))
     ));
 }
 
 #[test]
-fn merge_no_ff_builds_a_two_parent_commit_with_the_fixed_message() {
+fn merge_squash_adds_one_commit_with_the_reviewed_tree() {
     let fx = Fixture::new();
-    let (base, head) = fx.job_branch("factory/001-x", &[("job.txt", "j\n")]);
+    let (base, _) = fx.job_branch("factory/001-x", &[("job.txt", "j\n")]);
+    let head = commit_to_branch(
+        &fx.git(),
+        "factory/001-x",
+        &[("two.txt", "2\n")],
+        "wip: two",
+    )
+    .to_string();
     let repo = fx.repo();
     let merge_sha = match repo
-        .merge_no_ff("factory/001-x", &head, MSG)
+        .merge_squash("factory/001-x", &head, MSG)
         .expect("merge")
     {
         MergeOutcome::Merged { merge_sha, .. } => merge_sha,
@@ -206,13 +222,14 @@ fn merge_no_ff_builds_a_two_parent_commit_with_the_fixed_message() {
     let commit = git
         .find_commit(git2::Oid::from_str(&merge_sha).expect("oid"))
         .expect("commit");
-    assert_eq!(commit.parent_count(), 2);
-    assert_eq!(commit.parent_id(0).expect("p0").to_string(), base);
-    assert_eq!(commit.parent_id(1).expect("p1").to_string(), head);
+    assert_eq!(commit.parent_count(), 1);
+    assert_eq!(commit.parent_id(0).expect("parent").to_string(), base);
     assert_eq!(commit.message().expect("msg").trim_end(), MSG);
+    assert!(repo.same_tree(&merge_sha, &head).expect("tree"));
+    assert!(!repo.is_ancestor(&head, &merge_sha).expect("ancestor"));
     assert!(
-        fx.path.join("job.txt").is_file(),
-        "the working tree must have the job file"
+        fx.path.join("two.txt").is_file(),
+        "the working tree must have the job files"
     );
     assert!(matches!(
         repo.preflight_main().expect("pf"),
@@ -224,13 +241,14 @@ fn merge_no_ff_builds_a_two_parent_commit_with_the_fixed_message() {
         .delete()
         .expect("del");
     assert_eq!(
-        repo.is_merged(&base, &head).expect("merged"),
+        repo.is_merged("factory/001-x", &base, &head)
+            .expect("merged"),
         Some(merge_sha)
     );
 }
 
 #[test]
-fn merge_no_ff_refuses_when_the_branch_tip_is_not_the_reviewed_head() {
+fn merge_squash_refuses_when_the_branch_tip_is_not_the_reviewed_head() {
     let fx = Fixture::new();
     let (_, head) = fx.job_branch("factory/001-x", &[("job.txt", "j\n")]);
     commit_to_branch(
@@ -242,7 +260,7 @@ fn merge_no_ff_refuses_when_the_branch_tip_is_not_the_reviewed_head() {
     let before = fx.main_sha();
     match fx
         .repo()
-        .merge_no_ff("factory/001-x", &head, MSG)
+        .merge_squash("factory/001-x", &head, MSG)
         .expect("outcome")
     {
         MergeOutcome::Refused { reason } => {
@@ -255,43 +273,98 @@ fn merge_no_ff_refuses_when_the_branch_tip_is_not_the_reviewed_head() {
 }
 
 #[test]
-fn merge_no_ff_reports_a_conflict_and_leaves_main_untouched() {
+fn merge_squash_records_both_refs() {
     let fx = Fixture::new();
-    let (_, head) = fx.job_branch("factory/001-x", &[("base.txt", "job\n")]);
-    commit_files(
-        &fx.git(),
-        &[("base.txt", "main\n")],
-        "main edits the same file",
-    );
-    let before = fx.main_sha();
-    match fx
+    let (_, head) = fx.job_branch("factory/001-x", &[("job.txt", "j\n")]);
+    let sha = match fx
         .repo()
-        .merge_no_ff("factory/001-x", &head, MSG)
-        .expect("outcome")
+        .merge_squash("factory/001-x", &head, MSG)
+        .expect("merge")
     {
-        MergeOutcome::Conflict { paths } => assert_eq!(paths, vec!["base.txt".to_string()]),
-        other => panic!("expected Conflict, got {other:?}"),
+        MergeOutcome::Merged { merge_sha, .. } => merge_sha,
+        other => panic!("expected Merged, got {other:?}"),
+    };
+    let git = fx.git();
+    for (name, want) in [
+        ("refs/factory/jobs/001-x", &head),
+        ("refs/factory/landed/001-x", &sha),
+    ] {
+        let found = git
+            .find_reference(name)
+            .expect("ref")
+            .target()
+            .expect("target");
+        assert_eq!(&found.to_string(), want, "{name}");
     }
-    assert_eq!(fx.main_sha(), before);
-    assert_eq!(
-        std::fs::read_to_string(fx.path.join("base.txt")).expect("read"),
-        "main\n"
-    );
-    assert!(matches!(
-        fx.repo().preflight_main().expect("pf"),
-        Preflight::Ready { .. }
-    ));
 }
 
 #[test]
-fn merge_no_ff_refuses_when_an_untracked_file_would_be_overwritten() {
+fn merge_squash_reports_a_moved_base() {
+    let fx = Fixture::new();
+    let (_, head) = fx.job_branch("factory/001-x", &[("job.txt", "j\n")]);
+    let moved = commit_files(&fx.git(), &[("person.txt", "p\n")], "someone else").to_string();
+    match fx
+        .repo()
+        .merge_squash("factory/001-x", &head, MSG)
+        .expect("outcome")
+    {
+        MergeOutcome::BaseMoved => {}
+        other => panic!("expected BaseMoved, got {other:?}"),
+    }
+    assert_eq!(fx.main_sha(), moved);
+    assert!(fx.path.join("person.txt").is_file());
+    assert!(!fx.path.join("job.txt").exists());
+}
+
+#[test]
+fn merge_squash_adds_nothing_when_the_files_are_there() {
+    let fx = Fixture::new();
+    fx.job_branch("factory/001-x", &[("base.txt", "changed\n")]);
+    // The second commit puts the files back to the ones of main.
+    let head =
+        commit_to_branch(&fx.git(), "factory/001-x", &[("base.txt", "base\n")], "wip").to_string();
+    let repo = fx.repo();
+    let before = fx.main_sha();
+    match repo
+        .merge_squash("factory/001-x", &head, MSG)
+        .expect("outcome")
+    {
+        MergeOutcome::AlreadyLanded { base_sha } => assert_eq!(base_sha, before),
+        other => panic!("expected AlreadyLanded, got {other:?}"),
+    }
+    assert_eq!(fx.main_sha(), before);
+    assert!(repo.landed("factory/001-x", &head).expect("landed"));
+}
+
+#[test]
+fn merge_squash_fails_and_keeps_main_when_the_refs_cannot_be_written() {
+    let fx = Fixture::new();
+    let (_, head) = fx.job_branch("factory/001-x", &[("job.txt", "j\n")]);
+    // A lock file on the landed ref makes the write fail.
+    let lock_dir = fx.path.join(".git/refs/factory/landed");
+    std::fs::create_dir_all(&lock_dir).expect("mkdir");
+    std::fs::write(lock_dir.join("001-x.lock"), "").expect("lock");
+    let before = fx.main_sha();
+    fx.repo()
+        .merge_squash("factory/001-x", &head, MSG)
+        .expect_err("the refs cannot be written");
+    assert_eq!(fx.main_sha(), before);
+    assert!(!fx.path.join("job.txt").exists());
+    assert_eq!(
+        fx.repo().preflight_main().expect("preflight"),
+        Preflight::Ready { main_sha: before }
+    );
+}
+
+#[test]
+fn merge_squash_refuses_when_an_untracked_file_would_be_overwritten() {
     let fx = Fixture::new();
     let (_, head) = fx.job_branch("factory/001-x", &[("clash.txt", "from job\n")]);
     std::fs::write(fx.path.join("clash.txt"), "mine\n").expect("write");
     let before = fx.main_sha();
     match fx
         .repo()
-        .merge_no_ff("factory/001-x", &head, MSG)
+        .merge_squash("factory/001-x", &head, MSG)
         .expect("outcome")
     {
         MergeOutcome::Refused { .. } => {}
@@ -309,14 +382,14 @@ fn merge_no_ff_refuses_when_an_untracked_file_would_be_overwritten() {
 }
 
 #[test]
-fn merge_no_ff_refuses_a_busy_main_and_keeps_the_local_edit() {
+fn merge_squash_refuses_a_busy_main_and_keeps_the_local_edit() {
     let fx = Fixture::new();
     let (_, head) = fx.job_branch("factory/001-x", &[("job.txt", "j\n")]);
     std::fs::write(fx.path.join("base.txt"), "local edit\n").expect("write");
     let before = fx.main_sha();
     match fx
         .repo()
-        .merge_no_ff("factory/001-x", &head, MSG)
+        .merge_squash("factory/001-x", &head, MSG)
         .expect("outcome")
     {
         MergeOutcome::Refused { reason } => {

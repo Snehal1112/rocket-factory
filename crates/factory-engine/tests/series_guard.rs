@@ -182,7 +182,22 @@ fn merging_plan_one_continues_a_waiting_plan_two() {
     assert!(
         fx.driver
             .repo()
-            .is_ancestor(&head, &base)
+            .landed(&first.branch, &head)
+            .expect("landed"),
+        "plan 1 landed"
+    );
+    let git = git2::Repository::open(&fx.main).expect("open");
+    let name = first.branch.trim_start_matches("factory/");
+    let landed = git
+        .find_reference(&format!("refs/factory/landed/{name}"))
+        .expect("landed ref")
+        .target()
+        .expect("target")
+        .to_string();
+    assert!(
+        fx.driver
+            .repo()
+            .is_ancestor(&landed, &base)
             .expect("ancestor"),
         "plan 2 builds on plan 1's merge"
     );

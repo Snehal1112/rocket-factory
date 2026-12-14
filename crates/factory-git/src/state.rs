@@ -91,15 +91,16 @@ impl Repo {
         Ok(Preflight::Ready { main_sha })
     }
 
-    /// Classifies a job branch against main. A job with no commits is refused.
-    pub fn base_state(&self, base: &str, head: &str) -> Result<BaseCheck> {
+    /// Classifies a job branch against main. A head that is on main, or landed as one
+    /// commit, is merged. A job with no commits is refused.
+    pub fn base_state(&self, branch: &str, base: &str, head: &str) -> Result<BaseCheck> {
         if self.commit_of(base)?.id() == self.commit_of(head)?.id() {
             return Err(GitError::Refused(
                 "job has no commits, head equals base".into(),
             ));
         }
         let main_sha = self.tip(&self.base)?;
-        let state = if self.is_ancestor(head, &main_sha)? {
+        let state = if self.is_ancestor(head, &main_sha)? || self.landed(branch, head)? {
             BaseState::Merged
         } else if !self.is_ancestor(base, &main_sha)? || !self.is_ancestor(base, head)? {
             BaseState::BaseNotMain

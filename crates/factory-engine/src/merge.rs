@@ -394,6 +394,26 @@ fn approve_form(job: &factory_core::Job, id: &str) -> String {
         .unwrap_or_else(|| format!("factory approve {id}"))
 }
 
+/// Ends a job whose files are already on main: records the landing and adds no commit.
+fn already_there(
+    driver: &Driver,
+    branch: &str,
+    id: &str,
+    head: &str,
+    base_sha: &str,
+) -> Result<Step, EngineError> {
+    let repo = driver.repo();
+    git_op("record_landed", || {
+        repo.record_landed(branch, head, base_sha)
+    })?;
+    let line = format!(
+        "the files of this job were already on {}, no commit added",
+        repo.base_branch()
+    );
+    write_step_ledger(driver, id, "landed", &line);
+    Ok(Step::Merged(base_sha.to_string(), None))
+}
+
 fn try_merge(driver: &Driver, id: &str) -> Result<Step, EngineError> {
     let repo = driver.repo();
     let main = repo.base_branch().to_string();
@@ -411,8 +431,8 @@ fn try_merge(driver: &Driver, id: &str) -> Result<Step, EngineError> {
         if let Some(reason) = crate::scope::scope_violation(repo, &head)? {
             return Ok(Step::plain(reason));
         }
-        // merge_no_ff does not check that main has not moved, so base_state decides first.
-        let check = git_op("base_state", || repo.base_state(&base, &head))?;
+        // merge_squash refuses a moved main, so base_state decides first.
+        let check = git_op("base_state", || repo.base_state(&job.branch, &base, &head))?;
         match check.state {
             // A crash after the merge commit but before the board update lands here.
             BaseState::Merged => return Ok(Step::Merged(check.main_sha, None)),
@@ -422,6 +442,10 @@ fn try_merge(driver: &Driver, id: &str) -> Result<Step, EngineError> {
                 )));
             }
             BaseState::Current | BaseState::MainMoved => {}
+        }
+        // A hand squash puts the same files on main without the history, even after the branch is gone.
+        if git_op("same_tree", || repo.same_tree(&check.main_sha, &head))? {
+            return already_there(driver, &job.branch, id, &head, &check.main_sha);
         }
         // A branch that was deleted after a hand merge is handled above, so the tip must exist here.
         let tip = git_op("tip", || repo.tip(&job.branch))?;
@@ -492,7 +516,7 @@ fn try_merge(driver: &Driver, id: &str) -> Result<Step, EngineError> {
             Err(reason) => return Ok(Step::resume(reason, ResumeAt::Merge)),
         };
         // The message run can take a while, so main is checked again before the merge.
-        let again = git_op("base_state", || repo.base_state(&base, &head))?;
+        let again = git_op("base_state", || repo.base_state(&job.branch, &base, &head))?;
         match again.state {
             BaseState::Merged => return Ok(Step::Merged(again.main_sha, None)),
             BaseState::BaseNotMain => {
@@ -511,8 +535,8 @@ fn try_merge(driver: &Driver, id: &str) -> Result<Step, EngineError> {
         if driver.lease_lost() {
             return Err(driver.lost_error());
         }
-        return match git_op("merge_no_ff", || {
-            repo.merge_no_ff(&job.branch, &head, &message)
+        return match git_op("merge_squash", || {
+            repo.merge_squash(&job.branch, &head, &message)
         })? {
             MergeOutcome::Merged {
                 merge_sha,
@@ -522,10 +546,17 @@ fn try_merge(driver: &Driver, id: &str) -> Result<Step, EngineError> {
                 "merge conflict in {}",
                 paths.join(", ")
             ))),
+            // The squash compared the tip it read itself, so the landed commit is the one it names.
+            MergeOutcome::AlreadyLanded { base_sha } => {
+                already_there(driver, &job.branch, id, &head, &base_sha)
+            }
+            // Only a sync merge gives this, and the squash never does.
             MergeOutcome::UpToDate => Ok(Step::plain(format!(
-                "nothing to merge, head already in {main}"
+                "merge refused: the head is already on {main}"
             ))),
             MergeOutcome::Refused { reason } => Ok(Step::plain(format!("merge refused: {reason}"))),
+            // Main moved after the check above, a race only. The next turn of the loop syncs.
+            MergeOutcome::BaseMoved => continue,
         };
     }
     Ok(Step::resume(
