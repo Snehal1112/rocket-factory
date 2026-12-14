@@ -241,7 +241,9 @@ fn merge_main_into_adds_a_merge_commit_without_rewriting_history() {
     assert_eq!(fx.main_sha(), main, "main must not move");
     assert!(wt.path.join("job.txt").is_file() && wt.path.join("other.txt").is_file());
     // The stale base still reads as current after the sync.
-    let check = repo.base_state(&wt.base, &new_head).expect("state");
+    let check = repo
+        .base_state(&wt.branch, &wt.base, &new_head)
+        .expect("state");
     assert_eq!(check.state, factory_git::BaseState::Current);
 }
 

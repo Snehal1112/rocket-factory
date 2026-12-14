@@ -151,18 +151,24 @@ fn base_state_reports_current_main_moved_merged_and_tokens() {
     let fx = Fixture::new();
     let (base, head) = fx.job_branch("factory/001-x", &[("job.txt", "j\n")]);
     let repo = fx.repo();
-    let check = repo.base_state(&base, &head).expect("state");
+    let check = repo
+        .base_state("factory/001-x", &base, &head)
+        .expect("state");
     assert_eq!(check.state, BaseState::Current);
     assert_eq!(check.main_sha, base);
     assert_eq!(check.state.as_token(), "ok");
 
     commit_files(&fx.git(), &[("other.txt", "o\n")], "main moves");
-    let moved = repo.base_state(&base, &head).expect("moved");
+    let moved = repo
+        .base_state("factory/001-x", &base, &head)
+        .expect("moved");
     assert_eq!(moved.state, BaseState::MainMoved);
     assert_eq!(moved.state.as_token(), "main-moved");
 
     point_branch_at(&fx.git(), "main", &head);
-    let merged = repo.base_state(&base, &head).expect("merged");
+    let merged = repo
+        .base_state("factory/001-x", &base, &head)
+        .expect("merged");
     assert_eq!(merged.state, BaseState::Merged);
     assert_eq!(merged.state.as_token(), "merged");
 }
@@ -174,7 +180,10 @@ fn base_state_says_base_not_main_when_the_base_has_unrelated_commits() {
     // The job base is the unrelated commit, which is not on main.
     let head =
         commit_to_branch(&fx.git(), "factory/001-x", &[("mine.txt", "m\n")], "mine").to_string();
-    let check = fx.repo().base_state(&unrelated, &head).expect("state");
+    let check = fx
+        .repo()
+        .base_state("factory/001-x", &unrelated, &head)
+        .expect("state");
     assert_eq!(check.state, BaseState::BaseNotMain);
     assert_eq!(check.state.as_token(), "base-not-main");
 }
@@ -184,7 +193,7 @@ fn base_state_refuses_a_job_with_no_commits() {
     let fx = Fixture::new();
     let sha = fx.main_sha();
     assert!(matches!(
-        fx.repo().base_state(&sha, &sha),
+        fx.repo().base_state("factory/001-x", &sha, &sha),
         Err(GitError::Refused(_))
     ));
 }
@@ -224,7 +233,8 @@ fn merge_no_ff_builds_a_two_parent_commit_with_the_fixed_message() {
         .delete()
         .expect("del");
     assert_eq!(
-        repo.is_merged(&base, &head).expect("merged"),
+        repo.is_merged("factory/001-x", &base, &head)
+            .expect("merged"),
         Some(merge_sha)
     );
 }

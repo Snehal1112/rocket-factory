@@ -412,7 +412,7 @@ fn try_merge(driver: &Driver, id: &str) -> Result<Step, EngineError> {
             return Ok(Step::plain(reason));
         }
         // merge_no_ff does not check that main has not moved, so base_state decides first.
-        let check = git_op("base_state", || repo.base_state(&base, &head))?;
+        let check = git_op("base_state", || repo.base_state(&job.branch, &base, &head))?;
         match check.state {
             // A crash after the merge commit but before the board update lands here.
             BaseState::Merged => return Ok(Step::Merged(check.main_sha, None)),
@@ -492,7 +492,7 @@ fn try_merge(driver: &Driver, id: &str) -> Result<Step, EngineError> {
             Err(reason) => return Ok(Step::resume(reason, ResumeAt::Merge)),
         };
         // The message run can take a while, so main is checked again before the merge.
-        let again = git_op("base_state", || repo.base_state(&base, &head))?;
+        let again = git_op("base_state", || repo.base_state(&job.branch, &base, &head))?;
         match again.state {
             BaseState::Merged => return Ok(Step::Merged(again.main_sha, None)),
             BaseState::BaseNotMain => {

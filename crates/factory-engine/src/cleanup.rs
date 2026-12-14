@@ -44,7 +44,10 @@ pub fn cleanup_checkout(driver: &Driver, job: &Job, discard: bool) -> Result<Str
     }
     // A head that is gone or equals the base has no commits to protect, so an error counts as merged.
     let unmerged = match (job.base.as_deref(), job.head.as_deref()) {
-        (Some(b), Some(h)) => repo.is_merged(b, h).map(|m| m.is_none()).unwrap_or(false),
+        (Some(b), Some(h)) => repo
+            .is_merged(&wt.branch, b, h)
+            .map(|m| m.is_none())
+            .unwrap_or(false),
         _ => false,
     };
     if unmerged && !discard {

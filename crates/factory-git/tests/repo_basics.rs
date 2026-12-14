@@ -288,11 +288,11 @@ fn is_merged_refuses_a_job_with_no_commits_or_no_head() {
     let sha = fx.main_sha();
     let repo = fx.repo();
     assert!(matches!(
-        repo.is_merged(&sha, &sha),
+        repo.is_merged("factory/001-x", &sha, &sha),
         Err(GitError::Refused(_))
     ));
     assert!(matches!(
-        repo.is_merged(&sha, " "),
+        repo.is_merged("factory/001-x", &sha, " "),
         Err(GitError::Refused(_))
     ));
 }
@@ -302,11 +302,16 @@ fn is_merged_follows_main_and_survives_a_deleted_branch() {
     let fx = Fixture::new();
     let (base, head) = fx.job_branch("factory/001-x", &[("a.txt", "a\n")]);
     let repo = fx.repo();
-    assert_eq!(repo.is_merged(&base, &head).expect("before"), None);
+    assert_eq!(
+        repo.is_merged("factory/001-x", &base, &head)
+            .expect("before"),
+        None
+    );
     // A manual merge: main now points at the job head.
     point_branch_at(&fx.git(), "main", &head);
     assert_eq!(
-        repo.is_merged(&base, &head).expect("after"),
+        repo.is_merged("factory/001-x", &base, &head)
+            .expect("after"),
         Some(head.clone())
     );
     // Deleting the branch changes nothing, because the check uses shas.
@@ -315,7 +320,11 @@ fn is_merged_follows_main_and_survives_a_deleted_branch() {
         .expect("branch")
         .delete()
         .expect("delete");
-    assert_eq!(repo.is_merged(&base, &head).expect("deleted"), Some(head));
+    assert_eq!(
+        repo.is_merged("factory/001-x", &base, &head)
+            .expect("deleted"),
+        Some(head)
+    );
 }
 
 #[test]

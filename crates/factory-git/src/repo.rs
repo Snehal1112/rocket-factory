@@ -373,9 +373,11 @@ impl Repo {
     }
 
     /// `Some(base sha)` when `head` is already on the base branch, `None` when it is not.
-    /// Works after a manual merge and after the branch was deleted, because it
-    /// takes shas. A job with no commits is refused, as `ctl is-merged` did.
-    pub fn is_merged(&self, base: &str, head: &str) -> Result<Option<String>> {
+    /// That is so when `head` is an ancestor of the base branch, or when the job of `branch`
+    /// landed as one commit with the tree of `head`. Works after a manual merge and after
+    /// the branch was deleted, because it takes shas. A job with no commits is refused, as
+    /// `ctl is-merged` did.
+    pub fn is_merged(&self, branch: &str, base: &str, head: &str) -> Result<Option<String>> {
         if head.trim().is_empty() {
             return Err(GitError::Refused("job has no recorded head".into()));
         }
@@ -386,12 +388,62 @@ impl Repo {
             ));
         }
         let main = self.tip(&self.base)?;
-        if self.is_ancestor(head, &main)? {
+        if self.is_ancestor(head, &main)? || self.landed(branch, head)? {
             Ok(Some(main))
         } else {
             Ok(None)
         }
     }
+
+    /// Saves the reviewed head and the base branch commit that holds its files, under hidden refs.
+    pub fn record_landed(&self, branch: &str, head: &str, landed: &str) -> Result<()> {
+        let head_id = self.commit_of(head)?.id();
+        let landed_id = self.commit_of(landed)?.id();
+        let name = job_name(branch);
+        self.inner.reference(
+            &format!("{JOBS_REF_PREFIX}{name}"),
+            head_id,
+            true,
+            "factory: landed",
+        )?;
+        self.inner.reference(
+            &format!("{LANDED_REF_PREFIX}{name}"),
+            landed_id,
+            true,
+            "factory: landed",
+        )?;
+        Ok(())
+    }
+
+    /// True when the recorded commit of `branch` is on the base branch and has the tree of `head`.
+    pub fn landed(&self, branch: &str, head: &str) -> Result<bool> {
+        let name = format!("{LANDED_REF_PREFIX}{}", job_name(branch));
+        let recorded = match self.inner.find_reference(&name) {
+            Ok(found) => found.target(),
+            Err(e) if e.code() == ErrorCode::NotFound => return Ok(false),
+            Err(e) => return Err(e.into()),
+        };
+        let Some(recorded) = recorded else {
+            return Ok(false);
+        };
+        let recorded = match self.commit_of(&recorded.to_string()) {
+            Ok(commit) => commit.id().to_string(),
+            Err(GitError::NotFound(_)) => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        let main = self.tip(&self.base)?;
+        Ok(self.is_ancestor(&recorded, &main)? && self.same_tree(&recorded, head)?)
+    }
+}
+
+/// The ref that keeps the reviewed head of a job.
+const JOBS_REF_PREFIX: &str = "refs/factory/jobs/";
+/// The ref that keeps the base branch commit that holds the files of a job.
+const LANDED_REF_PREFIX: &str = "refs/factory/landed/";
+
+/// The job branch without its leading `factory/`, or the whole name when it has none.
+fn job_name(branch: &str) -> &str {
+    branch.strip_prefix("factory/").map_or(branch, |n| n)
 }
 
 /// The name of a tree entry to write under `root`, or `None` to skip it.
