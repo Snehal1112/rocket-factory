@@ -567,6 +567,116 @@ fn a_risky_draft_with_sourced_decisions_creates_the_job() {
     assert_eq!(it.driver.store().load().expect("board").jobs.len(), 1);
 }
 
+const RISKY_PLAN: &str =
+    "# Plan\n\n### Task 1: t\n\n**Files:**\n- Modify: `src-tauri/src/lib.rs`\n\nNext plan: none\n";
+
+fn risky_config() -> Config {
+    Config {
+        risk_paths: vec!["src-tauri/**".to_string()],
+        ..config()
+    }
+}
+
+/// The spec with its only decision sourced by a quote of the issue body.
+fn quoted_spec() -> String {
+    GOOD_SPEC.replace(
+        "Source: README.md:1.",
+        "Source: issue \"The thing is broken.\".",
+    )
+}
+
+fn draft_of(spec: String, plan: &str) -> impl Fn(&Path) + Send + Sync + 'static {
+    let plan = plan.to_string();
+    move |draft| {
+        std::fs::write(draft.join("spec.md"), &spec).expect("spec");
+        std::fs::write(draft.join("plan-01-a.md"), &plan).expect("plan");
+    }
+}
+
+fn needs_decision_without_job(it: &Intake) {
+    assert_eq!(
+        pass(it),
+        IntakeOutcome::Failed {
+            item: WorkKey::Issue(7),
+            reason: "needs-decision".to_string()
+        }
+    );
+    assert_eq!(it.script.drafter_specs.lock().expect("specs").len(), 1);
+    assert!(it.driver.store().load().expect("board").jobs.is_empty());
+    assert_eq!(
+        comments(it),
+        vec![(
+            7,
+            "factory: needs-human\nreason: needs-decision\n\
+             The issue leaves a choice open that a person must make.\n\
+             Details are on the factory machine: run factory status."
+                .to_string()
+        )]
+    );
+}
+
+#[test]
+fn an_issue_only_decision_on_a_risky_path_is_not_redrafted() {
+    let it = setup_with(
+        risky_config(),
+        vec![issue(7)],
+        draft_of(quoted_spec(), RISKY_PLAN),
+        "fine\nVERDICT: APPROVE",
+    );
+    needs_decision_without_job(&it);
+}
+
+#[test]
+fn a_second_issue_only_decision_on_a_risky_path_is_not_redrafted() {
+    let spec = GOOD_SPEC.replace(
+        "Source: README.md:1. Decided by: call\n",
+        "Source: README.md:1. Decided by: call\n\
+         - Keep it. Source: issue \"The thing is broken.\". Decided by: call\n",
+    );
+    assert!(spec.contains("- Keep it."), "{spec}");
+    let it = setup_with(
+        risky_config(),
+        vec![issue(7)],
+        draft_of(spec, RISKY_PLAN),
+        "fine\nVERDICT: APPROVE",
+    );
+    needs_decision_without_job(&it);
+}
+
+#[test]
+fn a_quoted_decision_creates_the_job() {
+    let it = setup(draft_of(quoted_spec(), &plan(1, "none")));
+    assert!(matches!(pass(&it), IntakeOutcome::Merged { .. }), "merged");
+    assert_eq!(it.driver.store().load().expect("board").jobs.len(), 1);
+}
+
+#[test]
+fn a_draft_without_decisions_creates_the_job() {
+    let spec = GOOD_SPEC.replace(
+        "\n## Decisions\n\n- Use the readme. Source: README.md:1. Decided by: call\n",
+        "",
+    );
+    assert!(!spec.contains("Decisions"), "{spec}");
+    let it = setup(draft_of(spec, &plan(1, "none")));
+    assert!(matches!(pass(&it), IntakeOutcome::Merged { .. }), "merged");
+    assert_eq!(it.driver.store().load().expect("board").jobs.len(), 1);
+}
+
+#[test]
+fn no_decisions_on_a_risky_path_stop_the_pass() {
+    let spec = GOOD_SPEC.replace(
+        "\n## Decisions\n\n- Use the readme. Source: README.md:1. Decided by: call\n",
+        "",
+    );
+    let it = setup_with(
+        risky_config(),
+        vec![issue(7)],
+        draft_of(spec, RISKY_PLAN),
+        "fine\nVERDICT: APPROVE",
+    );
+    needs_decision_without_job(&it);
+}
+
 #[test]
 fn intake_never_creates_a_job_without_plans() {
     let it = setup(|draft| {

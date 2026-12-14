@@ -6,7 +6,9 @@ use std::sync::Arc;
 use common::{driver_for, init_repo, scripted, Effect, ScriptedRunner};
 use factory_agent::AgentSpec;
 use factory_core::Config;
-use factory_engine::{create_job_with_spec_accepting, Driver, EngineError, SpecMode};
+use factory_engine::{
+    create_job_with_spec_accepting, Driver, EngineError, IntakeSources, SpecMode,
+};
 
 const SPEC: &str = "# Spec: Demo\n\n## Goal\n\nBuild the demo so that a user can finish the task in one step.\n\n\
                     ## Acceptance criteria\n\n- It is done.\n\n## Decisions\n\n- Use a queue. Decided by: user\n";
@@ -575,7 +577,11 @@ fn an_intake_spec_counts_no_decision_warning() {
         Some(&fx.plan),
         Some(&fx.spec),
         None,
-        SpecMode::Intake(&tree),
+        SpecMode::Intake(IntakeSources {
+            tree: &tree,
+            title: "Demo",
+            body: "A queue is wanted.",
+        }),
     )
     .expect("created");
     let (detail, warning) = spec_check_of(&fx);

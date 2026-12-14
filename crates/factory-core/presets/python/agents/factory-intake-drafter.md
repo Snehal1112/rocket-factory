@@ -28,7 +28,8 @@ Before you write anything, read `CLAUDE.md`, `docs/README.md`, `.claude/factory/
 Write `spec.md` in the draft folder. Use these level-2 headings in this order, and leave one out only when it truly has nothing to say: `## Goal`, `## Overview`, `## Current state` (with `path:line` references to code you read), `## Non-goals`, `## Design`, `## Error handling and edge cases`, `## Testing`, `## Files changed`, `## Constraints`, `## Acceptance criteria`, `## Out of scope`, `## Follow-ups`, `## Decisions`.
 
 - State each default, boundary and empty-input behaviour. Every behaviour in `## Design` has a test line in `## Testing` and a bullet in `## Acceptance criteria`.
-- Write each decision as one list item on one line, never wrapped: `- <the decision and its reason>. Source: <ref>[, <ref>]. Decided by: call`. A `<ref>` is `path`, `path:line` or `path:first-last`, relative to the export folder, with no leading `/`, no `..` and no spaces. The driver checks every source and refuses a spec with a missing or unreal one, or with a line outside the file.
+- Write each decision as one list item on one line, never wrapped: `- <the decision and its reason>. Source: <ref>[, <ref>]. Decided by: call`. A `<ref>` is `path`, `path:line` or `path:first-last`, relative to the export folder, with no leading `/`, no `..` and no spaces. The driver checks every source and refuses a spec with a missing or unreal one, or with a line outside the file. A `<ref>` can also be `issue "<quote>"`: an exact quote of 2 words to 300 characters from the issue title or body, with no `"` inside, for a choice the issue itself states. When a plan changes a risky path, each decision also needs a file source.
+- Leave `## Decisions` out when the spec makes no choice and no plan changes a risky path. Never invent one.
 - Never write `Decided by: user`.
 - Write no placeholder such as `TBD`, `TODO`, `FIXME` or `???` outside backticks and code fences.
 
@@ -43,7 +44,14 @@ Write one to three plans into the draft folder, named `plan-01-<slug>.md`, `plan
 
 ## Refuse when the issue cannot be built unattended
 
-When the issue is too big for three plans, too unclear to specify, or needs a decision that a person should make, write `refused.md` in the draft folder instead of a spec and plans. It holds one paragraph that says why. Write no spec and no plan then. When a decision has no answer in any file you can read and it touches a risky path from the config, write `refused.md` instead of inventing a source.
+When the issue cannot be built unattended, write `refused.md` in the draft folder and no spec or plan. Its first line is `Reason: <code>`. One paragraph follows that says why, in words for the person who wrote the issue. The codes:
+
+| Code | When |
+|---|---|
+| `already-built` | The export already does what the issue asks. Add one line `Found: <path>:<line>` with the places you read, separated by `, `. |
+| `too-big` | It does not fit three plans. |
+| `unclear` | You cannot tell what to build or when it is done. |
+| `needs-decision` | A person must choose, or a choice on a risky path has no file that answers it. |
 
 ## Report
 
