@@ -338,6 +338,45 @@ fn a_refusal_code_reaches_the_comment() {
 }
 
 #[test]
+fn already_built_needs_a_real_file_and_line() {
+    let it = setup(|draft| {
+        std::fs::write(
+            draft.join("refused.md"),
+            "Reason: already-built\nFound: README.md:1\nIt exists.\n",
+        )
+        .expect("refused");
+    });
+    assert_eq!(
+        pass(&it),
+        IntakeOutcome::Failed {
+            item: WorkKey::Issue(7),
+            reason: "already-built".to_string()
+        }
+    );
+    let all = comments(&it);
+    assert!(
+        all[0].1.contains(
+            "The drafter found this work on the base branch. Check it, then close the issue."
+        ),
+        "{all:?}"
+    );
+    let it = setup(|draft| {
+        std::fs::write(
+            draft.join("refused.md"),
+            "Reason: already-built\nFound: README.md:9999\nIt exists.\n",
+        )
+        .expect("refused");
+    });
+    assert_eq!(
+        pass(&it),
+        IntakeOutcome::Failed {
+            item: WorkKey::Issue(7),
+            reason: "draft-refused".to_string()
+        }
+    );
+}
+
+#[test]
 fn a_refusal_without_text_still_settles() {
     for bytes in [&b"\xff\xfe"[..], &b""[..]] {
         let it = setup(move |draft| {

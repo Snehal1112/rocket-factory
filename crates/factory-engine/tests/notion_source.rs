@@ -266,6 +266,21 @@ fn picked_up_comments_the_job_ids() {
 }
 
 #[test]
+fn a_failed_card_comment_says_card_not_issue() {
+    let server = FakeNotion::start(vec![Reply::json(200, schema_json()), ok(), ok()]);
+    let client = client(&server);
+    let cfg = cfg();
+    let source = NotionSource::new(&cfg, &client);
+    source.failed(&item(), "too-big", None).expect("failed");
+    let seen = server.seen();
+    assert_eq!(
+        comment_of(&seen[2]),
+        "reason: too-big\nThe card is too big for one unattended run. Split it.\n\
+         Details are on the factory machine: run factory status."
+    );
+}
+
+#[test]
 fn a_failed_card_comment_has_no_path_or_agent_text() {
     let server = FakeNotion::start(vec![
         Reply::json(200, schema_json()),

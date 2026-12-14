@@ -683,7 +683,7 @@ fn draft_loop(
 ) -> Result<Vec<String>, Failure> {
     let key = &item.key;
     let invalid = |cause: &dyn std::fmt::Display| failure("draft-invalid", key, cause);
-    let base = driver.layout().intake_dir().join(key.dir_name());
+    let base = driver.layout().intake_item_dir(&key.dir_name());
     std::fs::create_dir_all(&base).map_err(|e| invalid(&e))?;
     // Real paths, so a symlink cannot widen a grant.
     let base = base.canonicalize().map_err(|e| invalid(&e))?;
@@ -735,9 +735,14 @@ fn draft_loop(
             }
         }
         let refused = draft.join("refused.md");
-        if refused.is_file() {
-            // An empty or non-UTF-8 file still settles, as `draft-refused`.
-            let bytes = std::fs::read(&refused).unwrap_or_default();
+        // A symlink is not followed, so the file cannot lead out of the draft folder.
+        let is_refusal = std::fs::symlink_metadata(&refused).is_ok_and(|m| m.is_file());
+        if is_refusal {
+            // An empty, unreadable or non-UTF-8 file still settles, as `draft-refused`.
+            let bytes = std::fs::read(&refused).unwrap_or_else(|e| {
+                tracing::warn!(event = "intake.fail", item = %key.label(), msg = %e);
+                Vec::new()
+            });
             let refusal = parse_refusal(&String::from_utf8_lossy(&bytes), &tree);
             let mut f = failure(refusal.code, key, "the drafter wrote refused.md");
             f.refusal = Some(refusal.text);
