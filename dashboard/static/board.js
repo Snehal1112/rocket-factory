@@ -327,6 +327,10 @@
     const issue = fromIssue ? `<span class="chip chip-issue">issue #${draft.issue}</span>` : "";
     const note = draft.note ? `<span class="draft-note">${escapeHtml(draft.note)}</span>` : "";
     const resume = fromIssue ? "" : copyChip(`factory spec resume ${draft.slug}`);
+    const reasonFile = draft.detail_file ? `<p class="hint">${copyChip(draft.detail_file)}</p>` : "";
+    const detail = draft.detail
+      ? `<details class="draft-detail"><summary>Why</summary><p class="reason">${escapeHtml(draft.detail)}</p>${reasonFile}</details>`
+      : "";
     return (
       `<article class="card card-spec card-draft" data-draft="${slug}">` +
       `<header class="card-head"><span class="job-id">${slug}</span><span class="card-stage">Draft</span>${issue}${stale}` +
@@ -334,6 +338,7 @@
       `<p class="feature">${escapeHtml(draft.feature)}</p>` +
       `<div class="meta"><span class="draft-stage">${stage}</span>${note}` +
       `<span class="age">${formatAge(draft.seconds_since_update)} since the last change</span></div>` +
+      detail +
       `<p class="hint">${resume}${copyChip(`factory cancel ${draft.slug}`)}${specFile}</p>` +
       `</article>`
     );

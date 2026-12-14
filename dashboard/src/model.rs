@@ -278,6 +278,20 @@ pub struct Draft {
         skip_serializing_if = "Option::is_none"
     )]
     pub note: Option<String>,
+    /// The cleaned reason text of a failed draft. A bad value is dropped.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub detail: Option<String>,
+    /// The path of the reason file. A bad value is dropped.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub detail_file: Option<String>,
 }
 
 /// Bad draft entries are dropped one by one, and a non-array value gives an empty list.
@@ -334,6 +348,27 @@ mod tests {
             base.extend(more.clone());
         }
         serde_json::from_value(value).expect("job parses")
+    }
+
+    #[test]
+    fn a_draft_keeps_its_detail_and_drops_a_bad_one() {
+        let draft = |extra: serde_json::Value| -> Draft {
+            let mut value = serde_json::json!({
+                "slug": "issue-7", "feature": "f", "stage": "draft-failed",
+                "created": "2026-12-14", "updated_at": 1.0,
+            });
+            if let (Some(base), Some(more)) = (value.as_object_mut(), extra.as_object()) {
+                base.extend(more.clone());
+            }
+            let board: Board =
+                serde_json::from_value(serde_json::json!({ "drafts": [value] })).expect("board");
+            board.drafts.into_iter().next().expect("the draft stays")
+        };
+        let kept = draft(serde_json::json!({ "detail": "x", "detail_file": "/s/r.md" }));
+        assert_eq!(kept.detail.as_deref(), Some("x"));
+        assert_eq!(kept.detail_file.as_deref(), Some("/s/r.md"));
+        let bad = draft(serde_json::json!({ "detail": 5, "detail_file": 6 }));
+        assert_eq!((bad.detail, bad.detail_file), (None, None));
     }
 
     #[test]

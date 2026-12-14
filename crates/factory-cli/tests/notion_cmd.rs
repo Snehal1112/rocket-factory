@@ -157,7 +157,11 @@ fn a_refused_draft_prints_the_card_and_code() {
     let out = fx
         .run(&["intake", "--once"])
         .expect("a refused draft is not an error");
-    assert_eq!(out, "failed card 5b47500af6ce: draft-refused");
+    assert_eq!(
+        out.lines().last(),
+        Some("failed card 5b47500af6ce: draft-refused"),
+        "{out}"
+    );
     assert_eq!(*runner.drafter_calls.lock().expect("lock"), 1);
     assert_eq!(server.seen().len(), 7, "{:?}", server.seen());
     let calls = tracker.calls.lock().expect("lock");

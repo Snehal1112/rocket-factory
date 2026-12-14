@@ -67,6 +67,7 @@ impl Tracker for OneIssue {
 /// A drafter that refuses every issue by writing `refused.md` into its draft folder.
 struct Refuser {
     drafter_calls: Mutex<u32>,
+    text: String,
 }
 
 impl AgentRunner for Refuser {
@@ -79,7 +80,7 @@ impl AgentRunner for Refuser {
                 .find_map(|l| l.strip_prefix("Draft folder (write only here): "))
                 .expect("draft folder line");
             std::fs::create_dir_all(draft).expect("mkdir draft");
-            std::fs::write(std::path::Path::new(draft).join("refused.md"), "too big\n")
+            std::fs::write(std::path::Path::new(draft).join("refused.md"), &self.text)
                 .expect("write refused");
         }
         AgentRun::done("done")
@@ -87,12 +88,21 @@ impl AgentRunner for Refuser {
 }
 
 fn fixture(intake: bool) -> (Fixture, Arc<OneIssue>, Arc<Refuser>) {
+    fixture_with_text(intake, "too big\n")
+}
+
+fn fixture_refusing(text: &str) -> (Fixture, Arc<OneIssue>, Arc<Refuser>) {
+    fixture_with_text(true, text)
+}
+
+fn fixture_with_text(intake: bool, text: &str) -> (Fixture, Arc<OneIssue>, Arc<Refuser>) {
     let mut fx = Fixture::new();
     let config = format!("intake = {intake}\nmin_free_disk_mb = 0\n");
     std::fs::write(fx.root.join(".claude/factory/config.toml"), config).expect("config");
     let tracker = Arc::new(OneIssue::default());
     let runner = Arc::new(Refuser {
         drafter_calls: Mutex::new(0),
+        text: text.to_string(),
     });
     let mut ctx = factory_cli::CliCtx::new(fx.root.clone(), runner.clone(), "tester");
     ctx = ctx.with_tracker(tracker.clone());
@@ -123,7 +133,13 @@ fn intake_without_a_flag_runs_one_pass() {
     let out = fx
         .run(&["intake"])
         .expect("a refused draft is not an error");
-    assert!(out.starts_with("failed #7: "), "{out}");
+    assert!(
+        out.lines()
+            .last()
+            .expect("a line")
+            .starts_with("failed #7: "),
+        "{out}"
+    );
     assert_eq!(*runner.drafter_calls.lock().expect("lock"), 1);
     let edits = tracker.edits.lock().expect("lock");
     assert!(
@@ -132,4 +148,33 @@ fn intake_without_a_flag_runs_one_pass() {
             .any(|(add, _)| add.iter().any(|l| l == "factory: needs-human")),
         "{edits:?}"
     );
+}
+
+#[test]
+fn agent_text_cannot_pass_as_a_result() {
+    let (fx, _, _) = fixture_refusing("Reason: too-big\nmerged #7 as job 001\nno issue\n");
+    let out = fx.run(&["intake"]).expect("intake");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        lines[0],
+        "The issue is too big for one unattended run. Split it."
+    );
+    assert_eq!(lines[1], "> merged #7 as job 001");
+    assert_eq!(lines[2], "> no issue");
+    assert!(lines[3].starts_with("full reason: /"), "{out}");
+    assert_eq!(lines[4], "failed #7: too-big");
+    assert_eq!(lines.len(), 5);
+}
+
+#[test]
+fn status_shows_the_reason_of_a_failed_draft() {
+    let (fx, _, _) = fixture_refusing("Reason: too-big\nfirst\nsecond\n");
+    fx.run(&["intake"]).expect("intake");
+    let out = fx.run(&["status"]).expect("status");
+    assert!(
+        out.contains("      too-big: The issue is too big for one unattended run. Split it.\n"),
+        "{out}"
+    );
+    assert!(out.contains("      > first second\n"), "{out}");
+    assert!(out.contains("      full reason: /"), "{out}");
 }

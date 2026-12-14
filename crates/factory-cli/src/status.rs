@@ -123,7 +123,32 @@ pub fn render_status(board: &Board, cfg: &Config) -> String {
                 "  {:<28} {:<14} {}\n",
                 draft.slug, draft.stage, draft.feature
             ));
+            out.push_str(&render_draft_reason(draft));
         }
+    }
+    out
+}
+
+/// The longest detail `factory status` shows, in characters.
+const DETAIL_CUT: usize = 200;
+
+/// The lines under a failed draft: the code and its sentence, the detail folded to one quoted
+/// line and cut, and the reason file. A line without its data is left out.
+fn render_draft_reason(draft: &factory_core::Draft) -> String {
+    let mut out = String::new();
+    if let Some(code) = &draft.note {
+        match factory_engine::sentence_of(code) {
+            Some(sentence) => out.push_str(&format!("      {code}: {sentence}\n")),
+            None => out.push_str(&format!("      {code}\n")),
+        }
+    }
+    if let Some(detail) = &draft.detail {
+        let folded = detail.split_whitespace().collect::<Vec<_>>().join(" ");
+        let cut: String = folded.chars().take(DETAIL_CUT).collect();
+        out.push_str(&format!("      > {cut}\n"));
+    }
+    if let Some(file) = &draft.detail_file {
+        out.push_str(&format!("      full reason: {file}\n"));
     }
     out
 }
@@ -161,6 +186,40 @@ fn render_jobs(board: &Board, cfg: &Config) -> String {
 mod tests {
     use super::*;
     use factory_core::{ParkKind, ParkPart};
+
+    fn draft(note: Option<&str>, detail: Option<String>) -> factory_core::Draft {
+        factory_core::Draft {
+            slug: "issue-7".into(),
+            feature: "f".into(),
+            stage: "draft-failed".into(),
+            spec_file: None,
+            created: "2026-12-14".into(),
+            updated_at: 1.0,
+            issue: Some(7),
+            note: note.map(str::to_string),
+            detail,
+            detail_file: None,
+        }
+    }
+
+    #[test]
+    fn a_long_detail_is_cut_in_status() {
+        let mut board = factory_core::Board::default();
+        board
+            .drafts
+            .push(draft(Some("too-big"), Some("x".repeat(300))));
+        let out = render_status(&board, &factory_core::Config::default());
+        assert!(
+            out.contains(&format!("      > {}\n", "x".repeat(200))),
+            "{out}"
+        );
+        assert!(!out.contains(&"x".repeat(201)), "{out}");
+
+        let mut plain = factory_core::Board::default();
+        plain.drafts.push(draft(None, None));
+        let out = render_status(&plain, &factory_core::Config::default());
+        assert_eq!(out.lines().count(), 3, "{out}");
+    }
 
     #[test]
     fn status_shows_cancelled_instead_of_needs_human() {

@@ -173,6 +173,10 @@ h1 { margin: 0; font-size: 22px; font-weight: 600; line-height: 1; letter-spacin
 .card-draft { border-style: dashed; }
 .card-draft .draft-stage { font-weight: 500; }
 .card-draft .chip-warn { margin-left: auto; }
+.draft-detail { margin-top: 0.65rem; padding-top: 0.5rem; border-top: 1px solid var(--border); font-size: 12px; }
+.draft-detail > summary { color: var(--muted-foreground); cursor: pointer; }
+.draft-detail > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 3px; }
+.draft-detail .reason { white-space: pre-wrap; overflow-wrap: anywhere; }
 .card-spec .card-stage { color: var(--muted-foreground); }
 .job-id { padding: 1px 6px; border-radius: 3px; background: var(--muted); font-weight: 600; white-space: nowrap; }
 .job-date { flex: none; margin-left: auto; color: var(--muted-foreground); white-space: nowrap; }

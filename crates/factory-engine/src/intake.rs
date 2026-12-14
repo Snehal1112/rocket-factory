@@ -101,7 +101,7 @@ fn failure(code: &'static str, key: &WorkKey, cause: impl std::fmt::Display) -> 
 
 /// Puts `> ` before every line of `text`. A line break is `\r\n` or one of `\n`, `\r`, U+000B,
 /// U+000C, U+0085, U+2028 and U+2029. Empty text gives one `> ` line.
-pub(crate) fn quote_untrusted(text: &str) -> String {
+pub fn quote_untrusted(text: &str) -> String {
     let is_break = |c: char| {
         matches!(
             c,
