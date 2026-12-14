@@ -19,6 +19,9 @@ pub enum MergeOutcome {
     },
     /// Nothing to merge, the target already contains the other side.
     UpToDate,
+    /// A squash found the base tip already holding the files of the head. No commit was added,
+    /// and the landed refs point to `base_sha`, the tip the squash compared.
+    AlreadyLanded { base_sha: String },
     /// The base branch has commits the head does not hold. Nothing was changed.
     BaseMoved,
     /// The merge conflicts. Nothing was changed on disk or in any ref.
@@ -128,7 +131,7 @@ impl Repo {
     /// The commit has the old base tip as its only parent and the tree of the head. Refuses
     /// when the branch tip is not exactly `head_sha` or when main is not ready (see
     /// `preflight_main`). Returns `BaseMoved` when the base tip is not on the head, and
-    /// `UpToDate` when the base tip already has the files of the head. The two refs of
+    /// `AlreadyLanded` when the base tip already has the files of the head. The two refs of
     /// `record_landed` are written before the base branch moves, so a crash in between
     /// leaves a ref that is not on the base branch and counts for nothing.
     pub fn merge_squash(
@@ -159,7 +162,7 @@ impl Repo {
         }
         if main.tree_id() == head.tree_id() {
             self.record_landed(branch, &head_id, &main_id)?;
-            return Ok(MergeOutcome::UpToDate);
+            return Ok(MergeOutcome::AlreadyLanded { base_sha: main_id });
         }
         let tree = head.tree()?;
         let sig = signature(&self.inner)?;

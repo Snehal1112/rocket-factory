@@ -120,9 +120,24 @@ fn a_dirty_main_parks_as_main_busy() {
 fn main_moved_triggers_a_sync_then_merges() {
     let fx = common::approved_job();
     common::commit_file(&fx.main, "other.md", "o");
+    let before = fx.driver.job(&fx.id).expect("job").head.expect("head");
     let r = merge_stage(&fx.driver, &fx.id).expect("stage");
     assert!(matches!(r, MergeResult::Merged(_)), "got {r:?}");
-    assert_eq!(fx.driver.job(&fx.id).expect("job").syncs, 1);
+    let job = fx.driver.job(&fx.id).expect("job");
+    assert_eq!(job.syncs, 1);
+    // The sync merge commit stays on the job branch and never reaches main.
+    let synced = job.head.expect("head");
+    assert_ne!(synced, before);
+    let repo = git2::Repository::open(&fx.main).expect("open");
+    let tip = repo
+        .find_commit(git2::Oid::from_str(&common::main_tip(&fx.main)).expect("oid"))
+        .expect("tip");
+    assert_eq!(tip.parent_count(), 1);
+    assert!(!fx
+        .driver
+        .repo()
+        .is_ancestor(&synced, &tip.id().to_string())
+        .expect("ancestor"));
 }
 
 #[test]

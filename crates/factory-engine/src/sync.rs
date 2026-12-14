@@ -226,7 +226,7 @@ fn sync_with(
                     None,
                 ))
             }
-            MergeOutcome::UpToDate => None,
+            MergeOutcome::UpToDate | MergeOutcome::AlreadyLanded { .. } => None,
             MergeOutcome::Merged {
                 merge_sha,
                 unsigned,

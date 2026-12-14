@@ -329,11 +329,31 @@ fn merge_squash_adds_nothing_when_the_files_are_there() {
         .merge_squash("factory/001-x", &head, MSG)
         .expect("outcome")
     {
-        MergeOutcome::UpToDate => {}
-        other => panic!("expected UpToDate, got {other:?}"),
+        MergeOutcome::AlreadyLanded { base_sha } => assert_eq!(base_sha, before),
+        other => panic!("expected AlreadyLanded, got {other:?}"),
     }
     assert_eq!(fx.main_sha(), before);
     assert!(repo.landed("factory/001-x", &head).expect("landed"));
+}
+
+#[test]
+fn merge_squash_fails_and_keeps_main_when_the_refs_cannot_be_written() {
+    let fx = Fixture::new();
+    let (_, head) = fx.job_branch("factory/001-x", &[("job.txt", "j\n")]);
+    // A lock file on the landed ref makes the write fail.
+    let lock_dir = fx.path.join(".git/refs/factory/landed");
+    std::fs::create_dir_all(&lock_dir).expect("mkdir");
+    std::fs::write(lock_dir.join("001-x.lock"), "").expect("lock");
+    let before = fx.main_sha();
+    fx.repo()
+        .merge_squash("factory/001-x", &head, MSG)
+        .expect_err("the refs cannot be written");
+    assert_eq!(fx.main_sha(), before);
+    assert!(!fx.path.join("job.txt").exists());
+    assert_eq!(
+        fx.repo().preflight_main().expect("preflight"),
+        Preflight::Ready { main_sha: before }
+    );
 }
 
 #[test]

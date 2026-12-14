@@ -546,11 +546,16 @@ fn try_merge(driver: &Driver, id: &str) -> Result<Step, EngineError> {
                 "merge conflict in {}",
                 paths.join(", ")
             ))),
-            MergeOutcome::UpToDate => {
-                already_there(driver, &job.branch, id, &head, &again.main_sha)
+            // The squash compared the tip it read itself, so the landed commit is the one it names.
+            MergeOutcome::AlreadyLanded { base_sha } => {
+                already_there(driver, &job.branch, id, &head, &base_sha)
             }
+            // Only a sync merge gives this, and the squash never does.
+            MergeOutcome::UpToDate => Ok(Step::plain(format!(
+                "merge refused: the head is already on {main}"
+            ))),
             MergeOutcome::Refused { reason } => Ok(Step::plain(format!("merge refused: {reason}"))),
-            // The next turn of the loop syncs.
+            // Main moved after the check above, a race only. The next turn of the loop syncs.
             MergeOutcome::BaseMoved => continue,
         };
     }
