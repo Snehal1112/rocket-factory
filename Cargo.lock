@@ -318,7 +318,7 @@ dependencies = [
 
 [[package]]
 name = "factory-agent"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "factory-core",
  "factory-procgroup",
@@ -331,7 +331,7 @@ dependencies = [
 
 [[package]]
 name = "factory-checks"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "factory-core",
  "factory-procgroup",
@@ -343,7 +343,7 @@ dependencies = [
 
 [[package]]
 name = "factory-cli"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "clap",
  "factory-agent",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "factory-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -377,7 +377,7 @@ dependencies = [
 
 [[package]]
 name = "factory-engine"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "factory-agent",
  "factory-checks",
@@ -402,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "factory-git"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "git2",
  "tempfile",
@@ -411,7 +411,7 @@ dependencies = [
 
 [[package]]
 name = "factory-procgroup"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "libc",
  "serde",
@@ -422,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "factory-supervisor"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "clap",
  "factory-core",
@@ -441,7 +441,7 @@ dependencies = [
 
 [[package]]
 name = "factory-telemetry"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "fs2",
  "serde_json",
