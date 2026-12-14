@@ -627,6 +627,23 @@ fn an_issue_only_decision_on_a_risky_path_is_not_redrafted() {
 }
 
 #[test]
+fn a_second_issue_only_decision_on_a_risky_path_is_not_redrafted() {
+    let spec = GOOD_SPEC.replace(
+        "Source: README.md:1. Decided by: call\n",
+        "Source: README.md:1. Decided by: call\n\
+         - Keep it. Source: issue \"The thing is broken.\". Decided by: call\n",
+    );
+    assert!(spec.contains("- Keep it."), "{spec}");
+    let it = setup_with(
+        risky_config(),
+        vec![issue(7)],
+        draft_of(spec, RISKY_PLAN),
+        "fine\nVERDICT: APPROVE",
+    );
+    needs_decision_without_job(&it);
+}
+
+#[test]
 fn a_quoted_decision_creates_the_job() {
     let it = setup(draft_of(quoted_spec(), &plan(1, "none")));
     assert!(matches!(pass(&it), IntakeOutcome::Merged { .. }), "merged");

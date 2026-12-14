@@ -330,8 +330,7 @@ fn squash(text: &str) -> String {
 /// Checks every list item under `## Decisions` of an intake spec:
 /// `- <decision>. Source: <ref>[, <ref>]. Decided by: call`. A ref is a file of the exported tree or
 /// `issue "<quote>"`, a quote of the title or the body. Only the first line of an item is read. With
-/// `risky`, the spec must list a decision that cites a file. The error names the first decision that
-/// fails.
+/// `risky`, every decision must cite a file. The error names the first decision that fails.
 pub(crate) fn check_intake_decisions(
     spec: &str,
     sources: &IntakeSources<'_>,
@@ -353,10 +352,17 @@ pub(crate) fn check_intake_decisions(
     })?;
     let issue = [squash(sources.title), squash(sources.body)];
     let mut line_counts = HashMap::new();
-    let mut cites_file = false;
     for (index, item) in items.iter().enumerate() {
         match check_decision(item, &root, &issue, &mut line_counts) {
-            Ok(file) => cites_file |= file,
+            Ok(true) => {}
+            Ok(false) if risky => {
+                return Err(SpecRefusal::RiskyWithoutSource(format!(
+                    "decision {} (\"{}\") cites only the issue, and the plans touch risky paths",
+                    index + 1,
+                    head_of(item)
+                )))
+            }
+            Ok(false) => {}
             Err(why) => {
                 return Err(SpecRefusal::UnsourcedDecision(format!(
                     "decision {} (\"{}\") is not sourced: {why}",
@@ -365,12 +371,6 @@ pub(crate) fn check_intake_decisions(
                 )))
             }
         }
-    }
-    if risky && !cites_file {
-        return Err(SpecRefusal::RiskyWithoutSource(format!(
-            "decision 1 (\"{}\") cites only the issue, and the plans touch risky paths",
-            head_of(&items[0])
-        )));
     }
     Ok(())
 }
@@ -445,13 +445,23 @@ fn check_quote(quote: &str, issue: &[String; 2]) -> Result<(), String> {
             "a quote of the issue is at most {MAX_QUOTE_CHARS} characters"
         ));
     }
-    if issue.iter().any(|text| text.contains(&quote)) {
+    if issue.iter().any(|text| on_word_edges(text, &quote)) {
         Ok(())
     } else {
         Err(format!(
             "`{quote}` is not in the title or the body of the issue"
         ))
     }
+}
+
+/// True when the quote stands in the text and starts and ends at a word edge, so it never cuts a
+/// word in two.
+fn on_word_edges(text: &str, quote: &str) -> bool {
+    text.match_indices(quote).any(|(start, found)| {
+        let before = text[..start].chars().next_back();
+        let after = text[start + found.len()..].chars().next();
+        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+    })
 }
 
 /// True when the reference names a line or range and `check_ref` accepts it against the tree.
@@ -541,8 +551,9 @@ pub(crate) fn review_spec_with(
     }
     let read = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
     let plan_texts: Vec<String> = plans.iter().map(|p| read(p)).collect();
+    let spec_text = read(spec);
     let key = review_key(
-        &read(spec),
+        &spec_text,
         &plan_texts,
         reviewer_file_text(driver),
         intake_tree.is_some(),
@@ -580,7 +591,7 @@ pub(crate) fn review_spec_with(
         return verdict_of(&saved, file);
     }
     let mut agent = driver.spec_reviewer_spec(driver.root(), spec, plans);
-    agent.prompt = reviewer_prompt(&agent.prompt, intake_tree, &read(spec));
+    agent.prompt = reviewer_prompt(&agent.prompt, intake_tree, &spec_text);
     // Claude takes its agents from the file. Without resolved files the checkout's own folder is used.
     if driver.config().agent_cli() != "codex" && !driver.agent_files().is_empty() {
         match reviewer_agents_file(driver) {
@@ -943,6 +954,30 @@ mod tests {
         check_intake_decisions(&both, &sources, true).expect("a file too");
         let file_first = sourced("docs/a.md:2, issue \"timeout of 30 seconds\"");
         check_intake_decisions(&file_first, &sources, true).expect("a file first");
+    }
+
+    #[test]
+    fn every_decision_on_a_risky_plan_needs_a_file() {
+        let dir = tree();
+        let spec = decisions(&[
+            "Use the guide. Source: docs/a.md:2. Decided by: call",
+            "Wait longer. Source: issue \"timeout of 30 seconds\". Decided by: call",
+        ]);
+        let err = check_intake_decisions(&spec, &sources(&dir), true).expect_err("second is bare");
+        assert!(matches!(err, SpecRefusal::RiskyWithoutSource(_)), "{err}");
+        assert!(
+            err.to_string().contains("decision 2 (\"Wait longer."),
+            "{err}"
+        );
+        check_intake_decisions(&spec, &sources(&dir), false).expect("not risky");
+    }
+
+    #[test]
+    fn a_quote_cannot_cut_a_word() {
+        let dir = tree();
+        unsourced(&sourced("issue \"imeout of 30\""), &dir);
+        unsourced(&sourced("issue \"Add a time\""), &dir);
+        check(&sourced("issue \"a timeout\""), &dir).expect("whole words");
     }
 
     #[test]
