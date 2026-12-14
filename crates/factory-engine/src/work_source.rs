@@ -1,7 +1,5 @@
 //! The work an intake pass takes, whatever source it comes from.
 
-use std::path::Path;
-
 use factory_core::{normalize_notion_id, Job};
 
 use crate::{Driver, EngineError};
@@ -31,13 +29,7 @@ pub trait WorkSource {
     fn merged(&self, driver: &Driver, item: &WorkItem, jobs: &[String]) -> Result<(), EngineError>;
 
     /// The pass gave up with reason `code`. `job` is the job that stopped, if one exists.
-    fn failed(
-        &self,
-        item: &WorkItem,
-        code: &str,
-        job: Option<&str>,
-        draft: &Path,
-    ) -> Result<(), EngineError>;
+    fn failed(&self, item: &WorkItem, code: &str, job: Option<&str>) -> Result<(), EngineError>;
 }
 
 /// Names one item of work.

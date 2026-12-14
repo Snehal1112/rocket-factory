@@ -277,12 +277,11 @@ fn a_failed_card_comment_has_no_path_or_agent_text() {
     let client = client(&server);
     let cfg = cfg();
     let source = NotionSource::new(&cfg, &client);
-    let draft = Path::new("/home/x/draft");
     source
-        .failed(&item(), "build-failed", Some("002"), draft)
+        .failed(&item(), "build-failed", Some("002"))
         .expect("failed");
     source
-        .failed(&item(), "draft-refused", None, draft)
+        .failed(&item(), "draft-refused", None)
         .expect("failed");
     let seen = server.seen();
     // The schema is read once and kept.
@@ -291,8 +290,16 @@ fn a_failed_card_comment_has_no_path_or_agent_text() {
         seen[1].body,
         json!({"properties": {"Status": {"status": {"name": "Needs attention"}}}})
     );
-    assert_eq!(comment_of(&seen[2]), "reason: build-failed\njob: 002");
-    assert_eq!(comment_of(&seen[4]), "reason: draft-refused");
+    assert_eq!(
+        comment_of(&seen[2]),
+        "reason: build-failed\nThe job stopped before the merge.\n\
+         Details are on the factory machine: run factory status.\njob: 002"
+    );
+    assert_eq!(
+        comment_of(&seen[4]),
+        "reason: draft-refused\nThe drafter would not build this unattended.\n\
+         Details are on the factory machine: run factory status."
+    );
 }
 
 /// The status name of a `PATCH`, and the comment text or card title of a `POST`.
@@ -547,7 +554,7 @@ fn a_refused_card_starts_no_agent() {
         [
             "PATCH Building",
             "PATCH Needs attention",
-            "POST reason: card-unsupported-content",
+            "POST reason: card-unsupported-content\nThe card holds content that the factory does not read.\nDetails are on the factory machine: run factory status.",
         ]
     );
     assert!(run.script.drafter_specs.lock().expect("specs").is_empty());

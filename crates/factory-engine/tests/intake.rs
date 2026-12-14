@@ -157,15 +157,14 @@ fn the_github_calls_of_a_merge_and_a_failure_do_not_change() {
 [(7, ["factory: running"], ["factory"]), (7, ["factory: done"], ["factory: running"])]
 [(7, "factory picked this up as job 001"), (7, "merged as job 001\nfollow-ups filed as #201")]
 [(7, ["factory: running"], ["factory"]), (7, ["factory: needs-human"], ["factory: running"])]
-["7 factory: needs-human\nreason: draft-refused"]"#;
+["7 factory: needs-human\nreason: draft-refused\nThe drafter would not build this unattended.\nDetails are on the factory machine: run factory status."]"#;
     let merged = setup(one_plan_with_follow_ups);
     pass(&merged);
     let failed = setup(|draft| std::fs::write(draft.join("refused.md"), "no\n").expect("refused"));
     pass(&failed);
-    // The draft folder is in a temporary place, so its line is cut.
     let said: Vec<String> = comments(&failed)
         .iter()
-        .map(|(n, text)| format!("{n} {}", text.split("\ndraft: ").next().unwrap_or_default()))
+        .map(|(n, text)| format!("{n} {text}"))
         .collect();
     let actual = format!(
         "{:?}\n{:?}\n{:?}\n{:?}\n{:?}",
@@ -280,7 +279,7 @@ fn a_refused_draft_labels_the_issue_needs_human() {
     assert!(said[0].1.contains("draft-refused"), "{}", said[0].1);
     let draft = it.driver.layout().intake_dir().join("7").join("draft");
     assert!(
-        said[0].1.contains(&draft.display().to_string()),
+        !said[0].1.contains(&draft.display().to_string()),
         "{}",
         said[0].1
     );
@@ -292,8 +291,54 @@ fn a_failure_comment_never_contains_agent_text() {
         std::fs::write(draft.join("refused.md"), "SECRET-MARKER too big").expect("refused");
     });
     pass(&it);
+    let intake_dir = it.driver.layout().intake_dir().display().to_string();
     for (_, body) in comments(&it) {
         assert!(!body.contains("SECRET-MARKER"), "{body}");
+        assert!(!body.contains(&intake_dir), "{body}");
+    }
+}
+
+#[test]
+fn a_refusal_code_reaches_the_comment() {
+    let it = setup(|draft| {
+        std::fs::write(
+            draft.join("refused.md"),
+            "Reason: needs-decision\nSECRET-MARKER\n",
+        )
+        .expect("refused");
+    });
+    assert_eq!(
+        pass(&it),
+        IntakeOutcome::Failed {
+            item: WorkKey::Issue(7),
+            reason: "needs-decision".to_string()
+        }
+    );
+    assert_eq!(
+        comments(&it),
+        vec![(
+            7,
+            "factory: needs-human\nreason: needs-decision\n\
+             The issue leaves a choice open that a person must make.\n\
+             Details are on the factory machine: run factory status."
+                .to_string()
+        )]
+    );
+}
+
+#[test]
+fn a_refusal_without_text_still_settles() {
+    for bytes in [&b"\xff\xfe"[..], &b""[..]] {
+        let it = setup(move |draft| {
+            std::fs::write(draft.join("refused.md"), bytes).expect("refused");
+        });
+        assert_eq!(
+            pass(&it),
+            IntakeOutcome::Failed {
+                item: WorkKey::Issue(7),
+                reason: "draft-refused".to_string()
+            }
+        );
     }
 }
 
@@ -665,7 +710,7 @@ fn a_job_that_ends_needs_human_labels_the_issue_with_its_job_id() {
     assert!(last.contains("reason: build-failed"), "{last}");
     assert!(last.contains("job: 001"), "{last}");
     let draft = it.driver.layout().intake_dir().join("7").join("draft");
-    assert!(last.contains(&draft.display().to_string()), "{last}");
+    assert!(!last.contains(&draft.display().to_string()), "{last}");
     assert!(!last.contains("REVIEWER-TEXT"), "{last}");
     assert_eq!(it.tracker.state.lock().expect("lock").closes.len(), 0);
 }
@@ -1053,13 +1098,7 @@ impl WorkSource for FakeSource {
         self.record(format!("merged {}", jobs.join(", ")))
     }
 
-    fn failed(
-        &self,
-        _item: &WorkItem,
-        code: &str,
-        job: Option<&str>,
-        _draft: &Path,
-    ) -> Result<(), EngineError> {
+    fn failed(&self, _item: &WorkItem, code: &str, job: Option<&str>) -> Result<(), EngineError> {
         self.record(format!("failed {code} {}", job.unwrap_or("-")))
     }
 }

@@ -7,6 +7,7 @@ use std::time::Duration;
 use factory_agent::{AgentSpec, StopReason};
 use factory_core::{agents_file, check_kb_path, is_agent_file_name, Config, Job, Stage};
 
+use crate::intake_refusal::{parse_refusal, sentence_of, DETAILS_LINE};
 use crate::tracker::{is_github_time, IssueInfo, LabelEvent};
 use crate::{
     create_job_with_spec_accepting, run_series, Driver, EngineError, RunEnd, SpecMode, Tracker,
@@ -364,14 +365,8 @@ impl WorkSource for GithubSource<'_> {
     }
 
     /// Swaps `factory: running` for `factory: needs-human` and posts the fixed comment: the reason
-    /// code, the job when one exists and the draft folder. Agent text never goes into it.
-    fn failed(
-        &self,
-        item: &WorkItem,
-        code: &str,
-        job: Option<&str>,
-        draft: &Path,
-    ) -> Result<(), EngineError> {
+    /// code, its sentence and the job when one exists. Agent text and local paths never go into it.
+    fn failed(&self, item: &WorkItem, code: &str, job: Option<&str>) -> Result<(), EngineError> {
         let number = number_of(item)?;
         self.relabel(
             number,
@@ -380,10 +375,14 @@ impl WorkSource for GithubSource<'_> {
             "cannot label the issue needs-human",
         )?;
         let mut text = format!("{STATE_NEEDS_HUMAN}\nreason: {code}\n");
-        if let Some(job) = job {
-            text.push_str(&format!("job: {job}\n"));
+        if let Some(sentence) = sentence_of(code) {
+            text.push_str(sentence);
+            text.push('\n');
         }
-        text.push_str(&format!("draft: {}", draft.display()));
+        text.push_str(DETAILS_LINE);
+        if let Some(job) = job {
+            text.push_str(&format!("\njob: {job}"));
+        }
         self.comment(number, &text)
     }
 }
@@ -432,18 +431,13 @@ pub fn run_intake(
     ) {
         tracing::warn!(event = "intake.card", item = %key.label(), msg = %e);
     }
-    let draft = driver
-        .layout()
-        .intake_dir()
-        .join(key.dir_name())
-        .join("draft");
     let drafted = match item.refusal {
         Some(code) => Err(failure(code, key, "the source refused the item")),
         None => draft_jobs(driver, &item),
     };
     let jobs = match drafted {
         Ok(jobs) => jobs,
-        Err(f) => return settle_failure(driver, source, &item, &f, &draft),
+        Err(f) => return settle_failure(driver, source, &item, &f),
     };
     source.picked_up(&item, &jobs)?;
     let cause = match run_series(driver, &jobs[0]) {
@@ -459,7 +453,7 @@ pub fn run_intake(
     };
     let mut f = failure("build-failed", key, cause);
     f.job = Some(first_unmerged(driver, &jobs));
-    settle_failure(driver, source, &item, &f, &draft)
+    settle_failure(driver, source, &item, &f)
 }
 
 /// The fixed line of the merged comment about the follow-ups: issue numbers and fixed words only.
@@ -503,7 +497,6 @@ fn settle_failure(
     source: &dyn WorkSource,
     item: &WorkItem,
     f: &Failure,
-    draft: &Path,
 ) -> Result<IntakeOutcome, EngineError> {
     // With a job, its card shows the failure. Without one, the draft card does.
     if f.job.is_none() {
@@ -513,7 +506,7 @@ fn settle_failure(
             tracing::warn!(event = "intake.card", item = %item.key.label(), msg = %e);
         }
     }
-    source.failed(item, f.code, f.job.as_deref(), draft)?;
+    source.failed(item, f.code, f.job.as_deref())?;
     Ok(IntakeOutcome::Failed {
         item: item.key.clone(),
         reason: f.code.to_string(),
@@ -649,12 +642,13 @@ fn draft_jobs(driver: &Driver, item: &WorkItem) -> Result<Vec<String>, Failure> 
                 ))
             }
         }
-        if draft.join("refused.md").is_file() {
-            return Err(failure(
-                "draft-refused",
-                key,
-                "the drafter wrote refused.md",
-            ));
+        let refused = draft.join("refused.md");
+        if refused.is_file() {
+            // An empty or non-UTF-8 file still settles, as `draft-refused`.
+            let bytes = std::fs::read(&refused).unwrap_or_default();
+            let refusal = parse_refusal(&String::from_utf8_lossy(&bytes), &tree);
+            let cause = format!("the drafter wrote refused.md: {}", refusal.text);
+            return Err(failure(refusal.code, key, cause));
         }
         if !draft.join("spec.md").is_file() || !has_plan(&draft) {
             return Err(invalid(&empty_draft_cause(&run.result_text)));

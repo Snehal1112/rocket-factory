@@ -329,6 +329,17 @@ fn check_decision(
     Ok(())
 }
 
+/// True when the reference names a line or range and `check_ref` accepts it against the tree.
+pub(crate) fn cites_line(reference: &str, tree: &Path) -> bool {
+    let has_line = reference
+        .rsplit_once(':')
+        .is_some_and(|(_, tail)| tail.starts_with(|c: char| c.is_ascii_digit()));
+    let Ok(root) = tree.canonicalize() else {
+        return false;
+    };
+    has_line && check_ref(reference, &root, &mut HashMap::new()).is_ok()
+}
+
 /// Checks one `path`, `path:line` or `path:first-last` reference.
 fn check_ref(
     reference: &str,
