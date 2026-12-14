@@ -123,37 +123,6 @@ pub(crate) fn commit_merge(
 }
 
 impl Repo {
-    /// Merges the reviewed head of `branch` into main with a no-ff merge commit.
-    ///
-    /// Refuses when the branch tip is not exactly `head_sha`, when main is not
-    /// ready (see `preflight_main`) or when the head is already on main. Call
-    /// `base_state` first and merge only on `Current`.
-    pub fn merge_no_ff(&self, branch: &str, head_sha: &str, message: &str) -> Result<MergeOutcome> {
-        let tip = self.tip(branch)?;
-        let head = self.commit_of(head_sha)?;
-        let head_id = head.id().to_string();
-        if tip != head_id {
-            return Ok(MergeOutcome::Refused {
-                reason: format!(
-                    "branch {branch} is at {} but the reviewed head is {}",
-                    short(&tip),
-                    short(&head_id)
-                ),
-            });
-        }
-        if let Preflight::Busy { reason, .. } = self.preflight_main()? {
-            return Ok(MergeOutcome::Refused { reason });
-        }
-        let main = self.branch_commit(&self.base)?;
-        if self.is_ancestor(&head_id, &main.id().to_string())? {
-            return Ok(MergeOutcome::Refused {
-                reason: format!("the head is already on {}", self.base),
-            });
-        }
-        let branch_ref = format!("refs/heads/{}", self.base);
-        commit_merge(&self.inner, &branch_ref, &main, &head, message)
-    }
-
     /// Lands the reviewed head of `branch` on the base branch as one commit with the same files.
     ///
     /// The commit has the old base tip as its only parent and the tree of the head. Refuses

@@ -78,7 +78,9 @@ fn a_risky_diff_waits_for_approve_and_then_merges_the_reviewed_sha() -> TestResu
     let approved = sc.run(&["approve", "1"])?;
     assert!(approved.starts_with("merged"), "{approved}");
     assert_eq!(sc.stage("001")?, "merged");
-    assert_eq!(sc.second_parent_of_last_merge()?, reviewed);
+    let branch = sc.job("001")?.branch;
+    let name = branch.strip_prefix("factory/").ok_or("not a job branch")?;
+    assert_eq!(sc.reviewed_head_of(name)?, reviewed);
     Ok(())
 }
 
@@ -106,7 +108,9 @@ fn a_risky_changes_verdict_runs_a_fix_round_then_waits_for_approve() -> TestResu
     let approved = sc.run(&["approve", "1"])?;
     assert!(approved.starts_with("merged"), "{approved}");
     assert_eq!(sc.stage("001")?, "merged");
-    assert_eq!(sc.second_parent_of_last_merge()?, reviewed);
+    let branch = sc.job("001")?.branch;
+    let name = branch.strip_prefix("factory/").ok_or("not a job branch")?;
+    assert_eq!(sc.reviewed_head_of(name)?, reviewed);
     Ok(())
 }
 

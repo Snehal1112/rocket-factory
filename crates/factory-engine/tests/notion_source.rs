@@ -579,8 +579,8 @@ fn a_card_commit_has_no_fixes_line() {
     walk.push_ref("refs/heads/main").expect("main");
     let merge = walk
         .map(|id| repo.find_commit(id.expect("id")).expect("commit"))
-        .find(|commit| commit.parent_count() == 2)
-        .expect("a merge commit");
+        .find(|commit| commit.message().is_some_and(|m| m.contains("Factory-Job:")))
+        .expect("a job commit");
     let message = merge.message().expect("message");
     assert!(message.contains("Factory-Job: 001"), "{message}");
     assert!(!message.contains("Fixes:"), "{message}");

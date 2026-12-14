@@ -471,7 +471,7 @@ A plain approve of a job that stopped on failed checks is refused, and the text 
 
 A plain approve of a job whose last review asked for changes is refused. `--waive` is the way to merge it anyway. It writes a ledger line, an `operator.approve` event and an entry in `waivers.json` in the job folder, and after the merge it files one ticket for each waived blocker, whether or not `tickets_on_merge` is set. A ticket that cannot be filed never changes the merge result; `factory tickets <id>` retries it. The dashboard asks for the reason in a dialog when you press Approve on such a job.
 
-The job must be in `needs-human` or `approve`. The merge is the same as an automatic one: it merges the reviewed change with a merge commit into your base branch. It never pushes.
+The job must be in `needs-human` or `approve`. The merge is the same as an automatic one: it lands the reviewed change as one commit on your base branch. It never pushes.
 
 Refusals, each exiting with code 1:
 

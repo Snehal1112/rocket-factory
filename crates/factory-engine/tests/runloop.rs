@@ -258,7 +258,7 @@ fn a_series_lands_one_merge_per_plan_with_its_commit_subject() {
         run_series(&fx.driver, &job.id).expect("series"),
         RunEnd::Merged
     );
-    // Main's first-parent line holds one merge commit per plan, newest first.
+    // Main's first-parent line holds one job commit per plan, newest first.
     let repo = git2::Repository::open(&fx.main).expect("open");
     let mut commit = repo
         .revparse_single("main")
@@ -267,7 +267,7 @@ fn a_series_lands_one_merge_per_plan_with_its_commit_subject() {
         .expect("commit");
     let mut merges = Vec::new();
     loop {
-        if commit.parent_count() == 2 {
+        if commit.message().is_some_and(|m| m.contains("Factory-Job:")) {
             merges.push(commit.message().expect("msg").to_string());
         }
         let Ok(parent) = commit.parent(0) else {

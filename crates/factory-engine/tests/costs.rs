@@ -50,6 +50,19 @@ fn add_finished_job_with(
 }
 
 #[test]
+fn a_squashed_job_keeps_its_diff_counts() {
+    let fx = common::approved_job_with_cleanup();
+    let merged = factory_engine::merge_stage(&fx.driver, &fx.id).expect("merge");
+    assert!(
+        matches!(merged, factory_engine::MergeResult::Merged(_)),
+        "{merged:?}"
+    );
+    let jobs = gather_costs(&fx.driver).expect("gather");
+    let j = jobs.iter().find(|j| j.id == "001").expect("job 001");
+    assert_eq!(j.files, Some(1));
+}
+
+#[test]
 fn gather_costs_builds_one_record_per_job_with_group_tasks_and_usage() {
     let fx = common::SeriesFixture::new("x");
     let plan = format!("# P\n### Task 1: a\n### Task 2: b\n{}", "x".repeat(13_000));

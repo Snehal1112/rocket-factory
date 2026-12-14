@@ -282,7 +282,9 @@ impl Scenario {
         walk.push_ref("refs/heads/main")?;
         let mut merges = 0;
         for oid in walk {
-            if repo.find_commit(oid?)?.parent_count() > 1 {
+            let commit = repo.find_commit(oid?)?;
+            let message = commit.message().unwrap_or("");
+            if message.lines().any(|l| l.starts_with("Factory-Job:")) {
                 merges += 1;
             }
         }
@@ -296,9 +298,11 @@ impl Scenario {
         Ok(subject)
     }
 
-    pub fn second_parent_of_last_merge(&self) -> Result<String, Box<dyn std::error::Error>> {
+    /// The reviewed head the driver kept under `refs/factory/jobs/<name>`.
+    pub fn reviewed_head_of(&self, name: &str) -> Result<String, Box<dyn std::error::Error>> {
         let repo = Repository::open(&self.root)?;
-        let commit = repo.revparse_single("main")?.peel_to_commit()?;
-        Ok(commit.parent_id(1)?.to_string())
+        let found = repo.find_reference(&format!("refs/factory/jobs/{name}"))?;
+        let id = found.peel_to_commit()?.id();
+        Ok(id.to_string())
     }
 }
