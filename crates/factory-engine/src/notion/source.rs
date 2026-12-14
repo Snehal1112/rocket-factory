@@ -9,7 +9,9 @@ use super::{
     NotionError, OptionKind, Page, Schema,
 };
 use crate::tickets::fit_body;
-use crate::{follow_ups, Driver, EngineError, WorkItem, WorkKey, WorkSource};
+use crate::{
+    follow_ups, Driver, EngineError, Picked, Skip, SkipReason, WorkItem, WorkKey, WorkSource,
+};
 
 /// The cards of one Notion database. A pick changes nothing.
 pub struct NotionSource<'a> {
@@ -222,7 +224,7 @@ fn card_of(key: &WorkKey) -> Result<&str, EngineError> {
 }
 
 impl WorkSource for NotionSource<'_> {
-    fn pick(&self) -> Result<Option<WorkItem>, EngineError> {
+    fn pick(&self) -> Result<Picked, EngineError> {
         let schema = self.read_schema()?;
         let problems = setup_problems(&schema, self.cfg);
         if !problems.is_empty() {
@@ -231,21 +233,46 @@ impl WorkSource for NotionSource<'_> {
                 problems.join("; ")
             )));
         }
+        let mut skipped = Vec::new();
         for card in self.ready_cards(schema)? {
-            let skip = |msg: &str| {
-                let item = WorkKey::Card(card.id.clone()).label();
-                tracing::warn!(event = "intake.skip", item = %item, actor = %card.last_edited_by, msg);
+            let key = WorkKey::card(&card.id)
+                .ok_or_else(|| EngineError::Msg("intake: a card has a bad id".to_string()))?;
+            let mut skip = |why: SkipReason, msg: &str| {
+                tracing::warn!(event = "intake.skip", item = %key.label(), actor = %card.last_edited_by, msg);
+                skipped.push(Skip {
+                    key: key.clone(),
+                    why,
+                });
             };
             if !is_trusted(&card.last_edited_by, self.cfg) {
-                skip("the card was not last edited by a trusted user");
+                skip(
+                    SkipReason::CardEditor,
+                    "the card was not last edited by a trusted user",
+                );
                 continue;
             }
             match self.read_card(&card)? {
-                Some(item) => return Ok(Some(item)),
-                None => skip("the card changed while it was read"),
+                Some(item) => {
+                    return Ok(Picked {
+                        item: Some(item),
+                        skipped,
+                    })
+                }
+                None => skip(
+                    SkipReason::CardChanged,
+                    "the card changed while it was read",
+                ),
             }
         }
-        Ok(None)
+        Ok(Picked {
+            item: None,
+            skipped,
+        })
+    }
+
+    /// A card gets no comment for a skip.
+    fn tell_skipped(&self, _skip: &Skip) -> Result<(), EngineError> {
+        Ok(())
     }
 
     fn is_claimed(&self, key: &WorkKey) -> Result<bool, EngineError> {

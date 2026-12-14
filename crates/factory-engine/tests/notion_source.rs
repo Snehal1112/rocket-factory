@@ -16,7 +16,7 @@ use factory_core::config::Config;
 use factory_engine::notion::NotionClient;
 use factory_engine::{
     minor_tickets_step, run_intake, tickets_step, waiver_tickets_step, Driver, EngineError,
-    IntakeOutcome, NotionSource, WorkItem, WorkKey, WorkSource,
+    IntakeOutcome, NotionSource, Picked, Skip, SkipReason, WorkItem, WorkKey, WorkSource,
 };
 use serde_json::{json, Value};
 
@@ -61,11 +61,17 @@ fn synced_block() -> Value {
 
 /// One pick against a server with these replies.
 fn pick(replies: Vec<Reply>) -> (Option<WorkItem>, Vec<Seen>) {
+    let (picked, seen) = pick_with_skips(replies);
+    (picked.item, seen)
+}
+
+/// Like `pick`, and keeps the skips.
+fn pick_with_skips(replies: Vec<Reply>) -> (Picked, Vec<Seen>) {
     let server = FakeNotion::start(replies);
     let client = client(&server);
     let cfg = cfg();
-    let item = NotionSource::new(&cfg, &client).pick().expect("pick");
-    (item, server.seen())
+    let picked = NotionSource::new(&cfg, &client).pick().expect("pick");
+    (picked, server.seen())
 }
 
 fn item() -> WorkItem {
@@ -121,8 +127,15 @@ fn a_trusted_ready_card_is_picked_with_its_text() {
 #[test]
 fn an_untrusted_last_editor_is_skipped() {
     let card = page_json(PAGE, "Add a button", "Ready", "rocket", STRANGER);
-    let (item, seen) = pick(vec![Reply::json(200, schema_json()), list(vec![card])]);
-    assert_eq!(item, None);
+    let (picked, seen) = pick_with_skips(vec![Reply::json(200, schema_json()), list(vec![card])]);
+    assert_eq!(picked.item, None);
+    assert_eq!(
+        picked.skipped,
+        vec![Skip {
+            key: WorkKey::card(PAGE).expect("id"),
+            why: SkipReason::CardEditor
+        }]
+    );
     assert_eq!(seen.len(), 2, "no blocks were read");
 }
 
@@ -167,7 +180,7 @@ fn a_card_edited_during_the_read_is_skipped() {
 #[test]
 fn a_changed_card_does_not_block_the_next_one() {
     let changed = page_json(PAGE, "Add two buttons", "Ready", "rocket", EDITOR);
-    let (item, _) = pick(vec![
+    let (picked, _) = pick_with_skips(vec![
         Reply::json(200, schema_json()),
         list(vec![ready(PAGE), ready(OTHER)]),
         Reply::json(200, blocks_json("First.")),
@@ -175,7 +188,14 @@ fn a_changed_card_does_not_block_the_next_one() {
         Reply::json(200, blocks_json("Second.")),
         Reply::json(200, ready(OTHER)),
     ]);
-    let item = item.expect("the second card");
+    assert_eq!(
+        picked.skipped,
+        vec![Skip {
+            key: WorkKey::card(PAGE).expect("id"),
+            why: SkipReason::CardChanged
+        }]
+    );
+    let item = picked.item.expect("the second card");
     assert_eq!(item.key, WorkKey::card(OTHER).expect("id"));
     assert_eq!(item.body, "Second.");
 }

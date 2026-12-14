@@ -130,7 +130,7 @@ The text read at the claim is the text that gets built. Comments hold fixed word
 
 After a merge, each item under `## Follow-ups` in the spec becomes a new card with the same app, status `Backlog`, no priority and a link to the original. A trusted person must set it to `Ready` before the factory takes it. The merged comment says `no follow-ups`, `2 follow-ups added as new cards` or `follow-ups not fully added, see the spec of job 001`.
 
-Skipped cards are in the log: `factory --project <name> log --event intake.skip`.
+A skipped card is named in the output of `factory intake`, before the last line (`no card`), and in `factory status` under `intake skipped:`. The two lines are `skipped card <id>: not last edited by a trusted user.` and `skipped card <id>: it changed while it was read. The next pass tries again.` A card is never commented on for a skip. The causes are also in the log: `factory --project <name> log --event intake.skip`.
 
 ## What the token can reach
 

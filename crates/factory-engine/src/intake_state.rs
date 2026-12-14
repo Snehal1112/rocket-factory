@@ -45,7 +45,12 @@ pub(crate) fn write_claim(layout: &Layout, key: &WorkKey, jobs: &[String]) -> st
 
 /// Deletes the claim file of `key`. A missing file is fine.
 pub(crate) fn drop_claim(layout: &Layout, key: &WorkKey) -> std::io::Result<()> {
-    match std::fs::remove_file(claim_path(layout, key)) {
+    remove_if_present(&claim_path(layout, key))
+}
+
+/// Deletes a file. A missing one is fine.
+fn remove_if_present(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }
@@ -85,6 +90,66 @@ pub(crate) fn read_claims(layout: &Layout) -> Vec<Claim> {
             }
         })
         .collect()
+}
+
+/// The list of lines the last pass skipped, in the intake folder.
+const SKIPPED_FILE: &str = "skipped.json";
+/// The time of the label event an edited issue was told about, in the item folder.
+const TOLD_FILE: &str = "edit-told.json";
+
+/// What `edit-told.json` holds.
+#[derive(Serialize, Deserialize)]
+struct ToldFile {
+    label_at: String,
+}
+
+/// Replaces the list of skipped lines. An empty list creates no file, and replaces one that exists.
+pub(crate) fn write_skipped(layout: &Layout, lines: &[String]) -> std::io::Result<()> {
+    let path = layout.intake_dir().join(SKIPPED_FILE);
+    if lines.is_empty() && !path.exists() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(layout.intake_dir())?;
+    write_atomic(&path, &serde_json::to_vec_pretty(lines)?)
+        .map_err(|e| std::io::Error::other(e.to_string()))
+}
+
+/// The lines the last pass skipped. Empty when the file is missing or broken.
+pub fn read_skipped(layout: &Layout) -> Vec<String> {
+    std::fs::read(layout.intake_dir().join(SKIPPED_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn told_path(layout: &Layout, key: &WorkKey) -> PathBuf {
+    layout.intake_item_dir(&key.dir_name()).join(TOLD_FILE)
+}
+
+/// The label event time the item was last told about, or `None` when it never was.
+pub(crate) fn told_at(layout: &Layout, key: &WorkKey) -> Option<String> {
+    let bytes = std::fs::read(told_path(layout, key)).ok()?;
+    serde_json::from_slice::<ToldFile>(&bytes)
+        .ok()
+        .map(|f| f.label_at)
+}
+
+/// Records that the item is told about the label event at `label_at`.
+pub(crate) fn set_told(layout: &Layout, key: &WorkKey, label_at: &str) -> std::io::Result<()> {
+    let path = told_path(layout, key);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let file = ToldFile {
+        label_at: label_at.to_string(),
+    };
+    write_atomic(&path, &serde_json::to_vec_pretty(&file)?)
+        .map_err(|e| std::io::Error::other(e.to_string()))
+}
+
+/// Deletes the told file of `key`. A missing file is fine.
+pub(crate) fn clear_told(layout: &Layout, key: &WorkKey) -> std::io::Result<()> {
+    remove_if_present(&told_path(layout, key))
 }
 
 /// How many reason files of one item are kept.
@@ -199,6 +264,38 @@ mod tests {
         }
         assert!(read_claims(&layout).is_empty());
         assert!(broken.exists() && moved.exists());
+    }
+
+    #[test]
+    fn skipped_lines_round_trip_and_are_replaced() {
+        let dir = tempfile::tempdir().expect("dir");
+        let layout = layout(dir.path());
+        assert!(read_skipped(&layout).is_empty());
+        write_skipped(&layout, &[]).expect("empty");
+        assert!(!layout.intake_dir().join(SKIPPED_FILE).exists());
+        let lines = vec!["skipped #7: x".to_string()];
+        write_skipped(&layout, &lines).expect("write");
+        assert_eq!(read_skipped(&layout), lines);
+        write_skipped(&layout, &[]).expect("replace");
+        assert!(read_skipped(&layout).is_empty());
+        std::fs::write(layout.intake_dir().join(SKIPPED_FILE), "{").expect("break");
+        assert!(read_skipped(&layout).is_empty());
+    }
+
+    #[test]
+    fn a_told_file_round_trips_and_clears() {
+        let dir = tempfile::tempdir().expect("dir");
+        let layout = layout(dir.path());
+        let key = WorkKey::Issue(7);
+        assert_eq!(told_at(&layout, &key), None);
+        set_told(&layout, &key, "2026-12-01T00:00:00Z").expect("set");
+        assert_eq!(
+            told_at(&layout, &key).as_deref(),
+            Some("2026-12-01T00:00:00Z")
+        );
+        clear_told(&layout, &key).expect("clear");
+        assert_eq!(told_at(&layout, &key), None);
+        clear_told(&layout, &key).expect("a second clear");
     }
 
     #[test]

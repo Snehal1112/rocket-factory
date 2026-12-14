@@ -129,6 +129,22 @@ pub fn render_status(board: &Board, cfg: &Config) -> String {
     out
 }
 
+/// The block of items the last intake pass skipped. Empty when intake is off or nothing was
+/// skipped. Each line is shown without its leading `skipped `.
+pub(crate) fn render_intake_skipped(lines: &[String], cfg: &Config) -> String {
+    if !cfg.intake || lines.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("intake skipped:\n");
+    for line in lines {
+        out.push_str(&format!(
+            "  {}\n",
+            line.strip_prefix("skipped ").unwrap_or(line)
+        ));
+    }
+    out
+}
+
 /// The longest detail `factory status` shows, in characters.
 const DETAIL_CUT: usize = 200;
 

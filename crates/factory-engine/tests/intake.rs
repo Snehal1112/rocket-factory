@@ -11,8 +11,8 @@ use factory_agent::{AgentRun, StopReason};
 use factory_core::{AgentFile, Config, Stage};
 use factory_engine::{
     create_job, run_intake, run_series, Driver, EngineError, GithubSource, IntakeOutcome,
-    IntakeReport, IssueInfo, WorkItem, WorkKey, WorkSource, STATE_DONE, STATE_NEEDS_HUMAN,
-    STATE_RUNNING,
+    IntakeReport, IssueInfo, LabelEvent, Picked, Skip, SkipReason, WorkItem, WorkKey, WorkSource,
+    STATE_DONE, STATE_NEEDS_HUMAN, STATE_RUNNING,
 };
 
 struct Intake {
@@ -1453,6 +1453,125 @@ fn a_source_error_after_the_claim_keeps_the_file() {
     assert_eq!(value, serde_json::json!({"item": "7", "jobs": ["001"]}));
 }
 
+/// Sets who added the intake label to issue 7, and when.
+fn label_event(it: &Intake, actor: &str, at: &str) {
+    it.tracker.state.lock().expect("lock").actors.insert(
+        (7, "factory".to_string()),
+        LabelEvent {
+            actor: actor.to_string(),
+            at: at.to_string(),
+        },
+    );
+}
+
+/// Issue 7 was labelled by `alice` at `label_at` and edited a year later.
+fn setup_edited(label_at: &str) -> Intake {
+    let it = setup(one_plan);
+    relabel_and_edit(&it, label_at, "2027-01-01T00:00:00Z");
+    it
+}
+
+fn relabel_and_edit(it: &Intake, label_at: &str, edited_at: &str) {
+    label_event(it, "alice", label_at);
+    it.tracker.clone().with_edited_at(7, edited_at);
+}
+
+fn skipped_json(it: &Intake) -> std::path::PathBuf {
+    it.driver.layout().intake_dir().join("skipped.json")
+}
+
+#[test]
+fn an_edited_issue_is_told_once_per_label() {
+    let it = setup_edited("2026-12-01T00:00:00Z");
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    assert_eq!(
+        comments(&it),
+        vec![(
+            7,
+            "factory: skipped\nThis issue was edited after the intake label was set. \
+             A trusted user must remove the label and add it again."
+                .to_string()
+        )]
+    );
+    assert!(edits(&it).is_empty());
+    // A new label event that is followed by another edit is told again.
+    relabel_and_edit(&it, "2026-12-02T00:00:00Z", "2026-12-03T00:00:00Z");
+    pass(&it);
+    assert_eq!(comments(&it).len(), 2);
+}
+
+#[test]
+fn an_untrusted_label_posts_nothing() {
+    let it = setup(one_plan);
+    label_event(&it, "mallory", "2026-12-01T00:00:00Z");
+    let report = report(&it);
+    assert_eq!(report.outcome, IntakeOutcome::NoIssue);
+    assert_eq!(
+        report.skipped,
+        vec![Skip {
+            key: WorkKey::Issue(7),
+            why: SkipReason::Untrusted
+        }]
+    );
+    assert!(comments(&it).is_empty());
+    assert!(edits(&it).is_empty());
+}
+
+#[test]
+fn a_failed_skip_comment_is_tried_again() {
+    let it = setup_edited("2026-12-01T00:00:00Z");
+    it.tracker.fail_on("comment");
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    assert!(comments(&it).is_empty());
+    it.tracker.clear_failures();
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    assert_eq!(comments(&it).len(), 1);
+}
+
+#[test]
+fn an_unwritable_told_file_posts_nothing() {
+    let it = setup_edited("2026-12-01T00:00:00Z");
+    let dir = it.driver.layout().intake_dir();
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(dir.join("7"), "not a folder").expect("plain file");
+    assert_eq!(pass(&it), IntakeOutcome::NoIssue);
+    assert!(comments(&it).is_empty());
+}
+
+#[test]
+fn a_dry_run_writes_and_posts_nothing() {
+    let it = setup_edited("2026-12-01T00:00:00Z");
+    let report = run_intake(
+        &it.driver,
+        &GithubSource::new(it.driver.config(), &it.tracker),
+        true,
+    )
+    .expect("dry run");
+    assert_eq!(report.outcome, IntakeOutcome::NoIssue);
+    assert_eq!(report.skipped.len(), 1);
+    assert!(comments(&it).is_empty());
+    assert!(!skipped_json(&it).exists());
+    assert!(!it.driver.layout().intake_item_dir("7").exists());
+}
+
+#[test]
+fn skipped_json_is_replaced_by_the_next_pass() {
+    let it = setup_edited("2026-12-01T00:00:00Z");
+    pass(&it);
+    assert_eq!(
+        factory_engine::read_skipped(it.driver.layout()),
+        vec![
+            "skipped #7: edited after the label was set. Remove the label and add it again."
+                .to_string()
+        ]
+    );
+    it.tracker.state.lock().expect("lock").issues.clear();
+    pass(&it);
+    assert!(factory_engine::read_skipped(it.driver.layout()).is_empty());
+    assert!(skipped_json(&it).exists());
+}
+
 /// A source with one scripted item that records what the pass asks of it.
 struct FakeSource {
     item: Option<WorkItem>,
@@ -1478,8 +1597,15 @@ impl FakeSource {
 }
 
 impl WorkSource for FakeSource {
-    fn pick(&self) -> Result<Option<WorkItem>, EngineError> {
-        Ok(self.item.clone())
+    fn pick(&self) -> Result<Picked, EngineError> {
+        Ok(Picked {
+            item: self.item.clone(),
+            skipped: Vec::new(),
+        })
+    }
+
+    fn tell_skipped(&self, _skip: &Skip) -> Result<(), EngineError> {
+        Ok(())
     }
 
     fn is_claimed(&self, _key: &WorkKey) -> Result<bool, EngineError> {

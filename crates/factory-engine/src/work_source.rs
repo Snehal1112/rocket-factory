@@ -16,8 +16,12 @@ pub struct WorkItem {
 
 /// Where the intake pass takes its work from and reports back to.
 pub trait WorkSource {
-    /// The next eligible item. It changes nothing.
-    fn pick(&self) -> Result<Option<WorkItem>, EngineError>;
+    /// The next eligible item and the items ranked before it that were skipped. It changes nothing.
+    fn pick(&self) -> Result<Picked, EngineError>;
+
+    /// Posts the fixed comment about a skipped item, when its reason has one. The pass calls it at
+    /// most once per label event.
+    fn tell_skipped(&self, skip: &Skip) -> Result<(), EngineError>;
 
     /// Takes the item, so no later pass picks it again.
     fn claim(&self, item: &WorkItem) -> Result<(), EngineError>;
@@ -34,6 +38,59 @@ pub trait WorkSource {
 
     /// The pass gave up with reason `code`. `job` is the job that stopped, if one exists.
     fn failed(&self, item: &WorkItem, code: &str, job: Option<&str>) -> Result<(), EngineError>;
+}
+
+/// Why a pick passed over an item.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SkipReason {
+    /// The body or title changed at or after the label event at this time.
+    Edited { label_at: String },
+    /// The label is not from a trusted user, or there is no label event.
+    Untrusted,
+    /// A lookup failed, or a time has another form.
+    Unread,
+    /// The card was not last edited by a trusted user.
+    CardEditor,
+    /// The card changed while it was read.
+    CardChanged,
+}
+
+/// An item a pick passed over, and why.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Skip {
+    pub key: WorkKey,
+    pub why: SkipReason,
+}
+
+impl Skip {
+    /// The one fixed line that names the item, the reason and the remedy.
+    pub fn line(&self) -> String {
+        let label = self.key.label();
+        match &self.why {
+            SkipReason::Edited { .. } => format!(
+                "skipped {label}: edited after the label was set. Remove the label and add it again."
+            ),
+            SkipReason::Untrusted => format!(
+                "skipped {label}: the label is not from a trusted user. A user in intake_trusted must add it."
+            ),
+            SkipReason::Unread => {
+                format!("skipped {label}: GitHub could not be read. The next pass tries again.")
+            }
+            SkipReason::CardEditor => {
+                format!("skipped {label}: not last edited by a trusted user.")
+            }
+            SkipReason::CardChanged => format!(
+                "skipped {label}: it changed while it was read. The next pass tries again."
+            ),
+        }
+    }
+}
+
+/// The result of a pick: the item to build, if any, and what was skipped on the way.
+#[derive(Debug, PartialEq)]
+pub struct Picked {
+    pub item: Option<WorkItem>,
+    pub skipped: Vec<Skip>,
 }
 
 /// Names one item of work.
@@ -141,6 +198,42 @@ mod tests {
         assert_eq!(card.dir_name(), "card-d9824bdc84454327be8b5b47500af6ce");
         assert_eq!(card.label(), "card 5b47500af6ce");
         assert_eq!(WorkKey::card("../x"), None);
+    }
+
+    #[test]
+    fn every_skip_has_its_line() {
+        let issue = WorkKey::Issue(75);
+        let card = WorkKey::card("d9824bdc84454327be8b5b47500af6ce").expect("id");
+        let line = |key: &WorkKey, why| {
+            Skip {
+                key: key.clone(),
+                why,
+            }
+            .line()
+        };
+        let edited = SkipReason::Edited {
+            label_at: "2026-12-01T00:00:00Z".to_string(),
+        };
+        assert_eq!(
+            line(&issue, edited),
+            "skipped #75: edited after the label was set. Remove the label and add it again."
+        );
+        assert_eq!(
+            line(&issue, SkipReason::Untrusted),
+            "skipped #75: the label is not from a trusted user. A user in intake_trusted must add it."
+        );
+        assert_eq!(
+            line(&issue, SkipReason::Unread),
+            "skipped #75: GitHub could not be read. The next pass tries again."
+        );
+        assert_eq!(
+            line(&card, SkipReason::CardEditor),
+            "skipped card 5b47500af6ce: not last edited by a trusted user."
+        );
+        assert_eq!(
+            line(&card, SkipReason::CardChanged),
+            "skipped card 5b47500af6ce: it changed while it was read. The next pass tries again."
+        );
     }
 
     #[test]

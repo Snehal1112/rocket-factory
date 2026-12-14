@@ -10,8 +10,8 @@ use factory_core::{agents_file, check_kb_path, is_agent_file_name, Config, Job, 
 use crate::intake_refusal::{parse_refusal, sentence_of, DETAILS_LINE};
 use crate::tracker::{is_github_time, IssueInfo, LabelEvent};
 use crate::{
-    create_job_with_spec_accepting, run_series, Driver, EngineError, RunEnd, SpecMode, Tracker,
-    WorkItem, WorkKey, WorkSource,
+    create_job_with_spec_accepting, run_series, Driver, EngineError, Picked, RunEnd, Skip,
+    SkipReason, SpecMode, Tracker, WorkItem, WorkKey, WorkSource,
 };
 
 /// Set while an issue is being drafted and built.
@@ -62,6 +62,8 @@ pub struct Detail {
 #[derive(Debug, PartialEq)]
 pub struct IntakeReport {
     pub outcome: IntakeOutcome,
+    /// The items the pick passed over, in rank order.
+    pub skipped: Vec<Skip>,
     /// Set when the pass failed.
     pub detail: Option<Detail>,
 }
@@ -70,6 +72,7 @@ impl IntakeReport {
     fn of(outcome: IntakeOutcome) -> Self {
         Self {
             outcome,
+            skipped: Vec::new(),
             detail: None,
         }
     }
@@ -223,14 +226,15 @@ pub(crate) fn draft_spec(
 /// first one that is eligible wins: `labelled_by` names a trusted actor and `edited_at` shows no
 /// body edit or title rename at or after that label event. A failed lookup, no event, an untrusted
 /// actor, a time in an unexpected form and an empty `trusted` list all make an issue ineligible.
-/// Labels and logins compare without regard to case.
+/// Labels and logins compare without regard to case. Returns the issue and the skips of the
+/// issues ranked before it.
 pub fn pick_next(
     issues: &[IssueInfo],
     cfg: &Config,
     labelled_by: &dyn Fn(u32) -> Result<Option<LabelEvent>, String>,
     edited_at: &dyn Fn(u32) -> Result<Option<String>, String>,
     trusted: &[String],
-) -> Option<IssueInfo> {
+) -> (Option<IssueInfo>, Vec<Skip>) {
     let has =
         |issue: &IssueInfo, label: &str| issue.labels.iter().any(|l| l.eq_ignore_ascii_case(label));
     let mut candidates: Vec<&IssueInfo> = issues
@@ -255,42 +259,61 @@ pub fn pick_next(
             i.number,
         )
     });
-    candidates
-        .into_iter()
-        .find(|i| eligible(i, labelled_by, edited_at, trusted))
-        .cloned()
+    let mut skipped = Vec::new();
+    for issue in candidates {
+        match eligible(issue, labelled_by, edited_at, trusted) {
+            Ok(()) => return (Some(issue.clone()), skipped),
+            Err(why) => skipped.push(Skip {
+                key: WorkKey::Issue(issue.number),
+                why,
+            }),
+        }
+    }
+    (None, skipped)
 }
 
 /// Whether a trusted user added the intake label and nobody edited the body or title since. The
-/// edit lookup runs only after the trust check. Every refusal is logged.
+/// edit lookup runs only after the trust check. Every refusal is logged and names its reason.
 fn eligible(
     issue: &IssueInfo,
     labelled_by: &dyn Fn(u32) -> Result<Option<LabelEvent>, String>,
     edited_at: &dyn Fn(u32) -> Result<Option<String>, String>,
     trusted: &[String],
-) -> bool {
-    let skip = |msg: &str, actor: &str| {
+) -> Result<(), SkipReason> {
+    let skip = |why: SkipReason, msg: &str, actor: &str| {
         let item = WorkKey::Issue(issue.number).label();
         tracing::warn!(event = "intake.skip", item = %item, actor, msg);
-        false
+        Err(why)
     };
     match labelled_by(issue.number) {
-        Err(e) => skip(&format!("the label lookup failed: {e}"), "none"),
-        Ok(None) => skip("no label event found", "none"),
+        Err(e) => skip(
+            SkipReason::Unread,
+            &format!("the label lookup failed: {e}"),
+            "none",
+        ),
+        Ok(None) => skip(SkipReason::Untrusted, "no label event found", "none"),
         Ok(Some(event)) if !trusted.iter().any(|t| t.eq_ignore_ascii_case(&event.actor)) => skip(
+            SkipReason::Untrusted,
             "the intake label was not set by a trusted user",
             &event.actor,
         ),
-        Ok(Some(event)) if !is_github_time(&event.at) => {
-            skip("the label event time has an unexpected form", &event.actor)
-        }
+        Ok(Some(event)) if !is_github_time(&event.at) => skip(
+            SkipReason::Unread,
+            "the label event time has an unexpected form",
+            &event.actor,
+        ),
         Ok(Some(event)) => match edited_at(issue.number) {
-            Err(e) => skip(&format!("the edit lookup failed: {e}"), &event.actor),
+            Err(e) => skip(
+                SkipReason::Unread,
+                &format!("the edit lookup failed: {e}"),
+                &event.actor,
+            ),
             Ok(Some(t)) if t.as_str() >= event.at.as_str() => skip(
+                SkipReason::Edited { label_at: event.at },
                 "the issue changed after the intake label was set",
                 &event.actor,
             ),
-            Ok(_) => true,
+            Ok(_) => Ok(()),
         },
     }
 }
@@ -310,7 +333,10 @@ fn issue_item(issue: IssueInfo) -> WorkItem {
 
 /// The next eligible issue. The trusted users are `intake_trusted`, or the `gh` user when that is empty.
 /// Nothing is labelled here, so a failed call leaves every label alone.
-fn pick_issue(cfg: &Config, tracker: &dyn Tracker) -> Result<Option<IssueInfo>, EngineError> {
+fn pick_issue(
+    cfg: &Config,
+    tracker: &dyn Tracker,
+) -> Result<(Option<IssueInfo>, Vec<Skip>), EngineError> {
     let trusted = if cfg.intake_trusted.is_empty() {
         vec![tracker
             .current_user()
@@ -325,6 +351,9 @@ fn pick_issue(cfg: &Config, tracker: &dyn Tracker) -> Result<Option<IssueInfo>, 
     let edited_at = |n: u32| tracker.edited_at(n);
     Ok(pick_next(&issues, cfg, &labelled_by, &edited_at, &trusted))
 }
+
+/// The fixed comment on an issue that was edited after the intake label was set.
+const EDITED_COMMENT: &str = "factory: skipped\nThis issue was edited after the intake label was set. A trusted user must remove the label and add it again.";
 
 /// The GitHub issues of a project as a source of work.
 pub struct GithubSource<'a> {
@@ -362,8 +391,20 @@ impl<'a> GithubSource<'a> {
 }
 
 impl WorkSource for GithubSource<'_> {
-    fn pick(&self) -> Result<Option<WorkItem>, EngineError> {
-        Ok(pick_issue(self.cfg, self.tracker)?.map(issue_item))
+    fn pick(&self) -> Result<Picked, EngineError> {
+        let (issue, skipped) = pick_issue(self.cfg, self.tracker)?;
+        Ok(Picked {
+            item: issue.map(issue_item),
+            skipped,
+        })
+    }
+
+    /// Comments on an issue that was edited after its label. Every other reason posts nothing.
+    fn tell_skipped(&self, skip: &Skip) -> Result<(), EngineError> {
+        match (&skip.why, skip.key.issue_number()) {
+            (SkipReason::Edited { .. }, Some(number)) => self.comment(number, EDITED_COMMENT),
+            _ => Ok(()),
+        }
     }
 
     fn is_claimed(&self, key: &WorkKey) -> Result<bool, EngineError> {
@@ -474,20 +515,70 @@ pub fn run_intake(
     if !dry_run {
         settle_orphans(driver, source);
     }
-    let Some(item) = source.pick()? else {
-        return Ok(IntakeReport::of(IntakeOutcome::NoIssue));
-    };
-    let key = &item.key;
-    if dry_run {
-        let kind = match key {
-            WorkKey::Issue(_) => "issue",
-            WorkKey::Card(_) => "card",
-        };
-        return Ok(IntakeReport::of(IntakeOutcome::DryRun {
-            item: key.clone(),
-            reason: format!("the first eligible {kind} by priority, then age"),
-        }));
+    let Picked { item, skipped } = source.pick()?;
+    if !dry_run {
+        record_skips(driver, source, &skipped);
     }
+    let mut report = match item {
+        None => IntakeReport::of(IntakeOutcome::NoIssue),
+        Some(item) if dry_run => {
+            let kind = match item.key {
+                WorkKey::Issue(_) => "issue",
+                WorkKey::Card(_) => "card",
+            };
+            IntakeReport::of(IntakeOutcome::DryRun {
+                item: item.key,
+                reason: format!("the first eligible {kind} by priority, then age"),
+            })
+        }
+        Some(item) => run_item(driver, source, item)?,
+    };
+    report.skipped = skipped;
+    Ok(report)
+}
+
+/// Writes the list of skipped lines, then tells each edited issue once per label event. Every
+/// failure is logged and never ends the pass.
+fn record_skips(driver: &Driver, source: &dyn WorkSource, skipped: &[Skip]) {
+    let lines: Vec<String> = skipped.iter().map(Skip::line).collect();
+    if let Err(e) = crate::intake_state::write_skipped(driver.layout(), &lines) {
+        tracing::warn!(event = "intake.skip", msg = %e);
+    }
+    for skip in skipped {
+        tell_edited(driver, source, skip);
+    }
+}
+
+/// Tells the source about an edited issue, unless it was told about this label event already. The
+/// told file comes first, so a file that cannot be written posts nothing. A failed comment clears
+/// it, so the next pass tries again.
+fn tell_edited(driver: &Driver, source: &dyn WorkSource, skip: &Skip) {
+    let SkipReason::Edited { label_at } = &skip.why else {
+        return;
+    };
+    let layout = driver.layout();
+    if crate::intake_state::told_at(layout, &skip.key).as_deref() == Some(label_at) {
+        return;
+    }
+    if let Err(e) = crate::intake_state::set_told(layout, &skip.key, label_at) {
+        tracing::warn!(event = "intake.skip", item = %skip.key.label(), msg = %e);
+        return;
+    }
+    if let Err(e) = source.tell_skipped(skip) {
+        tracing::warn!(event = "intake.skip", item = %skip.key.label(), msg = %e);
+        if let Err(e) = crate::intake_state::clear_told(layout, &skip.key) {
+            tracing::warn!(event = "intake.skip", item = %skip.key.label(), msg = %e);
+        }
+    }
+}
+
+/// Claims `item`, drafts, builds and settles it.
+fn run_item(
+    driver: &Driver,
+    source: &dyn WorkSource,
+    item: WorkItem,
+) -> Result<IntakeReport, EngineError> {
+    let key = &item.key;
     // The claim file comes first, so a crash after the claim leaves a trace the next pass settles.
     crate::intake_state::write_claim(driver.layout(), key, &[]).map_err(|e| {
         EngineError::Msg(format!(
@@ -681,6 +772,7 @@ fn settle_failure(
             item: key.clone(),
             reason: f.code.to_string(),
         },
+        skipped: Vec::new(),
         detail: Some(detail),
     })
 }
@@ -985,6 +1077,7 @@ mod tests {
             &never_edited,
             &trusted(),
         )
+        .0
         .map(|i| i.number)
     }
 
@@ -1024,7 +1117,7 @@ mod tests {
             issue(4, &["factory"], "2026-11-02"),
         ];
         let by = |n: u32| Ok(Some(event(if n == 3 { "mallory" } else { "alice" })));
-        let got = pick_next(&issues, &Config::default(), &by, &never_edited, &trusted());
+        let (got, _) = pick_next(&issues, &Config::default(), &by, &never_edited, &trusted());
         assert_eq!(got.map(|i| i.number), Some(4));
     }
 
@@ -1032,16 +1125,16 @@ mod tests {
     fn pick_next_skips_a_null_actor() {
         let issues = vec![issue(3, &["factory"], "2026-11-01")];
         let none = |_: u32| Ok(None);
-        assert_eq!(
-            pick_next(
-                &issues,
-                &Config::default(),
-                &none,
-                &never_edited,
-                &trusted()
-            ),
-            None
+        let (got, skipped) = pick_next(
+            &issues,
+            &Config::default(),
+            &none,
+            &never_edited,
+            &trusted(),
         );
+        assert_eq!(got, None);
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].why, SkipReason::Untrusted);
     }
 
     #[test]
@@ -1057,42 +1150,79 @@ mod tests {
                 Ok(Some(event("alice")))
             }
         };
-        let got = pick_next(&issues, &Config::default(), &by, &never_edited, &trusted());
+        let (got, _) = pick_next(&issues, &Config::default(), &by, &never_edited, &trusted());
         assert_eq!(got.map(|i| i.number), Some(4));
         let fails = |_: u32| Err("boom".to_string());
-        assert_eq!(
-            pick_next(
-                &issues,
-                &Config::default(),
-                &fails,
-                &never_edited,
-                &trusted()
-            ),
-            None
+        let (got, skipped) = pick_next(
+            &issues,
+            &Config::default(),
+            &fails,
+            &never_edited,
+            &trusted(),
         );
+        assert_eq!(got, None);
+        assert_eq!(skipped.len(), 2);
+        assert!(skipped.iter().all(|s| s.why == SkipReason::Unread));
     }
 
     #[test]
     fn pick_next_returns_none_for_an_empty_trusted_list() {
         let issues = vec![issue(3, &["factory"], "2026-11-01")];
-        assert_eq!(
-            pick_next(&issues, &Config::default(), &alice, &never_edited, &[]),
-            None
-        );
+        let (got, skipped) = pick_next(&issues, &Config::default(), &alice, &never_edited, &[]);
+        assert_eq!(got, None);
+        assert_eq!(skipped[0].why, SkipReason::Untrusted);
     }
 
     /// Picks the one issue #3 with `edited_at` answering `edited`.
     fn pick_edited(edited: Result<Option<String>, String>) -> Option<u32> {
         let issues = vec![issue(3, &["factory"], "2026-11-01")];
         let edit = move |_: u32| edited.clone();
-        pick_next(&issues, &Config::default(), &alice, &edit, &trusted()).map(|i| i.number)
+        pick_next(&issues, &Config::default(), &alice, &edit, &trusted())
+            .0
+            .map(|i| i.number)
+    }
+
+    #[test]
+    fn pick_next_names_what_it_skipped() {
+        let issues = vec![
+            issue(3, &["factory"], "2026-11-01"),
+            issue(4, &["factory"], "2026-11-02"),
+            issue(5, &["factory"], "2026-11-03"),
+            issue(6, &["factory"], "2026-11-04"),
+            issue(7, &["factory"], "2026-11-05"),
+        ];
+        let by = |n: u32| match n {
+            4 => Ok(Some(event("mallory"))),
+            5 => Err("boom".to_string()),
+            _ => Ok(Some(event("alice"))),
+        };
+        let edit = |n: u32| Ok((n == 3).then(|| "2026-11-05T10:00:01Z".to_string()));
+        let (got, skipped) = pick_next(&issues, &Config::default(), &by, &edit, &trusted());
+        assert_eq!(got.map(|i| i.number), Some(6));
+        let want = [
+            (
+                3,
+                SkipReason::Edited {
+                    label_at: LABELLED_AT.to_string(),
+                },
+            ),
+            (4, SkipReason::Untrusted),
+            (5, SkipReason::Unread),
+        ];
+        let got: Vec<(Option<u32>, SkipReason)> = skipped
+            .into_iter()
+            .map(|s| (s.key.issue_number(), s.why))
+            .collect();
+        let want: Vec<(Option<u32>, SkipReason)> =
+            want.into_iter().map(|(n, w)| (Some(n), w)).collect();
+        assert_eq!(got, want);
     }
 
     #[test]
     fn pick_next_picks_an_issue_whose_label_bumped_updated_at() {
         let mut i = issue(3, &["factory"], "2026-11-01");
         i.updated_at = "2026-11-05T10:00:01Z".to_string();
-        let got = pick_next(&[i], &Config::default(), &alice, &never_edited, &trusted());
+        let (got, _) = pick_next(&[i], &Config::default(), &alice, &never_edited, &trusted());
         assert_eq!(got.map(|i| i.number), Some(3));
     }
 
@@ -1138,7 +1268,7 @@ mod tests {
                 at: "2026-11-05T10:00:00.5Z".to_string(),
             }))
         };
-        let got = pick_next(&issues, &Config::default(), &by, &never_edited, &trusted());
+        let (got, _) = pick_next(&issues, &Config::default(), &by, &never_edited, &trusted());
         assert_eq!(got, None);
     }
 
@@ -1147,7 +1277,7 @@ mod tests {
         let issues = vec![issue(3, &["factory"], "2026-11-01")];
         let by = |_: u32| Ok(Some(event("mallory")));
         let edit = |_: u32| -> Result<Option<String>, String> { panic!("edited_at was asked") };
-        let got = pick_next(&issues, &Config::default(), &by, &edit, &trusted());
+        let (got, _) = pick_next(&issues, &Config::default(), &by, &edit, &trusted());
         assert_eq!(got, None);
     }
 
@@ -1175,7 +1305,7 @@ mod tests {
         assert_eq!(pick(&running), None);
         let by = |_: u32| Ok(Some(event("Alice")));
         let plain = vec![issue(3, &["factory"], "2026-11-01")];
-        let got = pick_next(&plain, &Config::default(), &by, &never_edited, &trusted());
+        let (got, _) = pick_next(&plain, &Config::default(), &by, &never_edited, &trusted());
         assert_eq!(got.map(|i| i.number), Some(3));
     }
 
@@ -1191,7 +1321,7 @@ mod tests {
             calls.set(calls.get() + 1);
             Ok(Some(event("alice")))
         };
-        let got = pick_next(&issues, &Config::default(), &by, &never_edited, &trusted());
+        let (got, _) = pick_next(&issues, &Config::default(), &by, &never_edited, &trusted());
         assert_eq!(got.map(|i| i.number), Some(3));
         assert_eq!(calls.get(), 1);
     }

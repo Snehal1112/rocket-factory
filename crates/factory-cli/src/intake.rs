@@ -37,10 +37,15 @@ pub fn run_intake_command(ctx: &CliCtx, dry_run: bool) -> Result<String, CliErro
     Ok(render_report(&report, cfg))
 }
 
-/// The sentence of a failed pass, its quoted detail and the reason file, then the result line.
-/// The detail is agent text, so every line of it is quoted and none can pass as a result.
+/// The skip lines, then the sentence of a failed pass, its quoted detail and the reason file, then
+/// the result line. The detail is agent text, so every line of it is quoted and none can pass as a
+/// result.
 fn render_report(report: &IntakeReport, cfg: &Config) -> String {
     let mut out = String::new();
+    for skip in &report.skipped {
+        out.push_str(&skip.line());
+        out.push('\n');
+    }
     if let IntakeOutcome::Failed { reason, .. } = &report.outcome {
         if let Some(sentence) = sentence_of(reason) {
             out.push_str(sentence);

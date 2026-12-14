@@ -88,6 +88,7 @@ pub use intake::{
     INTAKE_LEASE, STATE_DONE, STATE_NEEDS_HUMAN, STATE_RUNNING,
 };
 pub use intake_refusal::sentence_of;
+pub use intake_state::read_skipped;
 pub use kb::{kb_prompt, kb_spec, parse_kb_reply, KbOutcome, KB_AGENT};
 pub use lease::{acquire_lease, lease_is_live, release_lease, Lease, LeaseError};
 pub use lock::{lock_board, BoardLock};
@@ -144,7 +145,7 @@ pub use waivers::{
     read_waivers, record_waiver, supersede_waivers, waived_blockers, waiver_tickets_step, Waiver,
     WAIVERS_FILE,
 };
-pub use work_source::{WorkItem, WorkKey, WorkSource};
+pub use work_source::{Picked, Skip, SkipReason, WorkItem, WorkKey, WorkSource};
 
 /// The start of the `NeedsConsent` text. factoryd matches it to answer a conflict.
 pub const NEEDS_CONSENT: &str = "needs consent:";
