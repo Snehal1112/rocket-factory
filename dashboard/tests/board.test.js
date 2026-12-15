@@ -1325,6 +1325,13 @@ test("the summary of a merged job leaves out zero parts", () => {
   assert.equal(board.gateSummary(makeJob({ stage: "merged", gates: gatesOf(states) })), "14 passed · 1 note · 3 skipped");
 });
 
+test("a merged job with a waived risk gate counts a note, not a failure", () => {
+  const states = { builder: "pass", checks: "pass", review: "pass", risk: "waived", merge: "pass", approve: "pass" };
+  const summary = board.gateSummary(makeJob({ stage: "merged", gates: gatesOf(states) }));
+  assert.equal(summary, "5 passed · 1 note");
+  assert.doesNotMatch(summary, /failed/);
+});
+
 test("the summary of a cancelled job", () => {
   const job = makeJob({ stage: "needs-human", cancelled: true, gates: gatesOf({ checks: "fail" }, "checks") });
   assert.equal(board.gateSummary(job), "cancelled");

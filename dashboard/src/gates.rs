@@ -74,6 +74,8 @@ pub struct RawLine {
     pub round: u32,
     #[serde(default)]
     pub detail: String,
+    #[serde(default)]
+    pub by: Option<String>,
 }
 
 /// `<sdd>/<dir>/gates.jsonl`, or `None` when `dir` could point outside the sdd folder.
@@ -166,7 +168,17 @@ pub fn latest(lines: &[RawLine], job: &Job) -> GatesView {
                 Some(l) if is_stale(key, &l.result, job) => {
                     ("interrupted".to_string(), l.detail.clone(), l.round)
                 }
-                Some(l) => (l.result.clone(), l.detail.clone(), l.round),
+                Some(l) => match covering_approve(lines, l) {
+                    Some(approve) => (
+                        "waived".to_string(),
+                        match approve.detail.as_str() {
+                            "" => "risky".to_string(),
+                            text => format!("risky, {text}"),
+                        },
+                        l.round,
+                    ),
+                    None => (l.result.clone(), l.detail.clone(), l.round),
+                },
                 None => ("not-reached".to_string(), String::new(), 0),
             };
             GateView {
@@ -181,9 +193,39 @@ pub fn latest(lines: &[RawLine], job: &Job) -> GatesView {
         .collect();
     let stopped_at = lines
         .iter()
-        .rfind(|l| l.round == round && l.result == "fail")
-        .map(|l| l.gate.clone());
+        .enumerate()
+        .rfind(|(i, l)| {
+            l.round == round
+                && l.result == "fail"
+                && !(l.gate == "risk" && approval_after(lines, *i).is_some())
+        })
+        .map(|(_, l)| l.gate.clone());
     GatesView { list, stopped_at }
+}
+
+/// The first `approve` line after `lines[at]`, in the same round, with result `pass`, `waived` or `note`, that a person wrote.
+/// A person wrote it when `by` is `user`, or when `by` is missing and the detail starts with `approved by the user`.
+/// `by: auto` and every other line without `by` (for example `retried`) never count.
+fn approval_after(lines: &[RawLine], at: usize) -> Option<&RawLine> {
+    let round = lines.get(at)?.round;
+    lines.iter().skip(at + 1).find(|l| {
+        l.gate == "approve"
+            && l.round == round
+            && matches!(l.result.as_str(), "pass" | "waived" | "note")
+            && match l.by.as_deref() {
+                Some(by) => by == "user",
+                None => l.detail.starts_with("approved by the user"),
+            }
+    })
+}
+
+/// The approval that covers `line` when it is a `risk` fail of `lines`, else `None`.
+fn covering_approve<'a>(lines: &'a [RawLine], line: &RawLine) -> Option<&'a RawLine> {
+    if line.gate != "risk" || line.result != "fail" {
+        return None;
+    }
+    let at = lines.iter().rposition(|l| std::ptr::eq(l, line))?;
+    approval_after(lines, at)
 }
 
 #[cfg(test)]
@@ -216,7 +258,30 @@ mod tests {
             result: result.to_string(),
             round,
             detail: String::new(),
+            by: None,
         }
+    }
+
+    fn with_detail(mut line: RawLine, detail: &str) -> RawLine {
+        line.detail = detail.to_string();
+        line
+    }
+
+    fn with_by(mut line: RawLine, by: &str) -> RawLine {
+        line.by = Some(by.to_string());
+        line
+    }
+
+    fn user_approve(result: &str, round: u32, detail: &str) -> RawLine {
+        with_by(with_detail(raw("approve", result, round), detail), "user")
+    }
+
+    fn risk_of(lines: &[RawLine], stage: &str) -> GateView {
+        latest(lines, &job_at(stage, 2))
+            .list
+            .into_iter()
+            .find(|g| g.gate == "risk")
+            .expect("row")
     }
 
     fn state_of(view: &GatesView, gate: &str) -> String {
@@ -310,6 +375,151 @@ mod tests {
         assert_eq!(view.stopped_at.as_deref(), Some("checks"));
         let none = latest(&[raw("checks", "fail", 1)], &job_at("build", 2));
         assert_eq!(none.stopped_at, None);
+    }
+
+    #[test]
+    fn a_risk_fail_before_an_approve_pass_shows_waived() {
+        let lines = vec![
+            raw("risk", "fail", 2),
+            raw("approve", "waiting", 2),
+            user_approve("pass", 2, "approved by the user"),
+        ];
+        let view = latest(&lines, &job_at("merged", 2));
+        let risk = view.list.iter().find(|g| g.gate == "risk").expect("row");
+        assert_eq!(risk.state, "waived");
+        assert_eq!(risk.detail, "risky, approved by the user");
+        assert_eq!(risk.round, 2);
+    }
+
+    #[test]
+    fn a_risk_fail_before_an_approve_waived_shows_waived() {
+        let lines = vec![
+            raw("risk", "fail", 2),
+            user_approve("waived", 2, "approved by the user"),
+        ];
+        assert_eq!(risk_of(&lines, "merged").state, "waived");
+    }
+
+    #[test]
+    fn a_risk_fail_before_an_approve_note_shows_waived() {
+        let lines = vec![
+            raw("risk", "fail", 2),
+            user_approve("note", 2, "approved without a review"),
+        ];
+        let risk = risk_of(&lines, "merged");
+        assert_eq!(risk.state, "waived");
+        assert_eq!(risk.detail, "risky, approved without a review");
+    }
+
+    #[test]
+    fn an_auto_approve_does_not_waive_risk() {
+        let lines = vec![
+            raw("risk", "fail", 2),
+            with_by(with_detail(raw("approve", "pass", 2), "auto-merge"), "auto"),
+        ];
+        assert_eq!(risk_of(&lines, "merged").state, "fail");
+    }
+
+    #[test]
+    fn a_retried_approve_without_by_does_not_waive_risk() {
+        let lines = vec![
+            raw("risk", "fail", 2),
+            with_detail(raw("approve", "pass", 2), "retried"),
+        ];
+        assert_eq!(risk_of(&lines, "merged").state, "fail");
+    }
+
+    #[test]
+    fn an_old_approve_without_by_but_by_the_user_text_waives_risk() {
+        let lines = vec![
+            raw("risk", "fail", 2),
+            with_detail(raw("approve", "pass", 2), "approved by the user"),
+        ];
+        assert_eq!(risk_of(&lines, "merged").state, "waived");
+    }
+
+    #[test]
+    fn a_waived_risk_gate_keeps_the_approve_text_in_its_detail() {
+        let lines = vec![
+            raw("risk", "fail", 2),
+            user_approve("pass", 2, "approved by the user, checks failed: x"),
+        ];
+        assert_eq!(
+            risk_of(&lines, "merged").detail,
+            "risky, approved by the user, checks failed: x"
+        );
+    }
+
+    #[test]
+    fn an_empty_approve_detail_gives_a_plain_risky_detail() {
+        let lines = vec![raw("risk", "fail", 2), user_approve("pass", 2, "")];
+        assert_eq!(risk_of(&lines, "merged").detail, "risky");
+    }
+
+    #[test]
+    fn a_risk_fail_with_only_approve_waiting_stays_fail() {
+        let lines = vec![raw("risk", "fail", 2), raw("approve", "waiting", 2)];
+        assert_eq!(risk_of(&lines, "needs-human").state, "fail");
+    }
+
+    #[test]
+    fn an_approve_from_another_round_does_not_waive_risk() {
+        let lines = vec![
+            raw("risk", "fail", 2),
+            user_approve("pass", 1, "approved by the user"),
+        ];
+        assert_eq!(risk_of(&lines, "merged").state, "fail");
+    }
+
+    #[test]
+    fn an_approve_before_the_risk_fail_does_not_waive_it() {
+        let lines = vec![
+            user_approve("pass", 2, "approved by the user"),
+            raw("risk", "fail", 2),
+        ];
+        assert_eq!(risk_of(&lines, "merged").state, "fail");
+    }
+
+    #[test]
+    fn a_second_risk_fail_after_an_approval_stays_fail() {
+        let lines = vec![
+            raw("risk", "fail", 2),
+            user_approve("pass", 2, "approved by the user"),
+            raw("risk", "fail", 2),
+            raw("approve", "waiting", 2),
+        ];
+        assert_eq!(risk_of(&lines, "needs-human").state, "fail");
+    }
+
+    #[test]
+    fn a_failed_checks_gate_stays_fail_after_an_approve() {
+        let lines = vec![
+            raw("checks", "fail", 2),
+            user_approve("pass", 2, "approved by the user"),
+        ];
+        let view = latest(&lines, &job_at("merged", 2));
+        assert_eq!(state_of(&view, "checks"), "fail");
+    }
+
+    #[test]
+    fn stopped_at_skips_a_covered_risk_fail() {
+        let lines = vec![
+            raw("risk", "fail", 2),
+            user_approve("pass", 2, "approved by the user"),
+        ];
+        let view = latest(&lines, &job_at("merged", 2));
+        assert_eq!(view.stopped_at, None);
+    }
+
+    #[test]
+    fn stopped_at_keeps_another_fail_next_to_a_covered_risk_fail() {
+        let lines = vec![
+            raw("risk", "fail", 2),
+            raw("checks", "fail", 2),
+            user_approve("pass", 2, "approved by the user"),
+        ];
+        let view = latest(&lines, &job_at("needs-human", 2));
+        assert_eq!(view.stopped_at.as_deref(), Some("checks"));
     }
 
     #[test]
