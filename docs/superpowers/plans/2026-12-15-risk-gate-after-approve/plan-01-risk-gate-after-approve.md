@@ -39,7 +39,7 @@
 
 **Interfaces:**
 - Consumes: `RawLine`, `latest(lines: &[RawLine], job: &Job) -> GatesView`, the test helpers `raw(gate, result, round)`, `job_at(stage, round)` and `state_of(view, gate)` in the same file.
-- Produces: `fn approval_after(lines: &[RawLine], at: usize) -> Option<&RawLine>`, the first `approve` line after `lines[at]` with the same round and result `pass` or `waived`. `latest` returns `risk` with state `waived` and detail `risky, <approve detail>` (`risky` when that detail is empty) when the current `risk` line is a `fail` with such an approve. `stopped_at` skips a covered `risk` fail.
+- Produces: `fn approval_after(lines: &[RawLine], at: usize) -> Option<&RawLine>`, the first `approve` line after `lines[at]` with the same round and result `pass`, `waived` or `note`. `latest` returns `risk` with state `waived` and detail `risky, <approve detail>` (`risky` when that detail is empty) when the current `risk` line is a `fail` with such an approve. `stopped_at` skips a covered `risk` fail.
 
 - [ ] **Step 1: Read the code.** Read `dashboard/src/gates.rs` (`latest`, `is_stale`, the test helpers) and the Gate record section of `docs/reference/software-factory.md`.
 
@@ -66,6 +66,7 @@ The others, each with `job_at("merged", 2)` unless noted and `state_of` on `risk
 | Test | Lines (gate result round) | Expected |
 |---|---|---|
 | `a_risk_fail_before_an_approve_waived_shows_waived` | risk fail 2, approve waived 2 | `waived` |
+| `a_risk_fail_before_an_approve_note_shows_waived` | risk fail 2, approve note 2 detail `approved without a review` | `waived`, detail `risky, approved without a review` |
 | `a_waived_risk_gate_keeps_the_approve_text_in_its_detail` | risk fail 2, approve pass 2 detail `retried` | detail `risky, retried` |
 | `an_empty_approve_detail_gives_a_plain_risky_detail` | risk fail 2, approve pass 2 (no detail) | detail `risky` |
 | `a_risk_fail_with_only_approve_waiting_stays_fail` | risk fail 2, approve waiting 2 (job `needs-human`) | `fail` |
@@ -80,7 +81,7 @@ The others, each with `job_at("merged", 2)` unless noted and `state_of` on `risk
 
 - [ ] **Step 4: Implement** `approval_after` and the two rules in `dashboard/src/gates.rs`. `latest` needs the index of the current `risk` line, so look it up with `rposition` over `lines` for the gate and round. Keep the stale check first. The detail is `risky, <approve detail>` or `risky` when the approve detail is empty. For `stopped_at`, scan `lines` by index and skip a `risk` fail whose index has an `approval_after`.
 
-- [ ] **Step 5: Run the tests and expect them to pass.** Run `cargo test -j4 --manifest-path dashboard/Cargo.toml gates`. Expected: all gates tests pass, including the 10 new ones and the existing `stopped_at_is_the_last_fail_of_the_round`. Then run `cargo test -j4 --manifest-path dashboard/Cargo.toml` (whole dashboard crate), `cargo fmt --manifest-path dashboard/Cargo.toml -- --check` and `cargo clippy -j4 --manifest-path dashboard/Cargo.toml -- -D warnings`.
+- [ ] **Step 5: Run the tests and expect them to pass.** Run `cargo test -j4 --manifest-path dashboard/Cargo.toml gates`. Expected: all gates tests pass, including the 11 new ones and the existing `stopped_at_is_the_last_fail_of_the_round`. Then run `cargo test -j4 --manifest-path dashboard/Cargo.toml` (whole dashboard crate), `cargo fmt --manifest-path dashboard/Cargo.toml -- --check` and `cargo clippy -j4 --manifest-path dashboard/Cargo.toml -- -D warnings`.
 
 ### Task 2: Merged summary test and the docs
 
