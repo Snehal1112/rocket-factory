@@ -20,6 +20,7 @@ The dashboard shows the last line of each gate for the round, so the risk mark s
 | Stop gate | `stopped_at` is the last `fail` line of the round, whatever the gate | `dashboard/src/gates.rs:182` |
 | Merged summary | the card counts `pass`, `fail`, `note` plus `waived`, `skipped` | `dashboard/static/board.js:811` |
 | Waived mark | `waived` is a known state with its own mark style (`gm-waived`) | `dashboard/static/dashboard.css:402`, `board.js:783` |
+| Who approved | the line has `by`: `user` for a person's approve, `auto` for the driver's; lines written before the field and the driver's `retried` line have none | `crates/factory-core/src/gate_record.rs:130-150`, `crates/factory-engine/src/merge.rs:589` |
 | Approve lines | a person's approve writes `pass` ("approved by the user"), `waived` (over failed checks or with `--waive`) or `note` (`--without-review`, "approved without a review") | `crates/factory-cli/src/commands.rs:900-913` |
 
 Gaps: nothing links a later `approve` to an earlier `risk: fail`, and a risk fail that the user already accepted still counts as the stop gate.
@@ -45,14 +46,18 @@ risk fail has a later approve pass/waived in the same round?
 
 ### 1. A covered risk fail shows as waived
 
-In `latest`, after the current line of the `risk` gate is chosen: when that line has result `fail` and the same round has a later `approve` line with result `pass`, `waived` or `note`, the gate gets state `waived`. The detail is `risky, ` followed by the detail of that approve line, for example `risky, approved by the user`. The round and the history text stay as they are.
+In `latest`, after the current line of the `risk` gate is chosen: when that line has result `fail` and the same round has a later `approve` line with result `pass`, `waived` or `note` that a person wrote (see the rule below), the gate gets state `waived`. The detail is `risky, ` followed by the detail of that approve line, for example `risky, approved by the user`. The round and the history text stay as they are.
 
 "Later" means later in file order, which is the order of the `lines` slice. The first `approve` line after the risk fail that passed, was waived or was noted is the one used.
+
+`RawLine` gets one optional field, `by: Option<String>` (`#[serde(default)]`), so the reader sees who approved. The JSON sent to the page does not change.
 
 Helper signature, in `dashboard/src/gates.rs`:
 
 ```rust
-/// The first `approve` line after `lines[at]`, in the same round, with result `pass`, `waived` or `note`.
+/// The first `approve` line after `lines[at]`, in the same round, with result `pass`, `waived` or `note`, that a person wrote.
+/// A person wrote it when `by` is `user`, or when `by` is missing and the detail starts with `approved by the user`.
+/// `by: auto` and every other line without `by` (for example `retried`) never count.
 fn approval_after(lines: &[RawLine], at: usize) -> Option<&RawLine>
 ```
 
@@ -76,6 +81,9 @@ The Gate record section of `docs/reference/software-factory.md` gets one sentenc
 |---|---|
 | `risk fail`, then `approve pass` in the same round | `risk` shows `waived` |
 | `risk fail`, then `approve waived` (override or waive path) | `risk` shows `waived` |
+| `risk fail`, then `approve pass` with `by: auto` (detail `auto-merge`) | stays `fail` |
+| `risk fail`, then `approve pass` with no `by` and detail `retried` | stays `fail` |
+| `risk fail`, then `approve pass` with no `by` and detail `approved by the user` (a line from before the field) | `risk` shows `waived` |
 | `risk fail`, then `approve note` (`--without-review`) | `risk` shows `waived`, detail `risky, approved without a review` |
 | `risk fail`, then `approve waiting` only | stays `fail` |
 | `risk fail` in round 1, `approve pass` in round 2 | stays `fail`, the rounds differ (and the round 1 line is history only) |
@@ -94,6 +102,9 @@ In `dashboard/src/gates.rs` (unit tests, using `raw` and `job_at`; the detail ne
 - `a_risk_fail_before_an_approve_pass_shows_waived`
 - `a_risk_fail_before_an_approve_waived_shows_waived`
 - `a_risk_fail_before_an_approve_note_shows_waived`
+- `an_auto_approve_does_not_waive_risk`
+- `a_retried_approve_without_by_does_not_waive_risk`
+- `an_old_approve_without_by_but_by_the_user_text_waives_risk`
 - `a_waived_risk_gate_keeps_the_approve_text_in_its_detail`
 - `a_risk_fail_with_only_approve_waiting_stays_fail`
 - `an_approve_from_another_round_does_not_waive_risk`
@@ -124,7 +135,8 @@ Commands: `cargo test -j4 --manifest-path dashboard/Cargo.toml gates`, then `car
 ## Acceptance criteria
 
 - A job whose round has `risk fail` and then `approve pass` shows `risk` as `waived` with the detail `risky, approved by the user`.
-- The same holds when the approve line is `waived` or `note` (an approve with `--without-review`).
+- The same holds when the approve line is `waived` or `note` (an approve with `--without-review`), when it has `by: user`, and when it has no `by` and its detail starts with `approved by the user` (jobs 123 and 127).
+- An approve with `by: auto`, or without `by` and with another detail such as `retried`, leaves `risk` as `fail`.
 - `risk fail` with only `approve waiting` still shows `fail`.
 - An approve from another round or from before the risk fail does not waive it.
 - A risk fail that comes after the last approval stays `fail`.
@@ -147,4 +159,4 @@ Commands: `cargo test -j4 --manifest-path dashboard/Cargo.toml gates`, then `car
 - What does an approval cover when the job parks a second time? Options: only a risk fail that comes before it, any approve in the round covers every risk line. Chosen: only a risk fail that comes before it. Decided by: user
 - Does `stopped_at` skip a covered risk fail? Options: skip it, keep it. Chosen: skip it, so a merged or re-parked job does not report a stop that the user already cleared. Decided by: call
 - What is the detail of the waived gate? Options: `risky, <approve detail>`, the approve detail alone, a fixed text. Chosen: `risky, <approve detail>`, so the text follows the approve line (plain, retried or override). Decided by: call
-- Which approve results count? Options: `pass`, `waived` and `note`, `pass` and `waived`, `pass` only. Chosen: `pass`, `waived` and `note`, because a person's approve is written as `waived` over failed checks and as `note` with `--without-review`, and every one of them merged a risky job on the user's say. The spec review found the `note` case in `commands.rs`. Decided by: call
+- Which approve lines count? Options: only `by: user`; `by: user` plus an old line with no `by` whose detail starts with `approved by the user`; any approve line. Chosen: the second, so the 8 old cards are fixed and no driver-written approve (`by: auto`, `retried`) can hide a risk. The result must be `pass`, `waived` or `note`, because a person's approve is written as `waived` over failed checks and as `note` with `--without-review`. Decided by: user

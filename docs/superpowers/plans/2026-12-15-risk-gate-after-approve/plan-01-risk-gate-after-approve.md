@@ -38,12 +38,12 @@
 - Modify: `dashboard/src/gates.rs`
 
 **Interfaces:**
-- Consumes: `RawLine`, `latest(lines: &[RawLine], job: &Job) -> GatesView`, the test helpers `raw(gate, result, round)`, `job_at(stage, round)` and `state_of(view, gate)` in the same file.
-- Produces: `fn approval_after(lines: &[RawLine], at: usize) -> Option<&RawLine>`, the first `approve` line after `lines[at]` with the same round and result `pass`, `waived` or `note`. `latest` returns `risk` with state `waived` and detail `risky, <approve detail>` (`risky` when that detail is empty) when the current `risk` line is a `fail` with such an approve. `stopped_at` skips a covered `risk` fail.
+- Consumes: `RawLine` (which gets a new field `pub by: Option<String>` with `#[serde(default)]`; `raw` and the test helpers set it to `None`), `latest(lines: &[RawLine], job: &Job) -> GatesView`, the test helpers `raw(gate, result, round)`, `job_at(stage, round)` and `state_of(view, gate)` in the same file.
+- Produces: `fn approval_after(lines: &[RawLine], at: usize) -> Option<&RawLine>`, the first `approve` line after `lines[at]` with the same round and result `pass`, `waived` or `note` that a person wrote: `by` is `user`, or `by` is missing and the detail starts with `approved by the user`. `by: auto` and any other line without `by` never count. `latest` returns `risk` with state `waived` and detail `risky, <approve detail>` (`risky` when that detail is empty) when the current `risk` line is a `fail` with such an approve. `stopped_at` skips a covered `risk` fail.
 
 - [ ] **Step 1: Read the code.** Read `dashboard/src/gates.rs` (`latest`, `is_stale`, the test helpers) and the Gate record section of `docs/reference/software-factory.md`.
 
-- [ ] **Step 2: Write the failing tests** in the `tests` module of `dashboard/src/gates.rs`. Add a helper `fn with_detail(mut line: RawLine, detail: &str) -> RawLine` that sets `line.detail`. One full example:
+- [ ] **Step 2: Write the failing tests** in the `tests` module of `dashboard/src/gates.rs`. Add a helper `fn with_detail(mut line: RawLine, detail: &str) -> RawLine` that sets `line.detail`. Add `fn with_by(mut line: RawLine, by: &str) -> RawLine` that sets `line.by`. One full example:
 
 ```rust
 #[test]
@@ -67,6 +67,9 @@ The others, each with `job_at("merged", 2)` unless noted and `state_of` on `risk
 |---|---|---|
 | `a_risk_fail_before_an_approve_waived_shows_waived` | risk fail 2, approve waived 2 | `waived` |
 | `a_risk_fail_before_an_approve_note_shows_waived` | risk fail 2, approve note 2 detail `approved without a review` | `waived`, detail `risky, approved without a review` |
+| `an_auto_approve_does_not_waive_risk` | risk fail 2, approve pass 2 with `by` `auto`, detail `auto-merge` | `fail` |
+| `a_retried_approve_without_by_does_not_waive_risk` | risk fail 2, approve pass 2 detail `retried`, no `by` | `fail` |
+| `an_old_approve_without_by_but_by_the_user_text_waives_risk` | risk fail 2, approve pass 2 detail `approved by the user`, no `by` | `waived` |
 | `a_waived_risk_gate_keeps_the_approve_text_in_its_detail` | risk fail 2, approve pass 2 detail `retried` | detail `risky, retried` |
 | `an_empty_approve_detail_gives_a_plain_risky_detail` | risk fail 2, approve pass 2 (no detail) | detail `risky` |
 | `a_risk_fail_with_only_approve_waiting_stays_fail` | risk fail 2, approve waiting 2 (job `needs-human`) | `fail` |
@@ -81,7 +84,7 @@ The others, each with `job_at("merged", 2)` unless noted and `state_of` on `risk
 
 - [ ] **Step 4: Implement** `approval_after` and the two rules in `dashboard/src/gates.rs`. `latest` needs the index of the current `risk` line, so look it up with `rposition` over `lines` for the gate and round. Keep the stale check first. The detail is `risky, <approve detail>` or `risky` when the approve detail is empty. For `stopped_at`, scan `lines` by index and skip a `risk` fail whose index has an `approval_after`.
 
-- [ ] **Step 5: Run the tests and expect them to pass.** Run `cargo test -j4 --manifest-path dashboard/Cargo.toml gates`. Expected: all gates tests pass, including the 11 new ones and the existing `stopped_at_is_the_last_fail_of_the_round`. Then run `cargo test -j4 --manifest-path dashboard/Cargo.toml` (whole dashboard crate), `cargo fmt --manifest-path dashboard/Cargo.toml -- --check` and `cargo clippy -j4 --manifest-path dashboard/Cargo.toml -- -D warnings`.
+- [ ] **Step 5: Run the tests and expect them to pass.** Run `cargo test -j4 --manifest-path dashboard/Cargo.toml gates`. Expected: all gates tests pass, including the 14 new ones and the existing `stopped_at_is_the_last_fail_of_the_round`. Then run `cargo test -j4 --manifest-path dashboard/Cargo.toml` (whole dashboard crate), `cargo fmt --manifest-path dashboard/Cargo.toml -- --check` and `cargo clippy -j4 --manifest-path dashboard/Cargo.toml -- -D warnings`.
 
 ### Task 2: Merged summary test and the docs
 
