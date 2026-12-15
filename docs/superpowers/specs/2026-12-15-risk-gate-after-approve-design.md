@@ -1,6 +1,6 @@
 # Show the risk gate as waived once the user approved it
 
-**Commit:** fix(dashboard): show an approved risk gate as waived
+**Commit:** fix(dashboard): show approved risk gate as waived
 
 ## Goal
 

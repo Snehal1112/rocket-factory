@@ -5,7 +5,7 @@
 
 **Goal:** The dashboard shows a `risk` gate that a later approve covered as `waived`, so an approved job no longer shows a red risk mark.
 
-**Commit:** fix(dashboard): show an approved risk gate as waived
+**Commit:** fix(dashboard): show approved risk gate as waived
 
 **Architecture:** `latest` in `dashboard/src/gates.rs` already picks the last line of each gate in the round. It gets one rule for the `risk` gate and one for `stopped_at`, both built on a helper that finds a covering `approve` line. `gates.jsonl`, the driver and the JSON shape stay as they are.
 
