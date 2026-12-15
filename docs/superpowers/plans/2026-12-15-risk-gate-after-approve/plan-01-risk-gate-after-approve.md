@@ -51,7 +51,7 @@ fn a_risk_fail_before_an_approve_pass_shows_waived() {
     let lines = vec![
         raw("risk", "fail", 2),
         raw("approve", "waiting", 2),
-        with_detail(raw("approve", "pass", 2), "approved by the user"),
+        with_by(with_detail(raw("approve", "pass", 2), "approved by the user"), "user"),
     ];
     let view = latest(&lines, &job_at("merged", 2));
     let risk = view.list.iter().find(|g| g.gate == "risk").expect("row");
@@ -61,7 +61,7 @@ fn a_risk_fail_before_an_approve_pass_shows_waived() {
 }
 ```
 
-The others, each with `job_at("merged", 2)` unless noted and `state_of` on `risk`:
+Every covering approve line in the table below is built with `with_by(.., "user")`, except the three rows that name another `by`. The others, each with `job_at("merged", 2)` unless noted and `state_of` on `risk`:
 
 | Test | Lines (gate result round) | Expected |
 |---|---|---|
@@ -70,7 +70,7 @@ The others, each with `job_at("merged", 2)` unless noted and `state_of` on `risk
 | `an_auto_approve_does_not_waive_risk` | risk fail 2, approve pass 2 with `by` `auto`, detail `auto-merge` | `fail` |
 | `a_retried_approve_without_by_does_not_waive_risk` | risk fail 2, approve pass 2 detail `retried`, no `by` | `fail` |
 | `an_old_approve_without_by_but_by_the_user_text_waives_risk` | risk fail 2, approve pass 2 detail `approved by the user`, no `by` | `waived` |
-| `a_waived_risk_gate_keeps_the_approve_text_in_its_detail` | risk fail 2, approve pass 2 detail `retried` | detail `risky, retried` |
+| `a_waived_risk_gate_keeps_the_approve_text_in_its_detail` | risk fail 2, approve pass 2 `by` `user`, detail `approved by the user, checks failed: x` | detail `risky, approved by the user, checks failed: x` |
 | `an_empty_approve_detail_gives_a_plain_risky_detail` | risk fail 2, approve pass 2 (no detail) | detail `risky` |
 | `a_risk_fail_with_only_approve_waiting_stays_fail` | risk fail 2, approve waiting 2 (job `needs-human`) | `fail` |
 | `an_approve_from_another_round_does_not_waive_risk` | risk fail 2, approve pass 1 | `fail` |

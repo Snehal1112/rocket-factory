@@ -80,11 +80,11 @@ The Gate record section of `docs/reference/software-factory.md` gets one sentenc
 | Case | Behaviour |
 |---|---|
 | `risk fail`, then `approve pass` in the same round | `risk` shows `waived` |
-| `risk fail`, then `approve waived` (override or waive path) | `risk` shows `waived` |
+| `risk fail`, then `approve waived` with `by: user` (override or waive path) | `risk` shows `waived` |
 | `risk fail`, then `approve pass` with `by: auto` (detail `auto-merge`) | stays `fail` |
 | `risk fail`, then `approve pass` with no `by` and detail `retried` | stays `fail` |
 | `risk fail`, then `approve pass` with no `by` and detail `approved by the user` (a line from before the field) | `risk` shows `waived` |
-| `risk fail`, then `approve note` (`--without-review`) | `risk` shows `waived`, detail `risky, approved without a review` |
+| `risk fail`, then `approve note` with `by: user` (`--without-review`) | `risk` shows `waived`, detail `risky, approved without a review` |
 | `risk fail`, then `approve waiting` only | stays `fail` |
 | `risk fail` in round 1, `approve pass` in round 2 | stays `fail`, the rounds differ (and the round 1 line is history only) |
 | `approve pass` before the `risk fail` | stays `fail`, the approval is not later |
@@ -158,5 +158,5 @@ Commands: `cargo test -j4 --manifest-path dashboard/Cargo.toml gates`, then `car
 - Which failed gates does an approval turn into `waived`? Options: `risk` only, any earlier fail of the round, `risk` and `final-gate`. Chosen: `risk` only. Decided by: user
 - What does an approval cover when the job parks a second time? Options: only a risk fail that comes before it, any approve in the round covers every risk line. Chosen: only a risk fail that comes before it. Decided by: user
 - Does `stopped_at` skip a covered risk fail? Options: skip it, keep it. Chosen: skip it, so a merged or re-parked job does not report a stop that the user already cleared. Decided by: call
-- What is the detail of the waived gate? Options: `risky, <approve detail>`, the approve detail alone, a fixed text. Chosen: `risky, <approve detail>`, so the text follows the approve line (plain, retried or override). Decided by: call
+- What is the detail of the waived gate? Options: `risky, <approve detail>`, the approve detail alone, a fixed text. Chosen: `risky, <approve detail>`, so the text follows the approve line (plain or override). Decided by: call
 - Which approve lines count? Options: only `by: user`; `by: user` plus an old line with no `by` whose detail starts with `approved by the user`; any approve line. Chosen: the second, so the 8 old cards are fixed and no driver-written approve (`by: auto`, `retried`) can hide a risk. The result must be `pass`, `waived` or `note`, because a person's approve is written as `waived` over failed checks and as `note` with `--without-review`. Decided by: user
