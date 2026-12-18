@@ -2,6 +2,10 @@
 
 Status: draft for review. Nothing here is built. It supersedes `2026-10-18-dashboardv1-react-frontend-design.md` where the two differ (see "Changes from the 2026-10-18 draft"); everything that draft says and this one does not change still holds.
 
+## Goal
+
+The factory dashboard gets a React and TypeScript frontend built on shadcn components that keeps today's theme, fonts, layout and features, and the Rust server can serve it next to the old page.
+
 ## Intent
 
 The dashboard frontend (`dashboard/static/`: `app.js`, `board.js`, `projects.js`, `patch.js`, `dashboard.css`, `dashboard.html`) renders screens as HTML strings from global scripts, with no types and no build step. It is hard to change, and the planned draft cards will add more screens. The goal is a React and TypeScript frontend built on shadcn components that looks and behaves like today's page, so later work is easy and the owner sees no redesign.
@@ -135,3 +139,20 @@ All items in the parity checklist work against the demo seed in both modes, all 
 - A Radix or shadcn part needs inline styles in markup. The spike in constraint 2 finds this first.
 - The Caddy `Host` and `Origin` rewrite must match what Rust checks, or writes fail in development only.
 - Tailwind's preflight reset changes element defaults. It applies only inside the new app, which has its own page, so the old page is unaffected.
+
+## Acceptance criteria
+
+- Every item of the parity list (today's `dashboard/static/` behaviour, including draft cards and retry chips) works against the demo seed in `--root` and `--home` mode.
+- The computed value of every theme token matches the old page in light and dark.
+- No built asset, page reply, header or log line contains the API token.
+- The page runs under the unchanged CSP with no violations in a browser run.
+- `bun run typecheck`, `bun run lint`, `bun run test`, `bun run test:e2e` and `bun run build` pass, and so do the dashboard's cargo tests, clippy and the smoke scripts.
+- The old frontend and its tests are unchanged and still the default.
+
+## Decisions
+
+- Use React and TypeScript with shadcn components for the dashboard UI, keeping the current theme. Options: stay on plain HTML and JS (rejected), React with plain CSS, React with shadcn. Chosen: React with shadcn. Decided by: user
+- Build a new `dashboardv1/` app with shadcn on Tailwind v4, port everything, then switch. Options: that, React islands inside the current page, shadcn-style components with CSS modules and no Tailwind. Chosen: the first. Decided by: user
+- "Same design" means the same colours, fonts and layout, with shadcn component shapes allowed to differ slightly. Options: pixel-identical, or the looser rule. Chosen: the looser rule. Decided by: user
+- Live push from `factoryd` leaves version 1 and becomes a follow-up issue (#183). Decided by: user, by approving the written design.
+- Serve the built folder from disk through `--ui-dir`, not embedded. Decided by: call, because the design left it to the builder.
