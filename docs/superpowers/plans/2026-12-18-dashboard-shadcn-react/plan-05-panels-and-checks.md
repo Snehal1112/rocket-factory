@@ -5,7 +5,7 @@
 
 **Goal:** The new page is complete (cost panel, trend, agents without a job, log notice), and the checks that prove it matches the old one run: token equality, token leak, CSP, screenshots, smoke scripts, with docs and a dev proxy.
 
-**Commit:** feat(dashboard): finish the React page and its parity checks
+**Commit:** feat(dashboard): finish React page and checks
 
 **Architecture:** The lower panels are custom components over `lib/cost.ts`. Playwright tests start both frontends against the same demo seed (old on one port, new through `--ui-dir` on another) and compare them. The smoke scripts gain a mode that runs against `--ui-dir`. A Caddyfile and start script document the hot-reload setup.
 

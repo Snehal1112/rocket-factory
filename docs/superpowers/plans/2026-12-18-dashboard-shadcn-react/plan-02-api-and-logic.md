@@ -5,7 +5,7 @@
 
 **Goal:** `dashboardv1` has typed, lenient payload schemas, an API client with mode detection and error mapping, and every pure rule of today's dashboard ported to TypeScript with its old tests.
 
-**Commit:** feat(dashboard): port the API client and decision logic to TypeScript
+**Commit:** feat(dashboard): port API and rules to TypeScript
 
 **Architecture:** `src/api/` holds Zod schemas that tolerate missing and unknown fields, a fetch client, and TanStack Query hooks that poll at today's intervals. `src/lib/` holds the rules from `board.js` and `projects.js` as plain functions with no React. Behaviour is copied from the old code, and the old test cases port to Vitest with the same names.
 

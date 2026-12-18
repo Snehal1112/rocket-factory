@@ -5,7 +5,7 @@
 
 **Goal:** The Rust dashboard can serve a built `dashboardv1/dist/` folder, and a Bun, Vite, React and shadcn scaffold builds with the existing theme tokens and passes under the dashboard's CSP.
 
-**Commit:** feat(dashboard): serve a built React frontend folder
+**Commit:** feat(dashboard): serve a built React folder
 
 **Architecture:** A new `static_dir.rs` module in the dashboard maps a request path to a file under a folder given by `--ui-dir`, with the same headers as every other reply. The scaffold lives in `dashboardv1/` next to `dashboard/`. Tailwind v4 maps its colour and radius names onto the copied oklch tokens, and a Playwright run against the real Rust server proves that shadcn parts work with the CSP header on.
 

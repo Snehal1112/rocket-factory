@@ -5,7 +5,7 @@
 
 **Goal:** The new page has the header, status pill, announcer, budget strip, banner, project tabs, the New job panel, the action dialog with real writes, the park dialog, the toast and the commands panel.
 
-**Commit:** feat(dashboard): add the React shell, forms and dialogs
+**Commit:** feat(dashboard): add React shell and dialogs
 
 **Architecture:** `App.tsx` composes feature components over the hooks and rules from plan 02. shadcn parts (Tabs, Alert, Dialog, Collapsible, Input, Checkbox, Button, Badge, Sonner) carry the interaction and the dashboard tokens carry the look. Layout and spacing copy `dashboard.css`.
 
