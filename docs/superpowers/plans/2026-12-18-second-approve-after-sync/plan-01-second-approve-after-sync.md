@@ -90,7 +90,7 @@ The others, built the same way:
   - `pub struct Approval { pub head: String, pub base: String }`.
   - `pub struct ApprovedMerge { pub result: MergeResult, pub carried: Option<usize> }`.
   - `pub fn merge_stage_approved(driver: &Driver, id: &str, approval: Option<Approval>) -> Result<ApprovedMerge, EngineError>`. `merge_stage` calls it with `None` and returns `.result`.
-  - In `sync_with`, an approval that is present, a `NeedsHuman { kind: RiskyDiff }` decision, `same_change(approval.base, approval.head, new_base, new_head)` true (an `Err` counts as false) and an unchanged `.factory/override.toml` (equal `file_at` at `approval.base` and at the new base tip) make the decision act as `AutoMerge`. The carry-over writes the ledger ruling `approval carried over after sync: same <n> files, same contents`, an `approve` gate line (`pass`, `by: user`, the same text) through `record_approve`, and logs `merge.approval_carried` with `job` and `files`. Every other decision is untouched.
+  - In `sync_with`, an approval that is present, a `NeedsHuman { kind: RiskyDiff }` decision, `same_change(approval.base, approval.head, new_base, new_head)` true (an `Err` counts as false) and an unchanged `.factory/override.toml` (equal `file_at` at `approval.base` and at the new base tip) take a dedicated path, `Engine::carry_approval(files: usize) -> Result<StageOutcome, EngineError>` (in `sync.rs` or `park.rs` next to `park_after_sync`), not the `AutoMerge` path. It runs `final_gate()`, moves the job to the approve stage, and writes only the records below; it writes no `auto-merge` ruling and no `by: auto` gate line. The carry-over writes the ledger ruling `approval carried over after sync: same <n> files, same contents`, an `approve` gate line (`pass`, `by: user`, the same text) through `record_approve`, and logs `merge.approval_carried` with `job` and `files`. Every other decision is untouched.
 
 - [ ] **Step 1: Read.** Read `merge_stage`, `try_merge` and the sync loop in `merge.rs`, `sync_with` and its `Decision` match in `sync.rs`, `apply_decision` in `review.rs`, and the existing sync tests in `crates/factory-engine/tests/merge.rs` (`main_moved_triggers_a_sync_then_merges`, `a_sync_conflict_parks`).
 
@@ -124,7 +124,7 @@ The others, built the same way:
 | `a_changed_override_file_after_sync_parks_again` | main commits `.factory/override.toml` | `Parked` containing `risky` |
 | `a_call_without_an_approval_parks_after_sync` | `merge_stage(&fx.driver, &fx.id)` | `Parked` containing `risky` |
 | `a_carry_over_runs_the_final_gate` | the final checks fail on the head (use the fixture knob the existing final-gate tests use) | `Parked`, no merge, main tip unchanged |
-| `a_carry_over_writes_the_gate_line_and_the_event` | as the full example, with the event capture the existing engine log tests use | `approve` gate line `pass` with `by` `user`, event `merge.approval_carried` with `files` 1 |
+| `a_carry_over_writes_the_gate_line_and_the_event` | as the full example, with the event capture the existing engine log tests use | `approve` gate line `pass` with `by` `user`, event `merge.approval_carried` with `files` 1, no `approve` line with `by` `auto`, and no `auto-merge approved` ruling in the ledger |
 
 - [ ] **Step 3: Run the tests and expect them to fail.** Run `cargo test -j4 -p factory-engine --test merge approval`. Expected: `cannot find struct, variant or union type 'Approval'` and `cannot find function 'merge_stage_approved'`.
 

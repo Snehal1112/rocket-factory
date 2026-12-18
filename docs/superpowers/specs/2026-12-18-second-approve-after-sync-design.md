@@ -45,7 +45,7 @@ factory approve 136
       checks + sync review
         decision = RiskyDiff ?
           same_change(B, H, newbase, H2) and rules unchanged ?
-            yes -> treat as AutoMerge: final gate, merge, records
+            yes -> carry_approval: final gate, back to the approve stage, records
             no  -> park_after_sync, as today
 ```
 
@@ -89,7 +89,7 @@ The carry-over also needs the rules to be the same ones the user approved under.
 
 ### 4. Where it applies
 
-In `sync_with`, in the `Decision::NeedsHuman` arm, when `kind == ParkKind::RiskyDiff`, an approval is present and the rule in 2 and 3 holds, the decision is handled as `Decision::AutoMerge`. The `AutoMerge` path already runs the final gate, so the final checks run on the exact head. Every other kind of `NeedsHuman` (`ChecksFailed`, `ReviewFailed` and the rest) and `FixRound` behave as today.
+In `sync_with`, in the `Decision::NeedsHuman` arm, when `kind == ParkKind::RiskyDiff`, an approval is present and the rule in 2 and 3 holds, the job takes its own path, `Engine::carry_approval(files)`, not the `AutoMerge` path. It runs `final_gate()` so the final checks run on the exact head, moves the job to the approve stage, and writes only the records in section 5. It writes no `auto-merge` ruling and no `by: auto` gate line, because the sync review did not approve the diff and a reader must not see an automatic approve next to the user's. Every other kind of `NeedsHuman` (`ChecksFailed`, `ReviewFailed` and the rest) and `FixRound` behave as today.
 
 ### 5. Records
 
@@ -186,4 +186,4 @@ Commands: `cargo test -j4 -p factory-git`, `cargo test -j4 -p factory-engine`, `
 - What does identical mean? Options: same files and same contents plus unchanged risk rules, same patch text byte for byte, only the risky files must match. Chosen: same files and same contents plus unchanged risk rules. Decided by: user
 - How long does a carried-over approval last? Options: only inside that one approve run, a stored fingerprint for a later retry, both with an expiry. Chosen: only inside that one approve run. Decided by: user
 - How is it recorded? Options: ledger, gate line and event with a printed line; ledger and printed line only; printed line only. Chosen: ledger, gate line and event with a printed line. Decided by: user
-- Is the context passed in memory or stored? Options: in memory through `merge_stage_approved`, a file in the job folder. Chosen: in memory, so no stale state can exist; this follows from the user's choice of the same-run scope. Decided by: call
+- Is the context passed in memory or stored? Options: in memory through `merge_stage_approved`, a file in the job folder. Chosen: in memory, so no stale state can exist. The user chose this with the same-run answer, whose text said nothing new is stored on disk. Decided by: user
