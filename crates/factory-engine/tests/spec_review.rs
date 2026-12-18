@@ -159,6 +159,65 @@ fn an_approved_spec_is_not_reviewed_twice() {
     assert_eq!(fx.runner.specs_for("spec-reviewer").len(), 1);
 }
 
+/// The sorted file names of the saved reviews.
+fn saved_names(fx: &Fx) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(fx.driver.layout().spec_reviews_dir())
+        .map(|dir| {
+            dir.flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "md"))
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// The review key from before the driver prompt text was hashed.
+fn legacy_key(spec: &str, plans: &[&str]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update([0u8]);
+    // The fixture has no resolved agent files, so the agent text is empty.
+    for part in std::iter::once(spec)
+        .chain(plans.iter().copied())
+        .chain(std::iter::once(""))
+    {
+        hash.update((part.len() as u64).to_le_bytes());
+        hash.update(part.as_bytes());
+    }
+    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[test]
+fn a_review_saved_under_the_legacy_key_is_not_reused() {
+    let fx = fixture(vec![reviewer(APPROVE)], Config::default());
+    let legacy = legacy_key(SPEC, &[PLAN]);
+    let dir = fx.driver.layout().spec_reviews_dir();
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(dir.join(format!("{legacy}.md")), APPROVE).expect("saved");
+    new(&fx, None).expect("job");
+    assert_eq!(fx.runner.specs_for("spec-reviewer").len(), 1);
+    let names = saved_names(&fx);
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert!(names.contains(&format!("{legacy}.md")));
+    // The result sits under the new key, so a second call reuses it.
+    new(&fx, None).expect("second");
+    assert_eq!(fx.runner.specs_for("spec-reviewer").len(), 1);
+}
+
+#[test]
+fn the_key_is_the_same_for_the_same_spec_in_another_folder() {
+    let first = fixture(vec![reviewer(APPROVE)], Config::default());
+    let second = fixture(vec![reviewer(APPROVE)], Config::default());
+    assert_ne!(first.spec, second.spec);
+    new(&first, None).expect("first");
+    new(&second, None).expect("second");
+    let names = saved_names(&first);
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert_eq!(names, saved_names(&second));
+}
+
 #[test]
 fn a_changed_plan_is_reviewed_again() {
     let fx = fixture(

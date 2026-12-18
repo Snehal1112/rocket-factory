@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use crate::compat::ReviewRecord;
 use crate::runloop::{is_list_item, section_body, user_decisions};
-use crate::specs::{SPEC_REVIEWER_AGENT, SPEC_REVIEW_JOB};
+use crate::specs::{SPEC_REVIEWER_AGENT, SPEC_REVIEW_JOB, SPEC_REVIEW_PROMPT};
 use crate::Driver;
 
 /// How many risky paths the refusal names.
@@ -80,15 +80,28 @@ impl fmt::Display for SpecRefusal {
     }
 }
 
-/// The hex SHA-256 over the spec, each plan, the reviewer's agent file and the intake flag. Every text
-/// part has an 8 byte length prefix, so moving text from one part to the next changes the key. The
-/// flag keeps a review made for an intake spec apart from one made with a person in the loop.
-fn review_key(spec: &str, plans: &[String], agent: &str, intake: bool) -> String {
+/// The driver-built prompt text that a saved review depends on. It is the same for every spec, so an
+/// edit of any part makes every saved review stale.
+fn prompt_parts() -> Vec<&'static str> {
+    vec![
+        SPEC_REVIEW_PROMPT,
+        INTAKE_PROMPT_LINE,
+        INTAKE_PROMPT_QUOTES,
+        NO_DECISIONS_LINE,
+    ]
+}
+
+/// The hex SHA-256 over the spec, each plan, the reviewer's agent file, the driver prompt parts and the
+/// intake flag. Every text part has an 8 byte length prefix, so moving text from one part to the next
+/// changes the key. The flag keeps a review made for an intake spec apart from one made with a person
+/// in the loop.
+fn review_key(spec: &str, plans: &[String], agent: &str, intake: bool, prompt: &[&str]) -> String {
     let mut hash = Sha256::new();
     hash.update([u8::from(intake)]);
     for part in std::iter::once(spec)
         .chain(plans.iter().map(String::as_str))
         .chain(std::iter::once(agent))
+        .chain(prompt.iter().copied())
     {
         hash.update((part.len() as u64).to_le_bytes());
         hash.update(part.as_bytes());
@@ -557,6 +570,7 @@ pub(crate) fn review_spec_with(
         &plan_texts,
         reviewer_file_text(driver),
         intake_tree.is_some(),
+        &prompt_parts(),
     );
     let file = driver.layout().spec_reviews_dir().join(format!("{key}.md"));
     let kept = driver
@@ -1101,17 +1115,68 @@ mod tests {
 
     #[test]
     fn the_review_key_changes_with_a_plan() {
-        let a = review_key("spec", &["p1".into()], "agent", false);
-        assert_ne!(a, review_key("spec", &["p1".into()], "agent", true));
+        let a = review_key("spec", &["p1".into()], "agent", false, &[]);
+        assert_ne!(a, review_key("spec", &["p1".into()], "agent", true, &[]));
         assert_eq!(a.len(), 64);
-        assert_eq!(a, review_key("spec", &["p1".into()], "agent", false));
-        assert_ne!(a, review_key("spec", &["p2".into()], "agent", false));
-        assert_ne!(a, review_key("spec", &["p1".into()], "agent 2", false));
+        assert_eq!(a, review_key("spec", &["p1".into()], "agent", false, &[]));
+        assert_ne!(a, review_key("spec", &["p2".into()], "agent", false, &[]));
+        assert_ne!(a, review_key("spec", &["p1".into()], "agent 2", false, &[]));
         // Text moved from one part to the next is a different input.
         assert_ne!(
-            review_key("ab", &["c".into()], "", false),
-            review_key("a", &["bc".into()], "", false)
+            review_key("ab", &["c".into()], "", false, &[]),
+            review_key("a", &["bc".into()], "", false, &[])
         );
+    }
+
+    #[test]
+    fn a_changed_base_prompt_changes_the_key() {
+        let a = review_key("spec", &["p".into()], "agent", false, &["base"]);
+        assert_ne!(
+            a,
+            review_key("spec", &["p".into()], "agent", false, &["base 2"])
+        );
+        assert_eq!(
+            a,
+            review_key("spec", &["p".into()], "agent", false, &["base"])
+        );
+        assert_eq!(a.len(), 64);
+    }
+
+    #[test]
+    fn a_changed_intake_line_changes_the_key() {
+        assert_ne!(
+            review_key("s", &[], "", false, &["b", "x"]),
+            review_key("s", &[], "", false, &["b", "y"])
+        );
+    }
+
+    #[test]
+    fn text_moved_between_prompt_parts_is_a_different_key() {
+        assert_ne!(
+            review_key("s", &[], "", false, &["ab", "c"]),
+            review_key("s", &[], "", false, &["a", "bc"])
+        );
+    }
+
+    #[test]
+    fn the_prompt_parts_are_the_base_template_and_the_three_intake_lines() {
+        assert_eq!(
+            prompt_parts(),
+            [
+                SPEC_REVIEW_PROMPT,
+                INTAKE_PROMPT_LINE,
+                INTAKE_PROMPT_QUOTES,
+                NO_DECISIONS_LINE
+            ]
+        );
+    }
+
+    #[test]
+    fn the_key_does_not_depend_on_the_folder() {
+        let base = prompt_parts()[0];
+        for placeholder in ["{spec}", "{plans}", "{cwd}"] {
+            assert!(base.contains(placeholder), "{placeholder}");
+        }
     }
 
     #[test]

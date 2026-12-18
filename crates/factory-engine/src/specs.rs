@@ -783,6 +783,35 @@ impl Driver {
     }
 }
 
+/// The fixed text of the spec reviewer's base prompt. The placeholders are `{spec}`, `{plans}` and `{cwd}`.
+pub(crate) const SPEC_REVIEW_PROMPT: &str = "Review this spec and its plans before the build.\n\
+     Spec: {spec}\nPlans: {plans}\nMain checkout: {cwd}\n\
+     Report only the three kinds of finding in your agent rules. \
+     Your last line, alone, must be exactly `VERDICT: APPROVE` or `VERDICT: CHANGES`.";
+
+/// Fills the three placeholders in one pass. Inserted text is never scanned again.
+fn fill_prompt(template: &str, spec: &str, plans: &str, cwd: &str) -> String {
+    let mut out = String::with_capacity(template.len() + spec.len() + plans.len() + cwd.len());
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let (value, len) = if rest.starts_with("{spec}") {
+            (spec, "{spec}".len())
+        } else if rest.starts_with("{plans}") {
+            (plans, "{plans}".len())
+        } else if rest.starts_with("{cwd}") {
+            (cwd, "{cwd}".len())
+        } else {
+            ("{", 1)
+        };
+        out.push_str(value);
+        rest = &rest[len..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The spec reviewer spec. The probe builds it too, because it has no `Driver`.
 pub(crate) fn spec_reviewer_agent(
     repo: &Repo,
@@ -792,14 +821,11 @@ pub(crate) fn spec_reviewer_agent(
     plans: &[PathBuf],
 ) -> AgentSpec {
     let plan_lines: Vec<String> = plans.iter().map(|p| p.display().to_string()).collect();
-    let prompt = format!(
-        "Review this spec and its plans before the build.\n\
-         Spec: {spec}\nPlans: {plans}\nMain checkout: {cwd}\n\
-         Report only the three kinds of finding in your agent rules. \
-         Your last line, alone, must be exactly `VERDICT: APPROVE` or `VERDICT: CHANGES`.",
-        spec = spec.display(),
-        plans = plan_lines.join(", "),
-        cwd = cwd.display(),
+    let prompt = fill_prompt(
+        SPEC_REVIEW_PROMPT,
+        &spec.display().to_string(),
+        &plan_lines.join(", "),
+        &cwd.display().to_string(),
     );
     let model = config
         .reviewer_model_large
@@ -825,3 +851,33 @@ pub(crate) fn spec_reviewer_agent(
 
 /// The job id the spec reviewer runs under, since no job exists yet.
 pub(crate) const SPEC_REVIEW_JOB: &str = "spec-review";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_base_prompt_text_is_unchanged() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        git2::Repository::init(dir.path()).expect("init repo");
+        let repo = Repo::open(dir.path()).expect("open repo");
+        let agent = spec_reviewer_agent(
+            &repo,
+            &Config::default(),
+            Path::new("/c"),
+            Path::new("/s/design.md"),
+            &[PathBuf::from("/p/a.md"), PathBuf::from("/p/b.md")],
+        );
+        const GOLDEN: &str = "Review this spec and its plans before the build.\n\
+             Spec: /s/design.md\nPlans: /p/a.md, /p/b.md\nMain checkout: /c\n\
+             Report only the three kinds of finding in your agent rules. \
+             Your last line, alone, must be exactly `VERDICT: APPROVE` or `VERDICT: CHANGES`.";
+        assert_eq!(agent.prompt, GOLDEN);
+    }
+
+    #[test]
+    fn a_path_holding_a_placeholder_is_not_filled_again() {
+        let out = fill_prompt("{spec} {plans} {cwd}", "{cwd}", "{plans}", "/c");
+        assert_eq!(out, "{cwd} {plans} /c");
+    }
+}
