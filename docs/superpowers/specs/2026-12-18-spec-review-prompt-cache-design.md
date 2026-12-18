@@ -40,9 +40,7 @@ Gap: editing any driver-built prompt text leaves the key the same, so an old app
 review key = SHA-256( intake byte,
                       spec, each plan, agent file,
                       driver prompt parts )      <- new
-driver prompt parts =
-  normal spec : [ base template ]
-  intake spec : [ base template, INTAKE_PROMPT_LINE, INTAKE_PROMPT_QUOTES, NO_DECISIONS_LINE ]
+driver prompt parts = [ base template, INTAKE_PROMPT_LINE, INTAKE_PROMPT_QUOTES, NO_DECISIONS_LINE ]   (for every spec)
 ```
 
 ### 1. One constant for the base prompt text
@@ -54,16 +52,16 @@ The base prompt in `spec_reviewer_agent` moves into a constant with placeholders
 pub(crate) const SPEC_REVIEW_PROMPT: &str = "...";
 ```
 
-The finished prompt is word for word what it is today. The key hashes the constant, never the finished text, so a different folder or spec path does not change the key.
+The finished prompt is word for word what it is today. The function fills the placeholders in one pass over the template, so a path that itself contains `{cwd}` or `{plans}` is copied as it is and never filled again. The key hashes the constant, never the finished text, so a different folder or spec path does not change the key.
 
 ### 2. The prompt parts that the key hashes
 
 ```rust
 /// The driver-built prompt text that a saved review depends on.
-fn prompt_parts(intake: bool) -> Vec<&'static str>
+fn prompt_parts() -> Vec<&'static str>
 ```
 
-It returns `[SPEC_REVIEW_PROMPT]` for a normal spec and `[SPEC_REVIEW_PROMPT, INTAKE_PROMPT_LINE, INTAKE_PROMPT_QUOTES, NO_DECISIONS_LINE]` for an intake spec. A change to an intake line therefore leaves normal-spec keys alone.
+It always returns `[SPEC_REVIEW_PROMPT, INTAKE_PROMPT_LINE, INTAKE_PROMPT_QUOTES, NO_DECISIONS_LINE]`, whether the spec is an intake spec or not. A change to any of the four therefore changes every key.
 
 ### 3. The key
 
@@ -71,9 +69,9 @@ It returns `[SPEC_REVIEW_PROMPT]` for a normal spec and `[SPEC_REVIEW_PROMPT, IN
 fn review_key(spec: &str, plans: &[String], agent: &str, intake: bool, prompt: &[&str]) -> String
 ```
 
-After the agent file, each prompt part is added with the same 8 byte length prefix as the other parts. The call site passes `&prompt_parts(intake_tree.is_some())`.
+After the agent file, each prompt part is added with the same 8 byte length prefix as the other parts. The call site passes `&prompt_parts()`.
 
-Example: an edit to `NO_DECISIONS_LINE` gives a different key for an intake spec and the same key for a normal spec.
+Example: an edit to `NO_DECISIONS_LINE` gives a different key for every spec, intake or not.
 
 ### 4. Effect on saved reviews
 
@@ -84,7 +82,7 @@ Every review saved before this change has the old key, so the first `factory new
 | Case | Behaviour |
 |---|---|
 | Base template text edited | new key for every spec, one fresh review |
-| An intake line edited | new key for intake specs only |
+| An intake line edited | new key for every spec, one fresh review |
 | Same spec in another folder | same key, because paths are not hashed |
 | A review saved under the old key | not found, the reviewer runs, the new result is saved under the new key |
 | `reuse_saved` set | still reuses any review saved under the current key, whatever its verdict |
@@ -95,16 +93,15 @@ Every review saved before this change has the old key, so the first `factory new
 In `crates/factory-engine/src/spec_check.rs` (unit tests next to `the_review_key_changes_with_a_plan`, which gains the new argument):
 
 - `a_changed_base_prompt_changes_the_key`
-- `a_changed_intake_line_changes_an_intake_key`
-- `a_changed_intake_line_keeps_a_normal_key`
+- `a_changed_intake_line_changes_the_key`
 - `text_moved_between_prompt_parts_is_a_different_key`
-- `the_parts_of_a_normal_spec_are_the_base_template_only`
-- `the_parts_of_an_intake_spec_add_the_three_intake_lines`
+- `the_prompt_parts_are_the_base_template_and_the_three_intake_lines`
 - `a_review_saved_under_an_old_key_is_not_reused` (the saved file sits under a key made without the prompt parts, and the reviewer runs again; build it as the existing saved-review tests in this file do)
 
 In `crates/factory-engine/src/specs.rs`:
 
 - `the_base_prompt_text_is_unchanged` (a golden test: the prompt built for fixed paths equals today's text, written out as a constant in the test)
+- `a_path_holding_a_placeholder_is_not_filled_again` (in `specs.rs`: `fill_prompt` copies a value that contains `{cwd}` as it is)
 
 Commands: `cargo test -j4 -p factory-engine spec_check`, `cargo test -j4 -p factory-engine specs`, then `cargo test -j4 -p factory-engine`, `cargo fmt` and `cargo clippy -j4 -p factory-engine`.
 
@@ -124,8 +121,9 @@ Commands: `cargo test -j4 -p factory-engine spec_check`, `cargo test -j4 -p fact
 
 ## Acceptance criteria
 
+- A spec or plan path that contains `{cwd}` or `{plans}` does not change the finished prompt.
 - Changing the base prompt text changes the key of every spec.
-- Changing an intake line changes the key of an intake spec and not of a normal spec.
+- Changing an intake line changes the key of every spec, intake or not.
 - The key is the same for the same spec in another folder.
 - A review saved under the old key is not reused: the reviewer runs once and the result is saved under the new key.
 - The finished base prompt text is byte for byte as before (golden test).
@@ -141,5 +139,5 @@ Commands: `cargo test -j4 -p factory-engine spec_check`, `cargo test -j4 -p fact
 
 - How does the key notice a driver prompt change? Options: hash the driver-built prompt parts into the key, a `PROMPT_VERSION` constant bumped by hand, both. Chosen: hash the parts, so nothing can be forgotten. Decided by: user
 - Does the key include the reviewer model? Options: no, keep the fix to the prompt; yes, the model name; the model and the agent CLI. Chosen: no. Decided by: user
-- Do the intake lines change normal-spec keys? Options: no, only intake keys; yes, all keys. Chosen: no, so an intake wording change does not re-review normal specs. Decided by: call
-- Is the base prompt hashed as finished text or as its template? Options: template with placeholders, finished text. Chosen: the template, so folders and paths do not change the key. Decided by: call
+- Do the intake lines change normal-spec keys? Options: no, only intake keys; yes, all keys. Chosen: yes, all keys, so any wording edit of a driver prompt line re-reviews every spec. Decided by: user
+- Is the base prompt hashed as finished text or as its template? Options: template with placeholders, finished text. Chosen: the template, so folders and paths do not change the key. Decided by: user
