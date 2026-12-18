@@ -11,6 +11,10 @@
 
 **Tech Stack:** React 19, Playwright, bash, Caddy (dev only).
 
+## Precondition
+
+Before this plan runs, `bash dashboard/tests/smoke-v1.sh` and `bash dashboard/tests/smoke-home.sh` are in the `dashboard/**` check commands of the project's `project.toml`, so the driver runs them. Without that, nothing would run the Caddy and home-mode checks.
+
 ## Global Constraints
 
 - Plans 01 to 04 constraints still hold.
@@ -81,7 +85,7 @@
 - Produces: `smoke-v1.sh` that builds `dashboardv1`, rebuilds the dashboard so `dist/` is embedded, starts the server with `--ui v1` and `--root`, and again with `--home` against a stub factoryd the way `smoke-home.sh` does, and checks: `/` is 200 with the CSP header, a hashed asset is 200, `/app.js` is 404, `/api/state` matches the old shape, the fake token is in no reply, a write through the dev proxy with a foreign `Origin` gets 403, one with a foreign `Host` gets 403, and a same-origin write returns the same status as a direct write. `dev.sh` starts Vite and Caddy.
 
 - [ ] **Step 1: Write the script** with the same `pass`, `fail`, `check` helpers as `smoke-home.sh`. The Caddyfile first answers 403 for any request whose `Host` is not `127.0.0.1:<proxy port>` or `localhost:<proxy port>`, and for any method other than GET and HEAD whose `Origin` is not exactly `http://<Host>`. Only then does it send `/api/*` to `127.0.0.1:8765` with `header_up Host 127.0.0.1:8765` and `header_up Origin http://127.0.0.1:8765`, and everything else to Vite.
-- [ ] **Step 2: Run** `bun run --cwd dashboardv1 test:e2e`, which covers the same page, header and token checks through Playwright. Do not run `bash` yourself; the smoke scripts run as driver checks. Expected: PASS.
+- [ ] **Step 2: Run** `bun run --cwd dashboardv1 test:e2e`. It checks the page, the CSP and the token in built assets; it does not test the Caddy proxy. The Caddy 403 checks and the home-mode token checks live in `smoke-v1.sh` and `smoke-home.sh`. Do not run `bash` yourself: the owner adds `bash dashboard/tests/smoke-v1.sh` and `bash dashboard/tests/smoke-home.sh` to the `dashboard/**` check commands in `project.toml` before this plan runs, and the driver runs them. Expected: the e2e run passes.
 - [ ] **Step 3: Write the docs.** `dashboardv1/README.md`: run in development, build and embed, the `--ui` flag, how the theme rule works, the CSP findings and the visual check. `dashboard/README.md`: the `--ui` flag and the endpoint table for the new frontend. `software-factory.md`: one paragraph in the dashboard section. State that the default stays the old frontend, and that switching is the owner's call.
 - [ ] **Step 4: Run** `bun run typecheck && bun run lint && bun run test && bun run test:e2e && bun run build`, then `cargo test -j4 --manifest-path dashboard/Cargo.toml`, `cargo clippy -j4 --manifest-path dashboard/Cargo.toml --all-targets -- -D warnings` and `node --test dashboard/tests/*.test.js`. Expected: all pass.
 
