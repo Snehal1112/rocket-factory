@@ -103,6 +103,10 @@ export function formatTokens(count: number): string {
   return String(Math.round(n));
 }
 
+export function plural(count: number, one: string, many: string): string {
+  return count === 1 ? one : many;
+}
+
 export function truncate(text: string, max: number): string {
   const value = String(text ?? "");
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
@@ -110,6 +114,60 @@ export function truncate(text: string, max: number): string {
 
 export function shortType(agentType: string): string {
   return String(agentType || "agent").replace(/^factory-/, "");
+}
+
+const AGENT_STATUSES = ["running", "stale", "done"] as const;
+const SNIPPET_CUT = 300;
+const SNIPPET_MAX = 400;
+
+export type AgentStatus = (typeof AGENT_STATUSES)[number];
+
+// The driver keeps only the last 300 characters of a message, so a long one starts in the middle of
+// a word. Drop the broken word and mark the cut.
+export function cleanSnippet(text: string): string {
+  if (text.length < SNIPPET_CUT) return text;
+  const space = text.search(/\s/);
+  return space < 0 ? `… ${text}` : `… ${text.slice(space).trim()}`;
+}
+
+type AgentInput = {
+  agent_type: string;
+  status: string;
+  started_ts: number;
+  ended_ts?: number | null;
+  last_tool?: string | null;
+  last_target?: string | null;
+  last_message?: string | null;
+  tool_count: number;
+};
+
+// An unknown status reads as done.
+export function agentStatus(status: string): AgentStatus {
+  return AGENT_STATUSES.find((known) => known === status) ?? "done";
+}
+
+// The words of one agent line. A running or stale agent shows its last tool, a finished one its
+// last message.
+export function agentView(agent: AgentInput, now: number) {
+  const status = agentStatus(agent.status);
+  let detail = "";
+  if (status !== "done" && agent.last_tool) {
+    detail = agent.last_target ? `${agent.last_tool} ${agent.last_target}` : agent.last_tool;
+  } else if (status === "done" && agent.last_message) {
+    detail = truncate(cleanSnippet(agent.last_message), SNIPPET_MAX);
+  }
+  const end = agent.ended_ts || now;
+  const valid =
+    Number.isFinite(agent.started_ts) && Number.isFinite(end) && end >= agent.started_ts;
+  return {
+    status,
+    kind: shortType(agent.agent_type),
+    span: valid ? formatAge(end - agent.started_ts) : "",
+    count: agent.tool_count
+      ? `${agent.tool_count} ${plural(agent.tool_count, "tool", "tools")}`
+      : "",
+    detail,
+  };
 }
 
 export type HeaderStatus = { level: "ok" | "warn" | "error"; text: string };

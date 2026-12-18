@@ -1,14 +1,22 @@
 import { useEffect, useState as useLocalState } from "react";
 import { ApiError } from "@/api/client";
 import { useBudget, useMode, useProjects, useState, useVersion } from "@/api/hooks";
+import type { Job } from "@/api/types";
+import { ActionDialog, type ActionRequest } from "@/features/actions/ActionDialog";
+import { useDirectAction } from "@/features/actions/useDirectAction";
+import { writeErrorText } from "@/features/actions/useWrite";
 import { ErrorBanner } from "@/features/banner/ErrorBanner";
+import { Board } from "@/features/board/Board";
 import { BudgetStrip } from "@/features/budget/BudgetStrip";
+import type { CardAction } from "@/features/cards/JobCard";
 import { CommandsPanel } from "@/features/commands/CommandsPanel";
 import { Header } from "@/features/header/Header";
 import { NewJobPanel } from "@/features/new-job/NewJobPanel";
+import { ParkDialog } from "@/features/park/ParkDialog";
 import { ProjectNote } from "@/features/projects/ProjectNote";
 import { ProjectTabs } from "@/features/projects/ProjectTabs";
 import { useSelectedProject } from "@/features/projects/useSelectedProject";
+import { canRetry } from "@/lib/actions";
 import { type HeaderStatus, headerStatus } from "@/lib/format";
 import { Toaster } from "@/ui/toaster";
 
@@ -36,12 +44,29 @@ export default function App() {
     : headerStatus(state.data, unreachable, lastOk);
 
   // In home mode a failed state poll shows its code too. A success clears the error.
+  // Retry and a plain approve send at once. The other actions open a dialog first. A failed one
+  // shows its code in the banner.
+  const direct = useDirectAction();
   const banner =
-    errorMessage(projects.error) ?? (mode.data === "home" ? errorMessage(state.error) : null);
+    (direct.error ? writeErrorText(direct.error) : null) ??
+    errorMessage(projects.error) ??
+    (mode.data === "home" ? errorMessage(state.error) : null);
   // A dismissal is forgotten once the error is gone, so the same error shows again after a recovery.
   useEffect(() => {
     if (banner === null) setDismissed(null);
   }, [banner]);
+
+  const [request, setRequest] = useLocalState<ActionRequest | null>(null);
+  const [parkId, setParkId] = useLocalState<string | null>(null);
+  const parkedJob = state.data?.jobs.find((job) => job.id === parkId);
+  const act = (action: CardAction, job: Job) => {
+    if (selected === null) return;
+    if (action === "retry" || action === "approve") void direct.start(action, job, selected);
+    else setRequest({ kind: action, job, project: selected });
+  };
+  const retryParked = () => {
+    if (parkedJob && selected) void direct.start("retry", parkedJob, selected);
+  };
 
   return (
     <div className="mx-auto max-w-[1400px] px-4 py-6">
@@ -54,6 +79,32 @@ export default function App() {
       <ProjectTabs projects={projectList} selected={selected} onSelect={select} />
       <ProjectNote project={project} />
       {mode.data === "home" ? <NewJobPanel project={project} /> : null}
+      {state.data && !disabled ? (
+        <Board
+          state={state.data}
+          project={mode.data === "home" ? selected : null}
+          onAction={act}
+          onPark={setParkId}
+        />
+      ) : null}
+      {request ? (
+        <ActionDialog
+          request={request}
+          onClose={() => setRequest(null)}
+          onDone={() => setRequest(null)}
+        />
+      ) : null}
+      {parkId !== null ? (
+        <ParkDialog
+          project={selected}
+          jobId={parkId}
+          onClose={() => setParkId(null)}
+          onRetry={parkedJob && selected && canRetry(parkedJob) ? retryParked : undefined}
+          retryBusy={direct.busy}
+          moved={parkedJob?.stage !== "needs-human"}
+          fallbackReason={parkedJob?.reason}
+        />
+      ) : null}
       <CommandsPanel />
       <Toaster />
     </div>

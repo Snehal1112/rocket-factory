@@ -1,8 +1,10 @@
 import { copyText } from "@/lib/copy";
 import { toast } from "@/ui/toaster";
 
-// A command that copies itself to the clipboard on click and says so in a toast.
+// A command that copies itself to the clipboard on click and says so in a toast. An empty command
+// gets no chip.
 export function CopyChip({ command }: { command: string }) {
+  if (!command) return null;
   const copy = async () => {
     const ok = await copyText(command);
     toast(ok ? `Copied ${command}` : "Copy failed. Select the command by hand.");

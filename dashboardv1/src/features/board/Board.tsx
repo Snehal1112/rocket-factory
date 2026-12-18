@@ -1,0 +1,47 @@
+import type { Job, StateView } from "@/api/types";
+import type { CardAction } from "@/features/cards/JobCard";
+import { groupByStage, STRAY_KEY } from "@/lib/board";
+import { plural } from "@/lib/format";
+import { Column } from "./Column";
+import { Summary } from "./Summary";
+
+type Props = {
+  state: StateView;
+  // The project the buttons act on. Without one the cards have no buttons.
+  project: string | null;
+  onAction: (action: CardAction, job: Job) => void;
+  onPark: (jobId: string) => void;
+};
+
+// The summary line and the columns, one per stage, with a stray column for an unknown stage.
+export function Board({ state, project, onAction, onPark }: Props) {
+  const columns = groupByStage(state.jobs, state.specs, state.drafts);
+  const strays = columns.find((column) => column.key === STRAY_KEY)?.count ?? 0;
+  return (
+    <>
+      <Summary state={state} />
+      <div className="mt-4 grid items-start gap-3 md:grid-cols-2 xl:grid-cols-6">
+        {columns.map((column) => (
+          <Column
+            key={column.key}
+            column={column}
+            now={state.generated_at}
+            specs={state.specs}
+            onAction={project === null ? undefined : onAction}
+            onPark={onPark}
+          />
+        ))}
+      </div>
+      {strays > 0 ? (
+        <p className="mt-3 text-attention">
+          {strays} {plural(strays, "job", "jobs")} with an unknown stage
+        </p>
+      ) : null}
+      {state.skipped_lines > 0 ? (
+        <p className="mt-3 text-attention">
+          {state.skipped_lines} event log {plural(state.skipped_lines, "line", "lines")} skipped
+        </p>
+      ) : null}
+    </>
+  );
+}
