@@ -2,3 +2,4 @@ target/
 node_modules/
 .superpowers/
 .claude/worktrees/
+dashboardv1/dist/

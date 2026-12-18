@@ -1,4 +1,5 @@
 mod costs;
+mod embedded_ui;
 mod events;
 mod gates;
 mod home_mode;
@@ -18,10 +19,14 @@ fn main() {
         Ok(config) => config,
         Err(message) => {
             eprintln!("factory-server: {message}");
-            eprintln!("usage: factory-server [--root PATH | --home DIR [--api HOST:PORT]] [--port N] [--draft-stale-hours N]");
+            eprintln!("usage: factory-server [--root PATH | --home DIR [--api HOST:PORT]] [--port N] [--ui classic|v1] [--draft-stale-hours N]");
             std::process::exit(2);
         }
     };
+    if let Err(message) = server::check_ui(config.ui, embedded_ui::is_embedded()) {
+        eprintln!("factory-server: {message}");
+        std::process::exit(2);
+    }
     let http = match tiny_http::Server::http(("127.0.0.1", config.port)) {
         Ok(http) => http,
         Err(error) => {
@@ -37,6 +42,7 @@ fn main() {
             Some(home) => server::App::for_home(home.clone(), config.api.clone()),
             None => server::App::for_root(&config.root),
         }
+        .with_ui(config.ui)
         .with_draft_stale(config.draft_stale_secs),
     );
     match &app.mode {

@@ -1,0 +1,76 @@
+/* Copied from dashboard/static/dashboard.css. A test keeps both in step. */
+:root {
+  color-scheme: light;
+  --background: oklch(0.984 0.0025 225);
+  --foreground: oklch(0.219 0.008 240);
+  --card: oklch(1 0 0);
+  --muted: oklch(0.955 0.003 225);
+  --muted-foreground: oklch(0.495 0.016 235);
+  --accent: oklch(0.945 0.006 225);
+  --border: oklch(0.876 0.005 225);
+  --input: oklch(0.657 0.008 225);
+  --primary: oklch(0.47 0.085 190);
+  --primary-wash: oklch(0.47 0.085 190 / 10%);
+  --success: oklch(0.47 0.13 160);
+  --brand: oklch(0.47 0.13 160);
+  --success-wash: oklch(0.47 0.13 160 / 12%);
+  --destructive: oklch(0.51 0.2 27);
+  --destructive-wash: oklch(0.51 0.2 27 / 10%);
+  --attention: oklch(0.52 0.12 70);
+  --attention-wash: oklch(0.52 0.12 70 / 10%);
+  --untested: oklch(0.78 0.006 225);
+  --radius: 0.625rem;
+  --font: "JetBrainsMono Nerd Font", "JetBrainsMono NF", "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, "Menlo", "Cascadia Code", Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --background: oklch(0.145 0.004 220);
+    --foreground: oklch(0.968 0.004 197);
+    --card: oklch(0.174 0.005 220);
+    --muted: oklch(0.222 0.006 220);
+    --muted-foreground: oklch(0.659 0.011 213);
+    --accent: oklch(0.246 0.007 220);
+    --border: oklch(1 0 0 / 14%);
+    --input: oklch(1 0 0 / 16%);
+    --primary: oklch(0.72 0.121 180);
+    --primary-wash: oklch(0.72 0.121 180 / 14%);
+    --success: oklch(0.782 0.166 162);
+    --brand: oklch(0.782 0.166 162);
+    --success-wash: oklch(0.782 0.166 162 / 14%);
+    --destructive: oklch(0.706 0.166 20);
+    --destructive-wash: oklch(0.706 0.166 20 / 16%);
+    --attention: oklch(0.8 0.13 80);
+    --attention-wash: oklch(0.8 0.13 80 / 14%);
+    --untested: oklch(0.315 0.007 220);
+  }
+}
+
+/* extras */
+/* These are the names shadcn expects, defined only from the tokens above. */
+:root {
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --primary-foreground: var(--background);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --accent-foreground: var(--foreground);
+  --destructive-foreground: var(--background);
+  --ring: var(--primary);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --card-foreground: var(--foreground);
+    --popover: var(--card);
+    --popover-foreground: var(--foreground);
+    --primary-foreground: var(--background);
+    --secondary: var(--muted);
+    --secondary-foreground: var(--foreground);
+    --accent-foreground: var(--foreground);
+    --destructive-foreground: var(--background);
+    --ring: var(--primary);
+  }
+}

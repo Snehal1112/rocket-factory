@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::embedded_ui;
 use crate::events::{pump, Registry, Tailer, LOG_WINDOW_BYTES};
 use crate::home_mode;
 use crate::park::{load_park, ParkReply};
@@ -24,7 +25,17 @@ pub const DEFAULT_API: &str = "127.0.0.1:8766";
 /// The version of this dashboard build.
 pub const DASHBOARD_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The frontend the static routes serve.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ui {
+    /// The plain HTML and JS page in `static/`.
+    Classic,
+    /// The built React app embedded from `dashboardv1/dist/`.
+    V1,
+}
+
 pub struct Config {
+    pub ui: Ui,
     pub root: PathBuf,
     pub port: u16,
     /// Set by `--home`: the factory home to read the API token from.
@@ -91,12 +102,18 @@ pub enum Mode {
 
 pub struct App {
     pub mode: Mode,
+    /// Which frontend the static routes serve.
+    pub ui: Ui,
+    /// The embedded files that `Ui::V1` serves.
+    assets: embedded_ui::Table,
 }
 
 impl App {
     pub fn for_root(root: &Path) -> App {
         App {
             mode: Mode::Root(Arc::new(Project::new(Paths::for_root(root)))),
+            ui: Ui::Classic,
+            assets: embedded_ui::ASSETS,
         }
     }
 
@@ -109,7 +126,22 @@ impl App {
                 draft_stale_secs: DEFAULT_DRAFT_STALE_SECS,
                 projects: Mutex::new(HashMap::new()),
             }),
+            ui: Ui::Classic,
+            assets: embedded_ui::ASSETS,
         }
+    }
+
+    /// Chooses the frontend the static routes serve.
+    pub fn with_ui(mut self, ui: Ui) -> App {
+        self.ui = ui;
+        self
+    }
+
+    /// A small fake table, so tests need no built frontend.
+    #[cfg(test)]
+    pub fn with_assets(mut self, assets: embedded_ui::Table) -> App {
+        self.assets = assets;
+        self
     }
 
     /// Shorter timeouts for tests.
@@ -178,6 +210,7 @@ pub fn parse_args(args: &[String]) -> Result<Config, String> {
     let mut api: Option<String> = None;
     let mut port: u16 = 8765;
     let mut draft_stale_secs = DEFAULT_DRAFT_STALE_SECS;
+    let mut ui = Ui::Classic;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -195,6 +228,13 @@ pub fn parse_args(args: &[String]) -> Result<Config, String> {
                 port = raw
                     .parse::<u16>()
                     .map_err(|_| format!("bad port {raw:?}"))?;
+            }
+            "--ui" => {
+                ui = match iter.next().ok_or("--ui needs classic or v1")?.as_str() {
+                    "classic" => Ui::Classic,
+                    "v1" => Ui::V1,
+                    other => return Err(format!("bad --ui {other:?}, use classic or v1")),
+                };
             }
             "--draft-stale-hours" => {
                 let raw = iter.next().ok_or("--draft-stale-hours needs a number")?;
@@ -221,6 +261,7 @@ pub fn parse_args(args: &[String]) -> Result<Config, String> {
         return Err(format!("--api {api:?} must be a loopback host:port"));
     }
     Ok(Config {
+        ui,
         root: root.unwrap_or_else(|| PathBuf::from(".")),
         port,
         home,
@@ -307,24 +348,42 @@ pub fn route_request(app: &App, request: &Request, port: u16, now: f64) -> Reply
         }
     }
     match path {
-        "/" | "/dashboard.html" => Reply {
-            status: 200,
-            content_type: "text/html; charset=utf-8",
-            body: DASHBOARD_HTML.as_bytes().to_vec(),
-        },
-        "/dashboard.css" => asset("text/css; charset=utf-8", DASHBOARD_CSS),
-        "/board.js" => asset("text/javascript; charset=utf-8", BOARD_JS),
-        "/patch.js" => asset("text/javascript; charset=utf-8", PATCH_JS),
-        "/projects.js" => asset("text/javascript; charset=utf-8", PROJECTS_JS),
-        "/app.js" => asset("text/javascript; charset=utf-8", APP_JS),
         "/healthz" => text(200, "ok"),
         "/api/version" => json_reply(200, &serde_json::json!({ "dashboard": DASHBOARD_VERSION })),
         "/api/state" => match &app.mode {
             Mode::Root(project) => state_reply(project, now, None),
             Mode::Home(_) => text(404, "not found"),
         },
-        _ => text(404, "not found"),
+        _ => frontend_reply(app, path).unwrap_or_else(|| text(404, "not found")),
     }
+}
+
+/// The page or asset of the chosen frontend for `path`, or `None` for a 404.
+fn frontend_reply(app: &App, path: &str) -> Option<Reply> {
+    match app.ui {
+        Ui::V1 => embedded_ui::lookup_in(app.assets, path),
+        Ui::Classic => match path {
+            "/" | "/dashboard.html" => Some(Reply {
+                status: 200,
+                content_type: "text/html; charset=utf-8",
+                body: DASHBOARD_HTML.as_bytes().to_vec(),
+            }),
+            "/dashboard.css" => Some(asset("text/css; charset=utf-8", DASHBOARD_CSS)),
+            "/board.js" => Some(asset("text/javascript; charset=utf-8", BOARD_JS)),
+            "/patch.js" => Some(asset("text/javascript; charset=utf-8", PATCH_JS)),
+            "/projects.js" => Some(asset("text/javascript; charset=utf-8", PROJECTS_JS)),
+            "/app.js" => Some(asset("text/javascript; charset=utf-8", APP_JS)),
+            _ => None,
+        },
+    }
+}
+
+/// Refuses `--ui v1` when the binary has no embedded frontend.
+pub fn check_ui(ui: Ui, embedded: bool) -> Result<(), String> {
+    if ui == Ui::V1 && !embedded {
+        return Err("--ui v1 needs the built frontend, but none is embedded; run `bun run build` in dashboardv1/ and rebuild the dashboard".to_string());
+    }
+    Ok(())
 }
 
 /// The park details of one job under `paths`.
@@ -508,6 +567,112 @@ mod tests {
         let mut out = String::new();
         stream.read_to_string(&mut out)?;
         Ok(out)
+    }
+
+    static FAKE_UI: crate::embedded_ui::Table = &[
+        ("index.html", "text/html; charset=utf-8", b"<div id=root>"),
+        ("assets/app.js", "text/javascript; charset=utf-8", b"js"),
+    ];
+
+    fn v1_app() -> Result<(tempfile::TempDir, App), Box<dyn std::error::Error>> {
+        let (dir, app) = app_with_board(Some(JOB))?;
+        let app = Arc::try_unwrap(app)
+            .map_err(|_| "app is shared")?
+            .with_ui(Ui::V1)
+            .with_assets(FAKE_UI);
+        Ok((dir, app))
+    }
+
+    #[test]
+    fn the_classic_frontend_is_the_default() -> TestResult {
+        let none: Vec<String> = Vec::new();
+        assert_eq!(parse_args(&none).map(|c| c.ui), Ok(Ui::Classic));
+        let (_dir, app) = app_with_board(None)?;
+        let page = route(&app, "GET", "/", Some("127.0.0.1:1"), 1, 5.0);
+        assert!(String::from_utf8(page.body)?.contains(r#"src="board.js""#));
+        let args = |list: &[&str]| -> Vec<String> { list.iter().map(|s| s.to_string()).collect() };
+        assert_eq!(parse_args(&args(&["--ui", "v1"])).map(|c| c.ui), Ok(Ui::V1));
+        assert_eq!(
+            parse_args(&args(&["--ui", "classic"])).map(|c| c.ui),
+            Ok(Ui::Classic)
+        );
+        assert!(parse_args(&args(&["--ui", "v2"])).is_err());
+        assert!(parse_args(&args(&["--ui"])).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn v1_without_embedded_files_is_refused() {
+        let error = check_ui(Ui::V1, false).expect_err("v1 needs embedded files");
+        assert!(error.contains("bun run build"), "{error}");
+        assert!(check_ui(Ui::V1, true).is_ok());
+        assert!(check_ui(Ui::Classic, false).is_ok());
+    }
+
+    #[test]
+    fn with_v1_the_old_asset_paths_are_404() -> TestResult {
+        let (_dir, app) = v1_app()?;
+        for path in ["/app.js", "/board.js", "/dashboard.css", "/dashboard.html"] {
+            let reply = route(&app, "GET", path, Some("127.0.0.1:1"), 1, 5.0);
+            assert_eq!(reply.status, 404, "{path}");
+        }
+        let index = route(&app, "GET", "/", Some("127.0.0.1:1"), 1, 5.0);
+        assert_eq!(index.status, 200);
+        assert_eq!(index.body, b"<div id=root>");
+        Ok(())
+    }
+
+    #[test]
+    fn with_v1_an_odd_path_is_404() -> TestResult {
+        let (_dir, app) = v1_app()?;
+        for path in ["/../x", "//x", "/%2e%2e/x", "/assets/../index.html"] {
+            let reply = route(&app, "GET", path, Some("127.0.0.1:1"), 1, 5.0);
+            assert_eq!(reply.status, 404, "{path}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn with_v1_every_reply_has_the_security_headers() -> TestResult {
+        let (_dir, app) = v1_app()?;
+        let server = tiny_http::Server::http("127.0.0.1:0").map_err(|e| e.to_string())?;
+        let port = server.server_addr().to_ip().ok_or("no ip address")?.port();
+        let served = Arc::new(app);
+        std::thread::spawn(move || serve(server, served, port));
+        for path in ["/", "/assets/app.js", "/missing", "/healthz"] {
+            let reply = http_get(port, path, &format!("127.0.0.1:{port}"))?.to_lowercase();
+            assert!(
+                reply.contains("x-content-type-options: nosniff"),
+                "{path}: {reply}"
+            );
+            assert!(reply.contains("default-src 'self'"), "{path}: {reply}");
+            assert!(
+                reply.contains("referrer-policy: no-referrer"),
+                "{path}: {reply}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_post_to_a_static_path_is_405() -> TestResult {
+        let (_dir, app) = v1_app()?;
+        for path in ["/", "/assets/app.js"] {
+            let reply = route(&app, "POST", path, Some("127.0.0.1:1"), 1, 5.0);
+            assert_eq!(reply.status, 405, "{path}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn api_routes_are_the_same_with_v1() -> TestResult {
+        let (_dir, app) = v1_app()?;
+        let host = Some("127.0.0.1:1");
+        assert_eq!(route(&app, "GET", "/healthz", host, 1, 5.0).status, 200);
+        let version = route(&app, "GET", "/api/version", host, 1, 5.0);
+        let json: serde_json::Value = serde_json::from_slice(&version.body)?;
+        assert_eq!(json, serde_json::json!({ "dashboard": DASHBOARD_VERSION }));
+        Ok(())
     }
 
     #[test]
