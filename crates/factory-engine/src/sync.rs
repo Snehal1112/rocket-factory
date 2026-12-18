@@ -1,11 +1,13 @@
 use std::path::PathBuf;
 
 use factory_core::gate_record::GateKey;
-use factory_core::{Job, ParkKind, ResumeAt, ReviewState, Stage};
+use factory_core::{Job, ParkKind, ResumeAt, ReviewState, Stage, FACTORY_OVERRIDE_REL_FILE};
 use factory_git::{MergeOutcome, Worktree};
 
 use crate::gate_record::GateTarget;
-use crate::{now_secs, Decision, Driver, EngineError, MessageKind, StageOutcome, MAX_SYNCS};
+use crate::{
+    now_secs, Approval, Decision, Driver, EngineError, MessageKind, StageOutcome, MAX_SYNCS,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncOutcome {
@@ -32,7 +34,43 @@ pub enum SyncCaller {
 
 /// Merges main into the job worktree, reruns checks, and runs one reviewer pass on the sync diff.
 pub fn sync_stage(driver: &Driver, id: &str) -> Result<SyncOutcome, EngineError> {
-    sync_with(driver, id, SyncKind::Auto, false, SyncCaller::Command)
+    sync_stage_approved(driver, id, None, &mut None)
+}
+
+/// Like `sync_stage`. With an `approval`, a risky sync review whose change is identical keeps the
+/// approval, and `carried` then holds the number of compared paths.
+pub(crate) fn sync_stage_approved(
+    driver: &Driver,
+    id: &str,
+    approval: Option<&Approval>,
+    carried: &mut Option<usize>,
+) -> Result<SyncOutcome, EngineError> {
+    sync_with(
+        driver,
+        id,
+        SyncKind::Auto,
+        false,
+        SyncCaller::Command,
+        approval,
+        carried,
+    )
+}
+
+/// The number of compared paths when the sync left the approved change identical under the same
+/// risk rules. Any git error means no carry-over.
+fn same_approved_change(driver: &Driver, id: &str, approval: &Approval) -> Option<usize> {
+    let repo = driver.repo();
+    let new_head = driver.job(id).ok()?.head?;
+    let new_base = repo.tip(repo.base_branch()).ok()?;
+    let rules_old = repo
+        .file_at(&approval.base, FACTORY_OVERRIDE_REL_FILE)
+        .ok()?;
+    let rules_new = repo.file_at(&new_base, FACTORY_OVERRIDE_REL_FILE).ok()?;
+    if rules_old != rules_new {
+        return None;
+    }
+    repo.same_change(&approval.base, &approval.head, &new_base, &new_head)
+        .ok()?
 }
 
 /// The worktree of a job, or the error that a job without one cannot sync.
@@ -117,7 +155,15 @@ pub fn sync_requested_by(
             crate::ports::set_stage_logged(j, Stage::Review, None, true, now)
         })?;
     }
-    let outcome = sync_with(driver, id, SyncKind::Requested, whole_branch, by)?;
+    let outcome = sync_with(
+        driver,
+        id,
+        SyncKind::Requested,
+        whole_branch,
+        by,
+        None,
+        &mut None,
+    )?;
     // Nobody else parks a requested sync, so the job must not stay in review with a park message.
     // A park that `park_after_sync` already wrote keeps its own kind and evidence.
     if let SyncOutcome::Parked(reason, kind) = &outcome {
@@ -180,6 +226,8 @@ fn sync_with(
     kind: SyncKind,
     rewritten: bool,
     by: SyncCaller,
+    approval: Option<&Approval>,
+    carried: &mut Option<usize>,
 ) -> Result<SyncOutcome, EngineError> {
     let retry = by == SyncCaller::Retry;
     let job = driver.job(id)?;
@@ -322,6 +370,19 @@ fn sync_with(
             }
             if *kind != ParkKind::RiskyDiff {
                 return Ok(SyncOutcome::Parked(text, Some(*kind)));
+            }
+            // The user approved this change, so an identical one under the same rules needs no second approve.
+            if let Some(files) = approval.and_then(|a| same_approved_change(driver, id, a)) {
+                return Ok(match driver.carry_approval(id, files)? {
+                    StageOutcome::Advanced(Stage::Approve) => {
+                        *carried = Some(files);
+                        SyncOutcome::Synced
+                    }
+                    _ => SyncOutcome::Parked(
+                        "final checks failed after sync".into(),
+                        Some(ParkKind::ChecksFailed),
+                    ),
+                });
             }
             let parked = driver.park_after_sync(id, &text);
             if let Err(err) = &parked {

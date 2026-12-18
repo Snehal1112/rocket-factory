@@ -1,6 +1,6 @@
 mod common;
 mod support;
-use common::Fixture;
+use common::{commit_file, Fixture};
 use support::{build, review, Scenario, TestResult, APPROVE, CHANGES};
 
 #[test]
@@ -313,6 +313,22 @@ fn approve_without_review_merges_and_the_ledger_says_so() {
         ledgers.contains("approved by the user without a review"),
         "{ledgers}"
     );
+}
+
+#[test]
+fn approve_prints_the_carry_over_line_and_merges() {
+    let fx = Fixture::with_risk_path("docs/**");
+    parked_without_review(&fx);
+    commit_file(&fx.root, "unrelated.txt", "other\n");
+    let out = fx
+        .run(&["approve", "1", "--without-review"])
+        .expect("approve");
+    assert!(
+        out.contains("your approval carried over (same 1 files, same contents)"),
+        "{out}"
+    );
+    let last = out.lines().last().expect("last line");
+    assert!(last.starts_with("merged"), "{out}");
 }
 
 fn branch_exists(fx: &Fixture, name: &str) -> bool {

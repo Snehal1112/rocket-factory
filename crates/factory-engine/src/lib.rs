@@ -93,8 +93,8 @@ pub use kb::{kb_prompt, kb_spec, parse_kb_reply, KbOutcome, KB_AGENT};
 pub use lease::{acquire_lease, lease_is_live, release_lease, Lease, LeaseError};
 pub use lock::{lock_board, BoardLock};
 pub use merge::{
-    merge_stage, park, park_with_parts, park_with_parts_resume, park_with_parts_target,
-    MergeResult, MAX_SYNCS,
+    merge_stage, merge_stage_approved, park, park_with_parts, park_with_parts_resume,
+    park_with_parts_target, Approval, ApprovedMerge, MergeResult, MAX_SYNCS,
 };
 pub use message::{driver_footers, fixed_message, MessageKind, MessageRequest};
 pub use minors::{minor_tickets_step, MINORS_FILE};

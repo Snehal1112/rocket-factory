@@ -1,7 +1,7 @@
 mod support;
 use factory_cli::CliError;
 use serde_json::Value;
-use support::{build, review, Scenario, TestResult, APPROVE};
+use support::{build, commit_files, review, Scenario, TestResult, APPROVE};
 
 /// A scenario with job 001 parked in needs-human.
 fn parked() -> Result<Scenario, Box<dyn std::error::Error>> {
@@ -30,6 +30,28 @@ fn approve_logs_operator_approve() -> TestResult {
     assert_eq!(found.len(), 1, "{lines:?}");
     assert_eq!(found[0]["without_review"], false);
     assert_eq!(found[0]["job_id"], "001");
+    Ok(())
+}
+
+#[test]
+fn approve_logs_the_carry_over_event() -> TestResult {
+    let sc = Scenario::new(
+        "",
+        vec![
+            build(vec![("secrets/token.txt", "x\n")], 1_000),
+            review(APPROVE),
+            review(APPROVE),
+        ],
+    )?;
+    sc.start(&sc.plan_b, false)?;
+    assert_eq!(sc.stage("001")?, "needs-human");
+    commit_files(&sc.root, &[("unrelated.txt", "other\n")], "move main")?;
+    let (out, lines) = factory_telemetry::capture("info", || sc.run(&["approve", "1"]));
+    let out = out?;
+    assert!(out.contains("your approval carried over"), "{out}");
+    let found = events(&lines, "merge.approval_carried");
+    assert_eq!(found.len(), 1, "{lines:?}");
+    assert_eq!(found[0]["files"], 1);
     Ok(())
 }
 

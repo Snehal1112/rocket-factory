@@ -350,6 +350,32 @@ impl Repo {
         Ok(paths_of(&self.tree_diff(base, head)?))
     }
 
+    /// `Some(n)` when the change `old_base..old_head` and the change `new_base..new_head`
+    /// touch the same `n` paths and every one of those files has the same blob and mode in
+    /// both heads, or is absent in both. `None` when they differ. Any git error is returned,
+    /// so callers can refuse.
+    pub fn same_change(
+        &self,
+        old_base: &str,
+        old_head: &str,
+        new_base: &str,
+        new_head: &str,
+    ) -> Result<Option<usize>> {
+        let old = self.changed_paths(old_base, old_head)?;
+        let new = self.changed_paths(new_base, new_head)?;
+        if old != new {
+            return Ok(None);
+        }
+        let old_tree = self.commit_of(old_head)?.tree()?;
+        let new_tree = self.commit_of(new_head)?.tree()?;
+        for path in &old {
+            if tree_entry(&old_tree, path)? != tree_entry(&new_tree, path)? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(old.len()))
+    }
+
     /// The best common ancestor of two revisions, as a sha.
     pub fn merge_base(&self, a: &str, b: &str) -> Result<String> {
         let a = self.commit_of(a)?.id();
@@ -440,6 +466,15 @@ impl Repo {
 const JOBS_REF_PREFIX: &str = "refs/factory/jobs/";
 /// The ref that keeps the base branch commit that holds the files of a job.
 const LANDED_REF_PREFIX: &str = "refs/factory/landed/";
+
+/// The blob id and file mode of `path` in `tree`, or `None` when the path is absent.
+fn tree_entry(tree: &git2::Tree<'_>, path: &str) -> Result<Option<(git2::Oid, i32)>> {
+    match tree.get_path(Path::new(path)) {
+        Ok(entry) => Ok(Some((entry.id(), entry.filemode()))),
+        Err(e) if e.code() == ErrorCode::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
 
 /// The job branch without its leading `factory/`, or the whole name when it has none.
 fn job_name(branch: &str) -> &str {

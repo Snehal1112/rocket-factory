@@ -11,9 +11,10 @@ use factory_core::{
 use factory_engine::notion::NotionClient;
 use factory_engine::{
     costs_path, create_job_with_spec_accepting, create_one_job_accepting, create_replacement,
-    find_draft, force_release_project_lease, gather_costs, lease_is_live, merge_stage, now_secs,
-    project_lease_status, remove_draft, run_job, run_series, set_draft_stage, start_draft, today,
-    Driver, MergeResult, Replacement, RepoTip, RunEnd, SpecMode, DEFAULT_LOCK_WAIT,
+    find_draft, force_release_project_lease, gather_costs, lease_is_live, merge_stage_approved,
+    now_secs, project_lease_status, remove_draft, run_job, run_series, set_draft_stage,
+    start_draft, today, Approval, Driver, MergeResult, Replacement, RepoTip, RunEnd, SpecMode,
+    DEFAULT_LOCK_WAIT,
 };
 
 use crate::cli::{Cli, Command, SpecCmd};
@@ -952,9 +953,20 @@ fn approve(
     };
     d.ledger(&job).ruling(&ruling)?;
     factory_engine::record_approve(&d, &job, gate.0, &gate.1, ApprovedBy::User);
-    Ok(match merge_stage(&d, id)? {
+    let approval = match (job.head, job.base) {
+        (Some(head), Some(base)) => Some(Approval { head, base }),
+        _ => None,
+    };
+    let merged = merge_stage_approved(&d, id, approval)?;
+    let line = match merged.result {
         MergeResult::Merged(sha) => outcome_lines::merged_line(Some(&sha)),
         MergeResult::Parked(reason) => outcome_lines::parked_line(&reason),
+    };
+    Ok(match merged.carried {
+        Some(n) => format!(
+            "the base moved, your approval carried over (same {n} files, same contents)\n{line}"
+        ),
+        None => line,
     })
 }
 

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use factory_core::{
-    gate_record::{GateKey, GateResult},
+    gate_record::{ApprovedBy, GateKey, GateResult},
     next_with_resume, open_blockers, park_summary, ParkKind, ParkPart, ParkRecord, ResumeAt, Stage,
 };
 
@@ -171,6 +171,21 @@ impl Engine<'_> {
             None => parts.extend(part_from_file(&self.job_dir, "checks.md", "Checks")),
         }
         self.park_with(kind, reason, parts)
+    }
+
+    /// Carries a user's approval over a sync that left the job's change identical. The final
+    /// checks run on the exact head, and a failure there parks or starts a fix round as usual.
+    /// It writes the user's records and never an automatic approve.
+    pub(crate) fn carry_approval(&self, files: usize) -> Result<StageOutcome, EngineError> {
+        if let Some(outcome) = self.final_gate()? {
+            return Ok(outcome);
+        }
+        self.set_stage(Stage::Approve, None, false)?;
+        let text = format!("approval carried over after sync: same {files} files, same contents");
+        self.ruling(&text)?;
+        self.gate_approve(GateResult::Pass, &text, ApprovedBy::User);
+        tracing::info!(event = "merge.approval_carried", job = %self.job_id, files);
+        Ok(StageOutcome::Advanced(Stage::Approve))
     }
 
     /// Records why the job parks, then parks it. Writing `park.json` is best effort.

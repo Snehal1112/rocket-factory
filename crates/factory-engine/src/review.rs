@@ -449,7 +449,7 @@ impl Engine<'_> {
 
     /// Re-runs the checks on the final head and applies the gates.
     /// Returns `Some` when it started a fix round or parked, and `None` when everything passed.
-    fn final_gate(&self) -> Result<Option<StageOutcome>, EngineError> {
+    pub(crate) fn final_gate(&self) -> Result<Option<StageOutcome>, EngineError> {
         let reused = self.reusable_checks()?;
         let commands: Vec<String> = match &reused {
             Some(commands) => commands.clone(),

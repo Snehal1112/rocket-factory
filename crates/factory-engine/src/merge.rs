@@ -6,10 +6,9 @@ use factory_git::{BaseState, MergeOutcome, Preflight};
 
 use crate::gate_record::{fail_key, offers_approve, record_gate, GateTarget};
 use crate::park::{evidence_or_reason, write_record};
+use crate::sync::sync_stage_approved;
 use crate::tickets::TicketsReport;
-use crate::{
-    now_secs, sync_stage, tick_plan, Driver, EngineError, MessageKind, StoreError, SyncOutcome,
-};
+use crate::{now_secs, tick_plan, Driver, EngineError, MessageKind, StoreError, SyncOutcome};
 
 pub const MAX_SYNCS: u32 = 2;
 
@@ -17,6 +16,20 @@ pub const MAX_SYNCS: u32 = 2;
 pub enum MergeResult {
     Merged(String),
     Parked(String),
+}
+
+/// What the user approved: the job head and the base it was built on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Approval {
+    pub head: String,
+    pub base: String,
+}
+
+/// The merge result, and the number of compared paths when the approval was carried over a sync.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovedMerge {
+    pub result: MergeResult,
+    pub carried: Option<usize>,
 }
 
 enum Step {
@@ -261,7 +274,32 @@ pub(crate) fn write_step_ledger(driver: &Driver, id: &str, step: &str, line: &st
 
 /// Merges the reviewed head into main, syncing first when main moved. Any failure parks the job.
 pub fn merge_stage(driver: &Driver, id: &str) -> Result<MergeResult, EngineError> {
-    match try_merge(driver, id) {
+    merge_stage_approved(driver, id, None).map(|merged| merged.result)
+}
+
+/// Like `merge_stage`. A sync that leaves the change of the `approval` identical keeps the approval,
+/// and `carried` then holds the number of compared paths.
+pub fn merge_stage_approved(
+    driver: &Driver,
+    id: &str,
+    approval: Option<Approval>,
+) -> Result<ApprovedMerge, EngineError> {
+    let mut carried = None;
+    let result = merge_with(driver, id, approval.as_ref(), &mut carried)?;
+    // A later park means the carried approval did not lead to a merge, so the caller says nothing.
+    if matches!(result, MergeResult::Parked(_)) {
+        carried = None;
+    }
+    Ok(ApprovedMerge { result, carried })
+}
+
+fn merge_with(
+    driver: &Driver,
+    id: &str,
+    approval: Option<&Approval>,
+    carried: &mut Option<usize>,
+) -> Result<MergeResult, EngineError> {
+    match try_merge(driver, id, approval, carried) {
         Ok(Step::Merged(sha, unsigned)) => {
             finish_merge(driver, id, &sha)?;
             tracing::info!(event = "merge.done", sha = %sha);
@@ -414,7 +452,12 @@ fn already_there(
     Ok(Step::Merged(base_sha.to_string(), None))
 }
 
-fn try_merge(driver: &Driver, id: &str) -> Result<Step, EngineError> {
+fn try_merge(
+    driver: &Driver,
+    id: &str,
+    approval: Option<&Approval>,
+    carried: &mut Option<usize>,
+) -> Result<Step, EngineError> {
     let repo = driver.repo();
     let main = repo.base_branch().to_string();
     for _ in 0..=MAX_SYNCS {
@@ -499,7 +542,7 @@ fn try_merge(driver: &Driver, id: &str) -> Result<Step, EngineError> {
                     Some(ResumeAt::Sync),
                 ));
             }
-            match sync_stage(driver, id)? {
+            match sync_stage_approved(driver, id, approval, carried)? {
                 SyncOutcome::Synced | SyncOutcome::UpToDate => continue,
                 // Failed checks keep their kind, so an earlier override does not cover the new head.
                 SyncOutcome::Parked(reason, Some(ParkKind::ChecksFailed)) => {

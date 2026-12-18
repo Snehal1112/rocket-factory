@@ -1007,3 +1007,172 @@ fn a_rework_after_a_landing_lands_again() {
     assert!(fx.main.join("docs/hello.txt").exists());
     assert!(fx.main.join("docs/rework.txt").exists());
 }
+
+const CARRIED: &str = "approval carried over after sync: same 1 files, same contents";
+
+/// A job that adds `docs/hello.txt` under a config where every `docs/**` change is risky.
+fn risky_job() -> common::MergeFixture {
+    let cfg = factory_core::Config {
+        risk_paths: vec!["docs/**".into()],
+        gate_record: true,
+        ..Default::default()
+    };
+    common::approved_job_config(common::approving_runner(6), cfg)
+}
+
+/// What the user approved on the fixture job.
+fn approval_of(fx: &common::MergeFixture) -> factory_engine::Approval {
+    let job = fx.driver.job(&fx.id).expect("job");
+    factory_engine::Approval {
+        head: job.head.expect("head"),
+        base: job.base.expect("base"),
+    }
+}
+
+fn ledger_text(fx: &common::MergeFixture) -> String {
+    let job = fx.driver.job(&fx.id).expect("job");
+    std::fs::read_to_string(fx.driver.job_dir(&job).join("progress.md")).expect("ledger")
+}
+
+fn assert_parked_risky(result: &MergeResult) {
+    match result {
+        MergeResult::Parked(why) => assert!(why.contains("risky"), "{why}"),
+        other => panic!("expected a park, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_approved_risky_job_merges_after_a_clean_sync() {
+    let fx = risky_job();
+    common::commit_file(&fx.main, "other.md", "o");
+    let approval = approval_of(&fx);
+    let out =
+        factory_engine::merge_stage_approved(&fx.driver, &fx.id, Some(approval)).expect("merge");
+    assert!(
+        matches!(out.result, MergeResult::Merged(_)),
+        "got {:?}",
+        out.result
+    );
+    assert_eq!(out.carried, Some(1));
+    let ledger = ledger_text(&fx);
+    assert!(ledger.contains(CARRIED), "{ledger}");
+}
+
+#[test]
+fn a_changed_touched_file_after_sync_parks_again() {
+    let fx = risky_job();
+    // The job also edits README.md below its first line, and main edits it above.
+    let wt = common::worktree_of(&fx);
+    let head = common::commit_file(&wt, "README.md", "hello\njob\n");
+    common::record_head(&fx, &head);
+    common::commit_file(&fx.main, "README.md", "main\nhello\n");
+    let approval = approval_of(&fx);
+    let out =
+        factory_engine::merge_stage_approved(&fx.driver, &fx.id, Some(approval)).expect("merge");
+    assert_parked_risky(&out.result);
+    assert_eq!(out.carried, None);
+}
+
+#[test]
+fn a_changed_override_file_after_sync_parks_again() {
+    let fx = risky_job();
+    common::commit_file(&fx.main, ".factory/override.toml", "# rules moved\n");
+    let approval = approval_of(&fx);
+    let out =
+        factory_engine::merge_stage_approved(&fx.driver, &fx.id, Some(approval)).expect("merge");
+    assert_parked_risky(&out.result);
+    assert_eq!(out.carried, None);
+}
+
+#[test]
+fn a_call_without_an_approval_parks_after_sync() {
+    let fx = risky_job();
+    common::commit_file(&fx.main, "other.md", "o");
+    let result = merge_stage(&fx.driver, &fx.id).expect("merge");
+    assert_parked_risky(&result);
+}
+
+#[test]
+fn a_git_error_while_comparing_parks_after_sync() {
+    let fx = risky_job();
+    common::commit_file(&fx.main, "other.md", "o");
+    let approval = factory_engine::Approval {
+        head: "deadbeef".into(),
+        base: approval_of(&fx).base,
+    };
+    let out =
+        factory_engine::merge_stage_approved(&fx.driver, &fx.id, Some(approval)).expect("merge");
+    assert_parked_risky(&out.result);
+    assert_eq!(out.carried, None);
+}
+
+#[test]
+fn a_carry_over_runs_the_final_gate() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // The check leaves an untracked file in the worktree, so the final gate cannot reuse its pass
+    // and runs it again. The second run fails.
+    let script = dir.path().join("check.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nif [ -e left-behind.tmp ]; then exit 1; fi\ntouch left-behind.tmp\n",
+    )
+    .expect("write");
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("chmod");
+    let cfg = factory_core::Config {
+        risk_paths: vec!["docs/**".into()],
+        checks: vec![factory_core::CheckRule {
+            paths: vec!["**".into()],
+            commands: vec![script.display().to_string()],
+            ..factory_core::CheckRule::default()
+        }],
+        ..Default::default()
+    };
+    let fx = common::approved_job_config(common::approving_runner(6), cfg);
+    common::commit_file(&fx.main, "other.md", "o");
+    let tip = common::main_tip(&fx.main);
+    let approval = approval_of(&fx);
+    let out =
+        factory_engine::merge_stage_approved(&fx.driver, &fx.id, Some(approval)).expect("merge");
+    match &out.result {
+        MergeResult::Parked(why) => assert!(why.contains("final checks"), "{why}"),
+        other => panic!("expected a park, got {other:?}"),
+    }
+    assert_eq!(out.carried, None);
+    assert_eq!(common::main_tip(&fx.main), tip);
+}
+
+#[test]
+fn a_carry_over_writes_the_gate_line_and_the_event() {
+    use factory_core::gate_record::{ApprovedBy, GateKey, GateResult};
+    let fx = risky_job();
+    common::commit_file(&fx.main, "other.md", "o");
+    let approval = approval_of(&fx);
+    let (res, lines) = factory_telemetry::capture("info", || {
+        factory_engine::merge_stage_approved(&fx.driver, &fx.id, Some(approval))
+    });
+    assert!(matches!(res.expect("merge").result, MergeResult::Merged(_)));
+    let events: Vec<_> = lines
+        .iter()
+        .filter(|l| l["event"] == "merge.approval_carried")
+        .collect();
+    assert_eq!(events.len(), 1, "{lines:?}");
+    assert_eq!(events[0]["files"], 1);
+    let job = fx.driver.job(&fx.id).expect("job");
+    let gates = factory_core::gate_record::read(&fx.driver.job_dir(&job));
+    let approves: Vec<_> = gates
+        .iter()
+        .filter(|l| l.gate == GateKey::Approve)
+        .collect();
+    assert!(
+        approves.iter().any(|l| l.result == GateResult::Pass
+            && l.by == Some(ApprovedBy::User)
+            && l.detail == CARRIED),
+        "{gates:?}"
+    );
+    assert!(
+        !approves.iter().any(|l| l.by == Some(ApprovedBy::Auto)),
+        "{gates:?}"
+    );
+    assert!(!ledger_text(&fx).contains("auto-merge approved"));
+}

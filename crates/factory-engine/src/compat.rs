@@ -817,6 +817,14 @@ impl Driver {
     pub fn apply(&self, id: &str, outcome: &ReviewOutcome) -> Result<StageOutcome, EngineError> {
         self.with_engine(id, |e| e.apply_decision(outcome))
     }
+    /// Carries a user's approval over a sync, runs the final checks and moves the job to approve.
+    pub(crate) fn carry_approval(
+        &self,
+        id: &str,
+        files: usize,
+    ) -> Result<StageOutcome, EngineError> {
+        self.with_engine(id, |e| e.carry_approval(files))
+    }
     /// Parks a job whose sync review found a risky diff. It runs the final checks and writes the full card.
     pub fn park_after_sync(&self, id: &str, reason: &str) -> Result<StageOutcome, EngineError> {
         self.with_engine(id, |e| e.park_after_sync(reason))
