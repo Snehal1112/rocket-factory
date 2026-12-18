@@ -57,8 +57,11 @@ factory approve 136
 /// What the user approved: the job head and the base it was built on.
 pub struct Approval { pub head: String, pub base: String }
 
+/// The merge result, and the number of compared paths when the approval was carried over.
+pub struct ApprovedMerge { pub result: MergeResult, pub carried: Option<usize> }
+
 pub fn merge_stage_approved(driver: &Driver, id: &str, approval: Option<Approval>)
-    -> Result<MergeResult, EngineError>
+    -> Result<ApprovedMerge, EngineError>
 ```
 
 `merge_stage(driver, id)` stays and calls the new function with `None`. `commands.rs` passes `Some(Approval { head: job.head, base: job.base })`, read before the merge. The context is passed through `try_merge` and `sync_with`; it is never written to disk. Every caller other than `approve` passes `None`, so no other path changes.
@@ -94,8 +97,8 @@ A carried-over approval writes three records and prints one line:
 
 - Ledger ruling: `approval carried over after sync: same <n> files, same contents`.
 - Gate line: `approve` with result `pass`, `by: user`, detail `approval carried over after sync: same <n> files, same contents`, through `record_approve`.
-- Event: the `operator.approve` event gets `carried_over = true` (logged only after the command succeeds, as today).
-- Output: the command prints `the base moved, your approval carried over (same <n> files, same contents)` before the merge line.
+- Event: the engine logs `merge.approval_carried` with `job` and `files` at the moment it carries the approval over. (`operator.approve` is logged before the merge runs, so it cannot know.)
+- Output: the command prints `the base moved, your approval carried over (same <n> files, same contents)` before the merge line, from `ApprovedMerge::carried`.
 
 `<n>` is the number of paths in the compared set.
 
@@ -140,7 +143,7 @@ Engine tests in `crates/factory-engine/tests/merge.rs`, built like the existing 
 CLI tests in `crates/factory-cli/tests`:
 
 - `approve_prints_the_carry_over_line_and_merges` in `new_to_merged.rs`, next to the risky approve test.
-- `approve_event_carries_carried_over_true` in `operator_events.rs`.
+- `approve_logs_the_carry_over_event` in `operator_events.rs`.
 
 Commands: `cargo test -j4 -p factory-git`, `cargo test -j4 -p factory-engine`, `cargo test -j4 -p factory-cli`, then `cargo fmt` and `cargo clippy -j4 -p factory-engine -p factory-git -p factory-cli`.
 
@@ -149,7 +152,7 @@ Commands: `cargo test -j4 -p factory-git`, `cargo test -j4 -p factory-engine`, `
 - `crates/factory-git/src/repo.rs`: `same_change` and its tests.
 - `crates/factory-engine/src/merge.rs`, `sync.rs`: `Approval`, `merge_stage_approved`, the carry-over in `sync_with`, the records.
 - `crates/factory-engine/src/gate_record.rs`: the carry-over detail, through `record_approve`.
-- `crates/factory-cli/src/commands.rs`: pass the approval, print the line, set the event field.
+- `crates/factory-cli/src/commands.rs`: pass the approval and print the line.
 - Tests as listed.
 - `docs/reference/software-factory.md`: a paragraph in the merge and approve sections.
 
@@ -157,7 +160,7 @@ Commands: `cargo test -j4 -p factory-git`, `cargo test -j4 -p factory-engine`, `
 
 - Default-deny: any doubt (an error, an absent value, a different path set) parks the job as today.
 - Git stays behind `factory_git::Repo` (git2, no shell).
-- The approval is never written to disk, and no new board or ledger field is required. The event field is optional.
+- The approval is never written to disk, and no new board or ledger field is required. The new event is optional output.
 - Board, ledger and events are written only by the driver.
 - Cargo runs with `-j4`, per crate, never `--workspace`.
 - `crates/factory-engine/src/merge.rs`, `sync.rs` and `crates/factory-cli/src/commands.rs` are risk paths, so the job will park for the user's approval.
@@ -168,7 +171,7 @@ Commands: `cargo test -j4 -p factory-git`, `cargo test -j4 -p factory-engine`, `
 - A sync that changes any touched file, adds or removes a touched path, or changes `.factory/override.toml` still parks with `after sync: risky diff`.
 - A carry-over runs the final gate on the exact head and merges nothing when it fails.
 - A caller without an approval (`retry`, `run`) behaves as today.
-- A carry-over writes the ledger ruling and the `approve: pass` gate line with `by: user`, sets `carried_over = true` on `operator.approve`, and prints the one extra line.
+- A carry-over writes the ledger ruling and the `approve: pass` gate line with `by: user`, logs `merge.approval_carried`, and prints the one extra line.
 - `same_change` is false on any git error.
 
 ## Out of scope
