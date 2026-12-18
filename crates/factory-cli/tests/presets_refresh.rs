@@ -165,6 +165,58 @@ fn the_refresh_output_is_byte_identical() {
     assert_eq!(run(&home, &["refresh"]), expected.join("\n"));
 }
 
+/// A source folder whose rust config is newer than the text built into the binary.
+fn stale_source(tmp: &std::path::Path) -> std::path::PathBuf {
+    let source = tmp.join("src");
+    preset::seed(&source).expect("seed");
+    std::fs::write(source.join("rust/config.toml"), "# newer\n").expect("edit");
+    source
+}
+
+#[test]
+fn a_stale_build_refuses_and_writes_nothing() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let home = Home::at(tmp.path().join("home"));
+    let source = stale_source(tmp.path());
+    let err = presets::refresh_from(&home, false, false, &source).expect_err("stale");
+    let text = err.to_string();
+    assert!(text.contains("this build is older"), "{text}");
+    assert!(text.contains("--allow-stale"), "{text}");
+    assert!(text.contains("rust/config.toml"), "{text}");
+    assert!(text.contains("1 files differ"), "{text}");
+    assert!(
+        text.contains(&source.display().to_string()),
+        "names the source: {text}"
+    );
+    assert!(!home.presets_dir().exists(), "nothing is written");
+}
+
+#[test]
+fn allow_stale_refreshes_anyway() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let home = Home::at(tmp.path().join("home"));
+    let source = stale_source(tmp.path());
+    presets::refresh_from(&home, false, true, &source).expect("allowed");
+    assert!(home.presets_dir().exists());
+}
+
+#[test]
+fn force_does_not_allow_a_stale_build() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let home = Home::at(tmp.path().join("home"));
+    let source = stale_source(tmp.path());
+    let err = presets::refresh_from(&home, true, false, &source).expect_err("stale");
+    assert!(err.to_string().contains("this build is older"), "{err}");
+}
+
+#[test]
+fn a_missing_source_folder_refreshes_as_before() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let home = Home::at(tmp.path().join("home"));
+    presets::refresh_from(&home, false, false, &tmp.path().join("nope")).expect("refresh");
+    assert!(home.presets_dir().exists());
+}
+
 #[test]
 fn refresh_adds_the_python_preset_to_an_older_home() {
     let tmp = tempfile::tempdir().expect("tmp");

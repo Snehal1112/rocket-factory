@@ -275,6 +275,46 @@ fn read_existing(path: &Path) -> Result<Option<Vec<u8>>, CoreError> {
     }
 }
 
+/// The presets folder of the checkout this build came from.
+pub fn build_source_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("presets")
+}
+
+/// Names, relative to the presets folder, of the files that differ between the text in the
+/// binary and the files under `source`. Empty when `source` is not a directory.
+pub fn stale_files(source: &Path) -> Vec<String> {
+    if !source.is_dir() {
+        return Vec::new();
+    }
+    let mut stale = Vec::new();
+    for name in PRESET_NAMES {
+        let Some(p) = embedded(name) else { continue };
+        let files = files_of(source, p);
+        for (path, text, _, rel) in &files {
+            if std::fs::read(path).ok().as_deref() != Some(text.as_bytes()) {
+                stale.push(rel.clone());
+            }
+        }
+        let config = source.join(name).join("config.toml");
+        let agents = std::fs::read_dir(source.join(name).join("agents"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "md"));
+        for path in std::iter::once(config).chain(agents) {
+            if path.is_file() && !files.iter().any(|(known, ..)| *known == path) {
+                if let Ok(rel) = path.strip_prefix(source) {
+                    stale.push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+    }
+    stale.sort();
+    stale.dedup();
+    stale
+}
+
 /// Writes every embedded preset file that is missing and records hashes in the manifest.
 ///
 /// Existing files are never touched. The manifest holds the hash of every file written or found
@@ -1202,6 +1242,67 @@ mod tests {
                 "{rel}"
             );
         }
+    }
+
+    #[test]
+    fn a_source_that_matches_the_build_is_not_stale() {
+        let dir = tempfile::tempdir().expect("tmp");
+        seed(dir.path()).expect("seed");
+        assert!(stale_files(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_changed_source_file_is_stale() {
+        let dir = tempfile::tempdir().expect("tmp");
+        seed(dir.path()).expect("seed");
+        std::fs::write(dir.path().join("rust/config.toml"), "# newer\n").expect("edit");
+        assert_eq!(
+            stale_files(dir.path()),
+            vec!["rust/config.toml".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_source_file_that_is_not_embedded_is_stale() {
+        let dir = tempfile::tempdir().expect("tmp");
+        seed(dir.path()).expect("seed");
+        std::fs::write(dir.path().join("rust/agents/extra.md"), "# extra\n").expect("write");
+        assert_eq!(
+            stale_files(dir.path()),
+            vec!["rust/agents/extra.md".to_string()]
+        );
+    }
+
+    #[test]
+    fn an_embedded_file_missing_from_the_source_is_stale() {
+        let dir = tempfile::tempdir().expect("tmp");
+        seed(dir.path()).expect("seed");
+        std::fs::remove_file(dir.path().join("go/agents/factory-kb-refresher.md")).expect("rm");
+        assert_eq!(
+            stale_files(dir.path()),
+            vec!["go/agents/factory-kb-refresher.md".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_missing_source_folder_is_not_stale() {
+        let dir = tempfile::tempdir().expect("tmp");
+        assert!(stale_files(&dir.path().join("nope")).is_empty());
+    }
+
+    #[test]
+    fn the_legacy_folder_is_ignored() {
+        let dir = tempfile::tempdir().expect("tmp");
+        seed(dir.path()).expect("seed");
+        std::fs::create_dir_all(dir.path().join("legacy/agents")).expect("mkdir");
+        std::fs::write(dir.path().join("legacy/old.md"), "# old\n").expect("write");
+        std::fs::write(dir.path().join("legacy/agents/old.md"), "# old\n").expect("write");
+        assert!(stale_files(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn the_checked_in_presets_match_the_build() {
+        assert!(stale_files(&build_source_dir()).is_empty());
     }
 
     #[test]

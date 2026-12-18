@@ -361,6 +361,9 @@ pub enum PresetsCmd {
         /// Overwrite files that were edited by hand.
         #[arg(long)]
         force: bool,
+        /// Refresh even when this build is older than the presets in its source checkout.
+        #[arg(long)]
+        allow_stale: bool,
     },
 }
 

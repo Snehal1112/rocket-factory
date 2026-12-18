@@ -145,7 +145,7 @@ Before you roll back past v0.5.0, retry or rework every job that shows `failed` 
 
 ## Refreshing seeded presets
 
-`factory presets refresh [--force]` brings `<home>/presets/` up to the text built into the binary. It needs no
+`factory presets refresh [--force] [--allow-stale]` brings `<home>/presets/` up to the text built into the binary. It needs no
 repository. Run it after you upgrade the factory, because a home seeded by an older version keeps the old
 builder and reviewer agents, and the driver now expects the new builder reply format.
 
@@ -158,6 +158,14 @@ For each built-in preset file the command does one of four things and prints a l
 
 Refused files do not make the command fail. To overwrite them, run `factory presets refresh --force`. This
 discards your edits, so copy them first.
+
+The command refuses to run from a stale build. If the preset files in the checkout the binary was built from
+(`crates/factory-core/presets`) differ from the text built into the binary, it exits non-zero and writes nothing,
+not even the manifest. The message names the source folder, the number of files that differ and the first one:
+`this build is older than the presets in <source> (<n> files differ, first: <name>); run cargo build -j4 -p
+factory-cli, or pass --allow-stale`. Rebuild, or pass `--allow-stale` to refresh anyway. `--force` does not imply
+`--allow-stale`, because `--force` is about files edited by hand and `--allow-stale` is about the build. A source
+folder that no longer exists, such as a deleted worktree or a binary copied to another machine, skips the check.
 
 The command only writes under `<home>/presets/`. It never touches a project override under
 `<home>/projects/<name>/` or a repo override under `.factory/`.
