@@ -59,7 +59,7 @@
 
 - [ ] **Step 3: Implement** the build script, `lookup`, the `--ui` flag (parsed like the existing flags in `main.rs`, `check_ui` called before binding the port, message printed and non-zero exit on `Err`) and the route: with `Ui::V1`, `route_request` tries `lookup` after the API routes and skips the old asset table. The flag works in both `--root` and `--home` mode.
 
-- [ ] **Step 4: Run** `cargo test -j4 --manifest-path dashboard/Cargo.toml` and `bash dashboard/tests/smoke.sh`, with no `dashboardv1/dist/` present. Expected: PASS, 0 failed.
+- [ ] **Step 4: Run** `cargo test -j4 --manifest-path dashboard/Cargo.toml`, with no `dashboardv1/dist/` present. The driver runs `bash dashboard/tests/smoke.sh` as a check; do not run `bash` yourself. Expected: PASS, 0 failed.
 
 ### Task 2: The scaffold builds and carries the theme
 
