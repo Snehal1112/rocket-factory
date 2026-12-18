@@ -17,7 +17,7 @@
 - The old frontend and its tests are not changed. `node --test dashboard/tests/*.test.js` keeps passing.
 - The token must not appear in any built asset, any page reply, any header or any log line. Home-mode checks use a known fake token in a scratch factory home, never the real `~/.factory/api.token`.
 - Screenshots go to a scratch folder printed by the script, never into git.
-- The dev proxy rewrites `Host` and `Origin` so the Rust checks (loopback Host, `Origin` equal to `http://<Host>`) pass unchanged.
+- The dev proxy keeps both write checks in force. Caddy first accepts only a loopback `Host` on its own port, lets a write through only when `Origin` equals `http://<that Host>`, and answers 403 otherwise; only then does it rewrite `Host` and `Origin` to the Rust dashboard's address.
 - Docs go in `docs/` (reference) and `dashboardv1/README.md`; the root `CLAUDE.md` is not changed.
 
 ## Review Focus
@@ -26,7 +26,7 @@
 2. The log notice when a log line was skipped. The user expects the notice text from the old page. Pinned by `skipped_lines_show_the_notice`.
 3. Dark mode. Every token must match the old page. Pinned by `tokens_match_in_dark`.
 4. The fake token searched in every built file. Pinned by `no_built_asset_contains_the_token`.
-5. A write through the dev proxy. The user expects the same 200 as direct. Pinned by the dev-proxy check in `smoke-v1.sh`.
+5. A write through the dev proxy with a foreign `Origin` or `Host`. The user expects 403, while a same-origin write gets the same status as direct. Pinned by `a_foreign_origin_write_through_the_proxy_is_403` and `a_same_origin_write_through_the_proxy_matches_direct` in `smoke-v1.sh`.
 
 ## File Structure
 
@@ -78,9 +78,9 @@
 - Modify: `dashboard/README.md`, `docs/reference/software-factory.md` (dashboard section), `docs/README.md` if it lists dashboard docs
 
 **Interfaces:**
-- Produces: `smoke-v1.sh` that builds `dashboardv1`, rebuilds the dashboard so `dist/` is embedded, starts the server with `--ui v1` and `--root`, and again with `--home` against a stub factoryd the way `smoke-home.sh` does, and checks: `/` is 200 with the CSP header, a hashed asset is 200, `/app.js` is 404, `/api/state` matches the old shape, the fake token is in no reply, and one write through the dev proxy returns the same status as a direct write. `dev.sh` starts Vite and Caddy.
+- Produces: `smoke-v1.sh` that builds `dashboardv1`, rebuilds the dashboard so `dist/` is embedded, starts the server with `--ui v1` and `--root`, and again with `--home` against a stub factoryd the way `smoke-home.sh` does, and checks: `/` is 200 with the CSP header, a hashed asset is 200, `/app.js` is 404, `/api/state` matches the old shape, the fake token is in no reply, a write through the dev proxy with a foreign `Origin` gets 403, one with a foreign `Host` gets 403, and a same-origin write returns the same status as a direct write. `dev.sh` starts Vite and Caddy.
 
-- [ ] **Step 1: Write the script** with the same `pass`, `fail`, `check` helpers as `smoke-home.sh`. The Caddyfile sends `/api/*` to `127.0.0.1:8765` with `header_up Host 127.0.0.1:8765` and `header_up Origin http://127.0.0.1:8765`, and everything else to Vite.
+- [ ] **Step 1: Write the script** with the same `pass`, `fail`, `check` helpers as `smoke-home.sh`. The Caddyfile first answers 403 for any request whose `Host` is not `127.0.0.1:<proxy port>` or `localhost:<proxy port>`, and for any method other than GET and HEAD whose `Origin` is not exactly `http://<Host>`. Only then does it send `/api/*` to `127.0.0.1:8765` with `header_up Host 127.0.0.1:8765` and `header_up Origin http://127.0.0.1:8765`, and everything else to Vite.
 - [ ] **Step 2: Run** `bash dashboard/tests/smoke-v1.sh`, `bash dashboard/tests/smoke.sh` and `bash dashboard/tests/smoke-home.sh`. Expected: every line PASS, exit 0.
 - [ ] **Step 3: Write the docs.** `dashboardv1/README.md`: run in development, build and embed, the `--ui` flag, how the theme rule works, the CSP findings and the visual check. `dashboard/README.md`: the `--ui` flag and the endpoint table for the new frontend. `software-factory.md`: one paragraph in the dashboard section. State that the default stays the old frontend, and that switching is the owner's call.
 - [ ] **Step 4: Run** `bun run typecheck && bun run lint && bun run test && bun run test:e2e && bun run build`, then `cargo test -j4 --manifest-path dashboard/Cargo.toml`, `cargo clippy -j4 --manifest-path dashboard/Cargo.toml --all-targets -- -D warnings` and `node --test dashboard/tests/*.test.js`. Expected: all pass.

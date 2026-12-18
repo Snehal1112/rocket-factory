@@ -62,7 +62,7 @@ The New job form keeps every field it has today, including the optional model, s
 
 ## How it runs
 
-Development: Vite dev server with hot reload, and the Rust dashboard running separately. The dev proxy is Caddy, as the 2026-10-18 draft decided: `/api/*` goes to the Rust dashboard and everything else to Vite, with `Host` and `Origin` rewritten so the Rust checks stay unchanged. The Caddyfile and a one-line start script live in `dashboardv1/`.
+Development: Vite dev server with hot reload, and the Rust dashboard running separately. The dev proxy is Caddy, as the 2026-10-18 draft decided: `/api/*` goes to the Rust dashboard and everything else to Vite, with the dashboard's two write checks kept in force, not bypassed. Caddy itself denies by default: it accepts only a loopback `Host` on its own port, lets a write (any method but GET and HEAD) through only when `Origin` is exactly `http://<that Host>`, and answers 403 otherwise. Only requests that pass are forwarded, with `Host` and `Origin` rewritten to the Rust dashboard's own loopback address. The Caddyfile and a one-line start script live in `dashboardv1/`.
 
 Static build: `bun run build` writes plain files to `dashboardv1/dist/`. The Rust dashboard embeds them at compile time, so the binary serves only files that were in `dist/` at build time and maps no request path to the file system. A build script reads `dashboardv1/dist/` if it exists and generates a table of path, content type and bytes with `include_bytes!`; with no `dist/` it generates an empty table, so a Rust build without the frontend still compiles and serves the old page only. No new crate is added. Every reply carries the same security headers. The server picks the frontend by a run-time flag, `--ui <classic|v1>`, defaulting to `classic` (the old one) (my call on the flag name). Selecting `v1` on a build with no embedded files stops the server at start with a message that says to run `bun run build` and rebuild. Only one frontend is served per run (my call). With `v1` selected, `/` serves its `index.html`, its hashed `/assets/*` files are served, and the old asset paths (`/app.js` and the others) are not served. The `/api/*` routes and the security headers are identical in both.
 
@@ -137,7 +137,7 @@ All items in the parity checklist work against the demo seed in both modes, all 
 ## Risks
 
 - A Radix or shadcn part needs inline styles in markup. The spike in constraint 2 finds this first.
-- The Caddy `Host` and `Origin` rewrite must match what Rust checks, or writes fail in development only.
+- The Caddy rewrite must match what Rust checks, or writes fail in development only, and Caddy's own check must stay strict, or the proxy becomes a way around the CSRF and DNS rebinding checks. A smoke check covers both.
 - Tailwind's preflight reset changes element defaults. It applies only inside the new app, which has its own page, so the old page is unaffected.
 
 ## Acceptance criteria
