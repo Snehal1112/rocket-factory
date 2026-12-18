@@ -16,7 +16,7 @@
 - Everything in plan 01's constraints still holds (Bun only, pinned versions, short comments that end with a period, no emojis, file names without `csp`, `auth`, `secret` or `trust`).
 - Payload contracts do not change. A missing or empty value is an empty view. Unknown fields are ignored and unknown or bad optional values are dropped, never thrown.
 - Errors from the API are `{"error":{"code","message"}}`. Dashboard-own codes are `token_missing`, `token_rejected`, `api_unreachable`, `api_timeout`, `api_error`, `forbidden`, `unsupported_media_type`.
-- Poll intervals: state 1000 ms, version 60000 ms. A write waits at most 70 s and is never retried; `api_timeout` says it may have completed.
+- Poll intervals: state 1000 ms, version 60000 ms. The dashboard server ends a write at 70 s and answers `api_timeout`; the browser sets no abort. A write is never retried, and `api_timeout` says it may have completed.
 - Rework notes are one line, at most 200 characters. Slug matches `^[a-z0-9][a-z0-9-]{0,63}$`, model matches `^[A-Za-z0-9._-]{1,64}$`, paths must be absolute.
 - Retry is a write route in home mode (`POST api/projects/<project>/jobs/<id>/retry`, success text "Queued a retry of job <id>") and also a copyable `factory retry <id>` chip. `jobPathFor` accepts approve, retry, rework and cancel.
 - The old files `dashboard/static/*.js` and `dashboard/tests/*.test.js` are read only.
@@ -25,9 +25,9 @@
 
 1. A board from an older factory with no `stage_history`, `series`, `gates` or `provider`. The user expects the card to render with those parts absent. Pinned by `an_old_board_parses_with_defaults`.
 2. A reply arriving after the user switched project tabs. The user expects it to be dropped. Pinned by `a_reply_for_another_project_is_dropped`.
-3. A write that gets no answer in 70 s. The user expects `api_timeout` and no retry. Pinned by `a_write_timeout_is_not_retried`.
+3. A write the server ends with `api_timeout`. The user expects that code shown and no second request. Pinned by `a_write_timeout_is_not_retried`.
 4. An unknown stage on a job. The user expects a stray column, not a crash. Pinned by `an_unknown_stage_goes_to_the_stray_group`.
-5. Approving a needs-human job whose code review is missing. The user expects the `without_review` flag in the body. Pinned by `approve_without_review_sets_the_flag`.
+5. Approving a needs-human job whose code review is missing. The user expects factoryd's 409 shown as an error and no `without_review` in the body. Pinned by `approve_never_sends_without_review`.
 
 ## File Structure
 
@@ -50,11 +50,11 @@
 - Create: `dashboardv1/src/api/schemas.ts`, `types.ts`, `client.ts`, `hooks.ts`, `dashboardv1/tests/api.test.ts`, `dashboardv1/tests/fixtures/*.json`
 
 **Interfaces:**
-- Produces: `StateView`, `Job`, `SpecCard`, `DraftCard`, `ParkView`, `Project`, `BudgetUsage` types; `parseState(input: unknown): StateView`; `detectMode(): Promise<"root" | "home">` (404 on `GET /api/projects` is root); `class ApiError { code: string; message: string; status: number }`; `errorText(data: unknown, status: number): string`; `postApi(path: string, body: unknown): Promise<unknown>` (JSON, 70 s abort, maps `unauthorized` and the codes above); `acceptReply(startedFor: string | null, selected: string | null): boolean`; hooks `useMode()`, `useProjects()`, `useState(project)`, `useBudget()`, `useVersion()`, `usePark(project, id)`.
+- Produces: `StateView`, `Job`, `SpecCard`, `DraftCard`, `ParkView`, `Project`, `BudgetUsage` types; `parseState(input: unknown): StateView`; `detectMode(): Promise<"root" | "home">` (404 on `GET /api/projects` is root); `class ApiError { code: string; message: string; status: number }`; `errorText(data: unknown, status: number): string`; `postApi(path: string, body?: unknown): Promise<unknown>` (JSON, no browser abort, passes the server's error code through, maps `unauthorized` and the codes above); `acceptReply(startedFor: string | null, selected: string | null): boolean`; hooks `useMode()`, `useProjects()`, `useState(project)`, `useBudget()`, `useVersion()`, `usePark(project, id)`.
 
 - [ ] **Step 1: Record fixtures.** Run `dashboard/tests/seed-demo.sh` into a scratch folder, start the old server on it, and save `GET /api/state` as `fixtures/state-demo.json`. Add `fixtures/state-old.json` (a board with only `id`, `slug`, `stage`, `feature`) and `fixtures/state-unknown.json` (extra fields, a bad `tokens` value and an unknown stage).
 
-- [ ] **Step 2: Write the failing tests** in `api.test.ts`: `an_old_board_parses_with_defaults`, `unknown_fields_are_ignored`, `a_bad_optional_value_is_dropped`, `an_unknown_stage_goes_to_the_stray_group` (here only that `parseState` keeps the stage string), `a_reply_for_another_project_is_dropped`, `a_write_timeout_is_not_retried` (fake timers; one request only, error code `api_timeout`), `detectMode_is_root_on_404_and_home_on_200`, and one test per error code in `errorText`. Port the cases of `dashboard/tests/projects.test.js` that cover `errorText`, `acceptReply` and the version and budget text helpers; those helpers move to `lib/format.ts` later but their tests belong here until `lib/format.ts` exists.
+- [ ] **Step 2: Write the failing tests** in `api.test.ts`: `an_old_board_parses_with_defaults`, `unknown_fields_are_ignored`, `a_bad_optional_value_is_dropped`, `an_unknown_stage_goes_to_the_stray_group` (here only that `parseState` keeps the stage string), `a_reply_for_another_project_is_dropped`, `a_write_timeout_is_not_retried` (a fake reply with code `api_timeout`; one request only, the code is passed through), `detectMode_is_root_on_404_and_home_on_200`, and one test per error code in `errorText`. Port the cases of `dashboard/tests/projects.test.js` that cover `errorText`, `acceptReply` and the version and budget text helpers; those helpers move to `lib/format.ts` later but their tests belong here until `lib/format.ts` exists.
 
 - [ ] **Step 3: Run** `bun run test` and expect FAIL.
 
@@ -71,7 +71,7 @@
 - Consumes: `Job` from `api/types.ts`.
 - Produces: `jobActions(job: Job): Action[]` with `type Action = "approve" | "rework" | "cancel" | "retry"`; `canRetry(job)`, `retryApprove(job)`, `retryRework(job)`, `approveBlocked(job)`, `approveCommand(job)`, `reviewMissing(job)`, `openChanges(job)`, `checksFailed(job)`, `nothingToMerge(job)`, `changesNotice(job)`; `buildCreateBody(form)`, `buildReworkBody(note)`, `buildWaiveBody(reason)`, `buildOverrideBody(reason, blockersOpen)`, `buildCancelBody(reason, force)`, `dialogView(action, id, job)`, `overrideWarning(job)`, `cancelTitle(job)`; `jobPathFor(project: string | null, id: string, action: string): string`.
 
-- [ ] **Step 1: Write the failing tests.** Port every case of `dashboard/tests/projects.test.js` that covers `jobActions`, `dialogBody`, `dialogView`, the `build*Body` functions, `cancelTitle`, `overrideWarning` and `jobPathFor`, and every case of `dashboard/tests/board.test.js` that covers `canRetry`, `retryApprove`, `retryRework`, `approveBlocked`, `approveCommand`, `reviewMissing`, `openChanges`, `checksFailed`, `nothingToMerge` and `changesNotice`. Keep the old test names. Add `approve_without_review_sets_the_flag` and `retry_maps_to_a_write_path` (`jobPathFor("p", "001", "retry")` is `api/projects/p/jobs/001/retry`, and a bad action is null).
+- [ ] **Step 1: Write the failing tests.** Port every case of `dashboard/tests/projects.test.js` that covers `jobActions`, `dialogBody`, `dialogView`, the `build*Body` functions, `cancelTitle`, `overrideWarning` and `jobPathFor`, and every case of `dashboard/tests/board.test.js` that covers `canRetry`, `retryApprove`, `retryRework`, `approveBlocked`, `approveCommand`, `reviewMissing`, `openChanges`, `checksFailed`, `nothingToMerge` and `changesNotice`. Keep the old test names. Add `approve_never_sends_without_review` (an approve body has no `without_review`, and has `head` when given) and `retry_maps_to_a_write_path` (`jobPathFor("p", "001", "retry")` is `api/projects/p/jobs/001/retry`, and a bad action is null).
 
 - [ ] **Step 2: Run** `bun run test actions` and expect FAIL.
 
