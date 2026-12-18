@@ -23,7 +23,7 @@ export function Column({ column, now, specs, onAction, onPark }: Props) {
         ) : null}
         <span className="ml-auto rounded-full bg-muted px-2 text-xs">{column.count}</span>
       </h2>
-      <div className="grid gap-2">
+      <div className="grid gap-[0.6rem]">
         {column.count === 0 ? <p className="text-muted-foreground">Nothing here</p> : null}
         {column.drafts.map((draft) => (
           <DraftCardView key={draft.slug} draft={draft} />

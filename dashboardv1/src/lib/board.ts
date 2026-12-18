@@ -11,16 +11,6 @@ export const STAGES: Stage[] = [
   { key: "needs-human", title: "Needs human", sub: "Waiting for your call" },
 ];
 
-// The left border colour of a card, by stage.
-export const STAGE_BORDER: Record<string, string> = {
-  spec: "border-l-untested",
-  build: "border-l-attention",
-  review: "border-l-primary",
-  approve: "border-l-primary",
-  merged: "border-l-success",
-  "needs-human": "border-l-destructive",
-};
-
 export const MERGED_LIMIT = 10;
 export const STRAY_KEY = "unknown";
 

@@ -1,6 +1,18 @@
 import type { DraftCard } from "@/api/types";
 import { CopyChip } from "@/features/commands/CopyChip";
 import { formatAge, formatStamp } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import {
+  CARD,
+  FEATURE,
+  HEAD,
+  JOB_DATE,
+  JOB_ID,
+  META,
+  STAGE_CARD,
+  SUMMARY,
+  TAG,
+} from "./parts/styles";
 
 const DRAFT_STAGES: Record<string, string> = {
   interviewing: "Interviewing",
@@ -15,43 +27,40 @@ export function DraftCardView({ draft }: { draft: DraftCard }) {
   const stage = Object.hasOwn(DRAFT_STAGES, draft.stage) ? DRAFT_STAGES[draft.stage] : draft.stage;
   const fromIssue = Number.isInteger(draft.issue) && (draft.issue ?? 0) > 0;
   return (
-    <article
-      data-draft={draft.slug}
-      className="rounded-lg border border-l-4 border-l-untested bg-card p-3"
-    >
-      <header className="flex flex-wrap items-baseline gap-2 text-xs text-muted-foreground">
-        <span className="font-semibold text-foreground">{draft.slug}</span>
-        <span>Draft</span>
-        {fromIssue ? (
-          <span className="rounded-full bg-muted px-1.5 text-[10.5px] lowercase">
-            issue #{draft.issue}
+    <article data-draft={draft.slug} className={cn(CARD, STAGE_CARD.spec, "border-dashed")}>
+      <header className={HEAD}>
+        <span className={JOB_ID}>{draft.slug}</span>
+        <span className="font-medium text-muted-foreground">Draft</span>
+        {fromIssue ? <span className={TAG}>issue #{draft.issue}</span> : null}
+        {draft.stale ? (
+          <span className="h-5 whitespace-nowrap rounded-full border border-attention bg-attention-wash px-2 font-medium text-[11.5px] text-attention leading-[calc(1.25rem-2px)]">
+            stale
           </span>
         ) : null}
-        {draft.stale ? (
-          <span className="rounded-full bg-attention-wash px-1.5 text-attention">stale</span>
-        ) : null}
-        <time className="ml-auto" title="Last change">
+        <time className={JOB_DATE} title="Last change">
           {formatStamp(draft.updated_at) || draft.created}
         </time>
       </header>
-      <p className="mt-1 font-semibold [overflow-wrap:anywhere]">{draft.feature}</p>
-      <div className="mt-2 flex flex-wrap items-baseline gap-2 text-xs text-muted-foreground">
-        <span className="font-semibold text-foreground">{stage}</span>
+      <p className={FEATURE}>{draft.feature}</p>
+      <div className={META}>
+        <span className="font-medium">{stage}</span>
         {draft.note ? <span>{draft.note}</span> : null}
         <span>{formatAge(draft.seconds_since_update)} since the last change</span>
       </div>
       {draft.detail ? (
-        <details className="mt-2">
-          <summary className="cursor-pointer text-xs text-muted-foreground">Why</summary>
-          <p className="mt-1 [overflow-wrap:anywhere]">{draft.detail}</p>
+        <details className="mt-[0.65rem] border-t pt-2 text-[12px]">
+          <summary className={SUMMARY}>Why</summary>
+          <p className="mt-[0.65rem] mb-[0.3rem] whitespace-pre-wrap font-medium text-attention">
+            {draft.detail}
+          </p>
           {draft.detail_file ? (
-            <p className="mt-1">
+            <p className="m-0 grid gap-[0.3rem] [&>button]:block">
               <CopyChip command={draft.detail_file} />
             </p>
           ) : null}
         </details>
       ) : null}
-      <p className="mt-2 flex flex-wrap gap-1.5">
+      <p className="mt-[0.6rem] grid gap-[0.3rem] [&>button]:block">
         {fromIssue ? null : <CopyChip command={`factory spec resume ${draft.slug}`} />}
         <CopyChip command={`factory cancel ${draft.slug}`} />
         {draft.spec_file ? <CopyChip command={draft.spec_file} /> : null}

@@ -1,8 +1,6 @@
 import type { Job, SpecCard } from "@/api/types";
 import { providerLabel } from "@/lib/board";
-
-const PILL = "whitespace-nowrap rounded-full border px-1.5 text-muted-foreground";
-const TAG = "rounded-full bg-muted px-1.5 text-[10.5px] lowercase";
+import { SERIES, TAG } from "./styles";
 
 // The series, provider, issue and spec chips of a card head. Each one shows only when it has data.
 export function Chips({ job, specs = [] }: { job: Job; specs?: SpecCard[] }) {
@@ -16,7 +14,7 @@ export function Chips({ job, specs = [] }: { job: Job; specs?: SpecCard[] }) {
   return (
     <>
       {inSeries ? (
-        <span className={PILL} title={`Plan ${position} of ${series.total} in this series`}>
+        <span className={SERIES} title={`Plan ${position} of ${series.total} in this series`}>
           plan {position} of {series.total}
         </span>
       ) : null}
@@ -31,7 +29,7 @@ export function Chips({ job, specs = [] }: { job: Job; specs?: SpecCard[] }) {
         </span>
       ) : null}
       {inSeries && series.id ? (
-        <span className={PILL} title={specLabel}>
+        <span className={SERIES} title={specLabel}>
           spec {series.id}
         </span>
       ) : null}

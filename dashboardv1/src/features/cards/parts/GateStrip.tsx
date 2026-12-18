@@ -45,17 +45,17 @@ export function GateStrip({ job }: { job: Job }) {
   const summary = gateSummary(job);
   const reason = job.park_summary?.trim() || job.reason || "";
   return (
-    <details open={fold.open} onToggle={fold.onToggle} className="mt-2">
+    <details open={fold.open} onToggle={fold.onToggle} className="mt-[9px]">
       <summary
         aria-label={`Gates of job ${job.id}: ${summary}`}
-        className="flex min-h-11 cursor-pointer flex-wrap items-end gap-x-3 gap-y-2 rounded-md border border-transparent px-2 py-1.5 hover:border-border hover:bg-muted [&::-webkit-details-marker]:hidden"
+        className="flex min-h-11 cursor-pointer flex-wrap items-end gap-x-[11px] gap-y-[7px] rounded-md border border-transparent px-[7px] py-1.5 hover:border-border hover:bg-muted [&::-webkit-details-marker]:hidden"
       >
         {groups.map((group) => (
-          <span key={group.name} className="flex flex-col gap-1">
+          <span key={group.name} className="flex flex-col gap-[3px]">
             <b className="font-medium text-[9.5px] text-muted-foreground uppercase tracking-wide">
               {group.name}
             </b>
-            <span className="flex gap-1">
+            <span className="flex gap-[3px]">
               {group.gates.map((gate) => (
                 <Mark key={gate.gate} gate={gate} title={gateTitle(gate)} />
               ))}
@@ -71,10 +71,10 @@ export function GateStrip({ job }: { job: Job }) {
           {summary}
         </span>
       </summary>
-      <div className="mt-1.5 rounded-md border p-2 text-[11.5px]">
+      <div className="mt-1.5 rounded-md border px-2.5 py-2 text-[11.5px]">
         {groups.map((group) => (
           <section key={group.name}>
-            <h4 className="mt-2 mb-0.5 font-medium text-[9.5px] text-muted-foreground uppercase tracking-wide first:mt-0">
+            <h4 className="mt-[7px] mb-0.5 font-medium text-[9.5px] text-muted-foreground uppercase tracking-wide first:mt-0">
               {group.name}
             </h4>
             <ul>
@@ -85,7 +85,7 @@ export function GateStrip({ job }: { job: Job }) {
                   <li
                     key={gate.gate}
                     data-row={gate.gate}
-                    className="flex min-h-5 flex-wrap items-center gap-2"
+                    className="flex min-h-[19px] flex-wrap items-center gap-2"
                   >
                     <Mark gate={gate} />
                     <span

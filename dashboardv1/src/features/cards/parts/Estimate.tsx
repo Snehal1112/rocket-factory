@@ -5,5 +5,5 @@ import { estimateLine } from "@/lib/cost";
 export function Estimate({ job }: { job: Job }) {
   const line = estimateLine(job);
   if (line === "") return null;
-  return <p className="mt-1.5 text-muted-foreground text-xs">{line}</p>;
+  return <p className="mt-[0.35rem] text-[12px] text-muted-foreground">{line}</p>;
 }

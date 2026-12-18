@@ -1,6 +1,7 @@
 import type { Job } from "@/api/types";
 import { type AgentStatus, agentView } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { DIVIDED, SUMMARY, SUMMARY_SUM } from "./styles";
 import { useFold } from "./useFold";
 
 const DOT_CLASS: Record<AgentStatus, string> = {
@@ -12,7 +13,10 @@ const DOT_CLASS: Record<AgentStatus, string> = {
 export function AgentLine({ agent, now }: { agent: Job["agents"][number]; now: number }) {
   const view = agentView(agent, now);
   return (
-    <li data-agent={view.status} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+    <li
+      data-agent={view.status}
+      className="flex flex-wrap items-center gap-x-[0.45rem] gap-y-[0.1rem] not-first:mt-[0.35rem]"
+    >
       <span
         aria-hidden="true"
         className={cn("size-[7px] flex-none rounded-full", DOT_CLASS[view.status])}
@@ -47,12 +51,11 @@ export function Agents({
   const finished = agents.length - live;
   const parts = [live > 0 ? `${live} working` : "", finished > 0 ? `${finished} finished` : ""];
   return (
-    <details open={fold.open} onToggle={fold.onToggle} className="mt-2 border-t pt-2 text-xs">
-      <summary className="cursor-pointer text-muted-foreground">
-        Agent activity{" "}
-        <span className="ml-1 text-foreground">{parts.filter(Boolean).join(", ")}</span>
+    <details open={fold.open} onToggle={fold.onToggle} className={DIVIDED}>
+      <summary className={SUMMARY}>
+        Agent activity <span className={SUMMARY_SUM}>{parts.filter(Boolean).join(", ")}</span>
       </summary>
-      <ul className="mt-2 grid gap-1.5">
+      <ul className="mt-2 list-none p-0">
         {agents.map((agent) => (
           <AgentLine key={agent.agent_id} agent={agent} now={now} />
         ))}

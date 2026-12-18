@@ -12,14 +12,14 @@ export function Durations({ job }: { job: Pick<Job, "stage_durations"> }) {
   if (known.length === 0) return null;
   return (
     <p
-      className="mt-2 flex flex-wrap gap-x-3 text-xs text-muted-foreground"
+      className="mt-[0.35rem] flex flex-wrap gap-x-[0.8rem] text-[12px] text-muted-foreground"
       title="Time spent in each stage"
     >
       {known.map((item) => (
         <span
           key={item.stage}
           data-now={item.current ? "" : undefined}
-          className={cn(item.current && "font-semibold text-foreground")}
+          className={cn(item.current && "font-medium text-foreground")}
         >
           {item.title} {formatAge(item.seconds)}
         </span>

@@ -14,7 +14,7 @@ import {
   retryRework,
   reviewMissing,
 } from "@/lib/actions";
-import { roundPips, STAGE_BORDER, STAGES } from "@/lib/board";
+import { roundPips, STAGES } from "@/lib/board";
 import { formatAge, formatStamp } from "@/lib/format";
 import { parkKindClass, parkKindLabel } from "@/lib/park";
 import { cn } from "@/lib/utils";
@@ -27,6 +27,7 @@ import { Facts } from "./parts/Facts";
 import { GateStrip } from "./parts/GateStrip";
 import { ReviewChips } from "./parts/ReviewChips";
 import { SpecWarning } from "./parts/SpecWarning";
+import { CARD, CHIP, FEATURE, HEAD, JOB_DATE, JOB_ID, META, STAGE_CARD } from "./parts/styles";
 import { ProgressBar, TaskList } from "./parts/TaskList";
 import { TokenBar } from "./parts/TokenBar";
 
@@ -51,8 +52,8 @@ const ACTION_LABEL: Record<Action, string> = {
   cancel: "Cancel",
 };
 const PARK_CHIP = {
-  "chip-changes": "bg-destructive-wash text-destructive",
-  "chip-warn": "bg-attention-wash text-attention",
+  "chip-changes": "border-destructive bg-destructive-wash text-destructive",
+  "chip-warn": "border-attention bg-attention-wash text-attention",
 };
 
 // Failed checks need an override reason and open changes a waiver, so approve is not one action.
@@ -65,36 +66,39 @@ function ActionRow({ job, onAction }: { job: Job; onAction: NonNullable<Props["o
   const list = jobActions(job);
   if (list.length === 0) return null;
   return (
-    <div className="mt-3 flex flex-wrap gap-2">
+    <div className="mt-[0.6rem] flex flex-wrap gap-[0.35rem]">
       {list.map((action) => {
         const { kind, label } =
           action === "approve" ? approveKind(job) : { kind: action, label: ACTION_LABEL[action] };
         return (
-          <Button
+          <button
             key={action}
             type="button"
-            size="xs"
-            variant={action === "cancel" ? "outline" : "default"}
             onClick={() => onAction(kind, job)}
+            className={cn(
+              "cursor-pointer rounded-md border bg-muted px-[0.7rem] py-1 text-foreground hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+              action === "cancel" && "ml-auto text-destructive",
+            )}
           >
             {label}
-          </Button>
+          </button>
         );
       })}
     </div>
   );
 }
 
+// The reason of a parked job, in the attention colour.
+const REASON = "mt-[0.65rem] mb-[0.3rem] font-medium text-attention";
+
 function ParkLines({ job }: { job: Job }) {
   const reason = job.reason || "needs a human";
   const summary = (job.park_summary ?? "").trim();
-  if (summary === "") return <p className="mt-1 [overflow-wrap:anywhere]">{reason}</p>;
+  if (summary === "") return <p className={REASON}>{reason}</p>;
   return (
     <>
-      <p className="mt-1 font-semibold [overflow-wrap:anywhere]">{summary}</p>
-      {summary !== reason ? (
-        <p className="text-muted-foreground [overflow-wrap:anywhere]">{reason}</p>
-      ) : null}
+      <p className={cn(REASON, "font-semibold")}>{summary}</p>
+      {summary !== reason ? <p className="mb-[0.3rem] text-muted-foreground">{reason}</p> : null}
     </>
   );
 }
@@ -114,24 +118,21 @@ function Parked({ job, onPark }: Pick<Props, "job" | "onPark">) {
     <>
       {job.park_kind ? (
         <span
-          className={cn(
-            "mt-2 inline-block rounded-full px-2 py-0.5 text-xs",
-            PARK_CHIP[parkKindClass(job.park_kind)],
-          )}
+          className={cn("mt-[0.65rem] inline-block", CHIP, PARK_CHIP[parkKindClass(job.park_kind)])}
         >
           {parkKindLabel(job.park_kind)}
         </span>
       ) : null}
       <ParkLines job={job} />
       {job.has_park ? (
-        <p className="mt-1">
+        <p className="mb-[0.45rem]">
           <Button type="button" size="xs" variant="outline" onClick={() => onPark(job.id)}>
             See what went wrong
           </Button>
         </p>
       ) : null}
       {notice ? <p className="mt-1 text-attention">{notice}</p> : null}
-      <p className="mt-2 flex flex-wrap gap-1.5">
+      <p className="m-0 grid gap-[0.3rem] [&>button]:block">
         {canRetry(job) ? (
           <>
             <CopyChip command={`factory retry ${job.id}`} />
@@ -160,31 +161,35 @@ export function JobCard({ job, now, specs, onAction, onPark }: Props) {
   // The gate strip shows the review state, so a job with a record has no review chips.
   const hasGates = (job.gates?.list.length ?? 0) > 0;
   return (
-    <article
-      data-job={job.id}
-      className={cn("rounded-lg border border-l-4 bg-card p-3", STAGE_BORDER[stage.key])}
-    >
-      <header className="flex flex-wrap items-baseline gap-2 text-xs text-muted-foreground">
-        <span className="font-semibold text-foreground">{job.id}</span>
-        <span>{stage.title}</span>
+    <article data-job={job.id} className={cn(CARD, STAGE_CARD[stage.key])}>
+      <header className={HEAD}>
+        <span className={JOB_ID}>{job.id}</span>
+        <span
+          className={cn(
+            "font-medium",
+            stage.key === "spec" ? "text-muted-foreground" : "text-(--stage)",
+          )}
+        >
+          {stage.title}
+        </span>
         <Chips job={job} specs={specs} />
-        <time className="ml-auto" title="Last stage change">
+        <time className={JOB_DATE} title="Last stage change">
           {formatStamp(job.stage_since) || job.created}
         </time>
       </header>
-      <p className="mt-1 font-semibold [overflow-wrap:anywhere]">{job.feature}</p>
+      <p className={FEATURE}>{job.feature}</p>
       <GateStrip job={job} />
       <ProgressBar job={job} />
-      <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-        <span className="flex items-center gap-1.5" title="builder rounds used">
-          <span aria-hidden="true" className="flex gap-0.5">
+      <div className={META}>
+        <span className="inline-flex items-center gap-[0.45rem]" title="builder rounds used">
+          <span aria-hidden="true" className="inline-flex gap-[3px]">
             {roundPips(job.round).map((on, index) => (
               <span
                 // Pips have no id and never reorder.
                 // biome-ignore lint/suspicious/noArrayIndexKey: the list is static.
                 key={index}
                 data-pip={on ? "on" : "off"}
-                className={cn("size-1.5 rounded-full", on ? "bg-primary" : "bg-untested")}
+                className={cn("h-1 w-3.5 rounded-[2px]", on ? "bg-attention" : "bg-untested")}
               />
             ))}
           </span>
@@ -202,7 +207,7 @@ export function JobCard({ job, now, specs, onAction, onPark }: Props) {
       <SpecWarning job={job} />
       {job.stage === "needs-human" ? <Parked job={job} onPark={onPark} /> : null}
       {job.stage === "build" && machineWait !== "" ? (
-        <p className="mt-2 text-attention">waiting: {machineWait}</p>
+        <p className={REASON}>waiting: {machineWait}</p>
       ) : null}
       {onAction ? <ActionRow job={job} onAction={onAction} /> : null}
     </article>

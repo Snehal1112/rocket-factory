@@ -21,12 +21,15 @@ export function TokenBar({ job }: { job: Pick<Job, "token_view"> }) {
     ? "Weighted tokens so far, including the agent that is running, against the job budget."
     : `Weighted tokens against the job budget. Raw: ${formatTokens(view.raw)}`;
   return (
-    <div className="mt-2 grid gap-1" title={title}>
-      <span className="text-xs text-muted-foreground">
+    <div className="mt-[0.35rem] text-[12px]" title={title}>
+      <span className="block">
         {formatTokens(view.weighted)}
         {budget} tokens ({percent}%{level === "ok" ? "" : `, ${level}`})
       </span>
-      <span aria-hidden="true" className="h-1.5 overflow-hidden rounded-sm bg-muted">
+      <span
+        aria-hidden="true"
+        className="mt-[3px] block h-1 overflow-hidden rounded-[2px] bg-muted"
+      >
         <span
           data-fill=""
           className={cn("block h-full", LEVEL_CLASS[level])}

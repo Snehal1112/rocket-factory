@@ -72,7 +72,7 @@ export default function App() {
   };
 
   return (
-    <div className="mx-auto max-w-[1400px] px-4 py-6">
+    <div className="w-full px-4 pt-5 pb-8">
       <Header status={status} version={version.data} />
       <BudgetStrip usage={budget.isError ? null : budget.data} />
       <ErrorBanner

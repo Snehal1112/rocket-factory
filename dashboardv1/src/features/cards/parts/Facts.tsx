@@ -1,4 +1,5 @@
 import type { Job } from "@/api/types";
+import { DIVIDED, SUMMARY } from "./styles";
 
 // The fields that name where the job lives. A field with no value is left out.
 function rows(job: Job): [string, string | null | undefined, boolean][] {
@@ -16,13 +17,15 @@ export function Facts({ job }: { job: Job }) {
   const shown = rows(job).filter(([, value]) => value);
   if (shown.length === 0) return null;
   return (
-    <details className="mt-2 border-t pt-2 text-xs">
-      <summary className="cursor-pointer text-muted-foreground">Branch and files</summary>
-      <dl className="mt-2 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1">
+    <details className={DIVIDED}>
+      <summary className={SUMMARY}>Branch and files</summary>
+      <dl className="mt-2 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-[0.2rem]">
         {shown.map(([label, value, path]) => (
           <div key={label} className="contents">
             <dt className="text-muted-foreground">{label}</dt>
-            <dd className={path ? "[overflow-wrap:anywhere]" : undefined}>{value}</dd>
+            <dd className={path ? "m-0 min-w-0 [overflow-wrap:anywhere]" : "m-0 min-w-0"}>
+              {value}
+            </dd>
           </div>
         ))}
       </dl>

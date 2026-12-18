@@ -20,17 +20,19 @@ export function Board({ state, project, onAction, onPark }: Props) {
   return (
     <>
       <Summary state={state} />
-      <div className="mt-4 grid items-start gap-3 md:grid-cols-2 xl:grid-cols-6">
-        {columns.map((column) => (
-          <Column
-            key={column.key}
-            column={column}
-            now={state.generated_at}
-            specs={state.specs}
-            onAction={project === null ? undefined : onAction}
-            onPark={onPark}
-          />
-        ))}
+      <div className="mt-4 overflow-x-auto pb-2">
+        <div className="grid grid-cols-[repeat(6,minmax(17rem,1fr))] items-start gap-3">
+          {columns.map((column) => (
+            <Column
+              key={column.key}
+              column={column}
+              now={state.generated_at}
+              specs={state.specs}
+              onAction={project === null ? undefined : onAction}
+              onPark={onPark}
+            />
+          ))}
+        </div>
       </div>
       {strays > 0 ? (
         <p className="mt-3 text-attention">

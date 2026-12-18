@@ -14,7 +14,7 @@ export function CopyChip({ command }: { command: string }) {
       type="button"
       title="Copy to the clipboard"
       onClick={copy}
-      className="cursor-pointer rounded-md border bg-muted px-2 py-0.5 font-mono text-xs hover:bg-accent"
+      className="max-w-full cursor-pointer rounded-[3px] border bg-muted px-1.5 py-px text-left font-mono text-[0.9em] [overflow-wrap:anywhere] hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
     >
       {command}
     </button>
