@@ -112,6 +112,23 @@ export function shortType(agentType: string): string {
   return String(agentType || "agent").replace(/^factory-/, "");
 }
 
+export type HeaderStatus = { level: "ok" | "warn" | "error"; text: string };
+
+// The status pill: unreachable on error, the board's own error while stale, live, else connecting.
+export function headerStatus(
+  state: { board_error?: string | null; generated_at: number } | undefined,
+  error: boolean,
+  lastOk: number | null,
+): HeaderStatus {
+  if (error) {
+    const since = lastOk ? `, last update ${clock(lastOk)}` : "";
+    return { level: "error", text: `Server unreachable${since}` };
+  }
+  if (state?.board_error) return { level: "warn", text: state.board_error };
+  if (state) return { level: "ok", text: `Live, updated ${clock(state.generated_at)}` };
+  return { level: "warn", text: "Connecting" };
+}
+
 // The screen reader text for the header: short while all is well, else the header text.
 export function announcement(header: { level: string; text: string }): string {
   return header.level === "ok" ? "Dashboard is live" : header.text;

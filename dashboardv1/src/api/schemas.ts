@@ -108,6 +108,7 @@ export const jobSchema = z.object({
   dir: lenient(text),
   created: lenient(text),
   branch: lenient(text),
+  head: lenient(text),
   worktree: lenient(z.string().nullable()),
   builder_id: lenient(z.string().nullable()),
   round: count,
