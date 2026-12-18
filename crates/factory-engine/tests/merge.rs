@@ -31,6 +31,19 @@ fn merges_the_reviewed_head_with_the_driver_message() {
 }
 
 #[test]
+fn a_base_moved_squash_is_retried_and_merges() {
+    let fx = common::approved_job();
+    fx.driver.repo().fail_next_merge_squash_with_base_moved();
+    let before = common::main_tip(&fx.main);
+    let MergeResult::Merged(sha) = merge_stage(&fx.driver, &fx.id).expect("merge") else {
+        panic!("expected a merge after the retry");
+    };
+    assert_ne!(sha, before);
+    let job = fx.driver.job(&fx.id).expect("job");
+    assert_eq!(job.stage, factory_core::Stage::Merged);
+}
+
+#[test]
 fn a_blocking_untracked_file_parks_the_job_and_leaves_main_alone() {
     let fx = common::approved_job();
     // The reviewed change adds docs/hello.txt, so an untracked file at that path blocks the merge.

@@ -3,6 +3,7 @@ use crate::worktree::JobRef;
 use git2::{BranchType, Commit, Diff, ErrorCode, Repository};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The base branch of a repo opened without `with_base_branch`.
 pub const DEFAULT_BASE_BRANCH: &str = "main";
@@ -17,6 +18,8 @@ pub struct Repo {
     pub(crate) project: Option<String>,
     /// The project folder relative to the repo root.
     pub(crate) subpath: Option<PathBuf>,
+    /// Test hook, see `fail_next_merge_squash_with_base_moved`.
+    pub(crate) fail_next_squash: AtomicBool,
 }
 
 /// First 7 characters of a sha, or the whole string when it is shorter.
@@ -25,6 +28,13 @@ pub(crate) fn short(sha: &str) -> &str {
 }
 
 impl Repo {
+    /// Test hook: the next `merge_squash` returns `BaseMoved` and changes nothing, once.
+    /// Never call it outside tests.
+    #[doc(hidden)]
+    pub fn fail_next_merge_squash_with_base_moved(&self) {
+        self.fail_next_squash.store(true, Ordering::SeqCst);
+    }
+
     /// Opens the repository that contains `path`. From inside a linked worktree it
     /// resolves to the main checkout, like `git rev-parse --git-common-dir` did.
     pub fn open(path: &Path) -> Result<Repo> {
@@ -54,6 +64,7 @@ impl Repo {
             worktrees,
             project: None,
             subpath: None,
+            fail_next_squash: AtomicBool::new(false),
         })
     }
 

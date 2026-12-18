@@ -248,6 +248,26 @@ fn merge_squash_adds_one_commit_with_the_reviewed_tree() {
 }
 
 #[test]
+fn the_base_moved_hook_fires_once_and_changes_nothing() {
+    let fx = Fixture::new();
+    let (_, head) = fx.job_branch("factory/001-x", &[("job.txt", "j\n")]);
+    let repo = fx.repo();
+    let main_before = fx.main_sha();
+    repo.fail_next_merge_squash_with_base_moved();
+
+    let first = repo
+        .merge_squash("factory/001-x", &head, MSG)
+        .expect("first");
+
+    assert_eq!(first, MergeOutcome::BaseMoved);
+    assert_eq!(fx.main_sha(), main_before);
+    let second = repo
+        .merge_squash("factory/001-x", &head, MSG)
+        .expect("second");
+    assert!(matches!(second, MergeOutcome::Merged { .. }), "{second:?}");
+}
+
+#[test]
 fn merge_squash_refuses_when_the_branch_tip_is_not_the_reviewed_head() {
     let fx = Fixture::new();
     let (_, head) = fx.job_branch("factory/001-x", &[("job.txt", "j\n")]);
