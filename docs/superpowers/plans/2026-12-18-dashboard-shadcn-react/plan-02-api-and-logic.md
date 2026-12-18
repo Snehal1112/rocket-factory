@@ -18,7 +18,7 @@
 - Errors from the API are `{"error":{"code","message"}}`. Dashboard-own codes are `token_missing`, `token_rejected`, `api_unreachable`, `api_timeout`, `api_error`, `forbidden`, `unsupported_media_type`.
 - Poll intervals: state 1000 ms, version 60000 ms. A write waits at most 70 s and is never retried; `api_timeout` says it may have completed.
 - Rework notes are one line, at most 200 characters. Slug matches `^[a-z0-9][a-z0-9-]{0,63}$`, model matches `^[A-Za-z0-9._-]{1,64}$`, paths must be absolute.
-- Retry is a copyable `factory retry <id>` chip, not a write route.
+- Retry is a write route in home mode (`POST api/projects/<project>/jobs/<id>/retry`, success text "Queued a retry of job <id>") and also a copyable `factory retry <id>` chip. `jobPathFor` accepts approve, retry, rework and cancel.
 - The old files `dashboard/static/*.js` and `dashboard/tests/*.test.js` are read only.
 
 ## Review Focus
@@ -71,7 +71,7 @@
 - Consumes: `Job` from `api/types.ts`.
 - Produces: `jobActions(job: Job): Action[]` with `type Action = "approve" | "rework" | "cancel" | "retry"`; `canRetry(job)`, `retryApprove(job)`, `retryRework(job)`, `approveBlocked(job)`, `approveCommand(job)`, `reviewMissing(job)`, `openChanges(job)`, `checksFailed(job)`, `nothingToMerge(job)`, `changesNotice(job)`; `buildCreateBody(form)`, `buildReworkBody(note)`, `buildWaiveBody(reason)`, `buildOverrideBody(reason, blockersOpen)`, `buildCancelBody(reason, force)`, `dialogView(action, id, job)`, `overrideWarning(job)`, `cancelTitle(job)`; `jobPathFor(project: string | null, id: string, action: string): string`.
 
-- [ ] **Step 1: Write the failing tests.** Port every case of `dashboard/tests/projects.test.js` that covers `jobActions`, `dialogBody`, `dialogView`, the `build*Body` functions, `cancelTitle`, `overrideWarning` and `jobPathFor`, and every case of `dashboard/tests/board.test.js` that covers `canRetry`, `retryApprove`, `retryRework`, `approveBlocked`, `approveCommand`, `reviewMissing`, `openChanges`, `checksFailed`, `nothingToMerge` and `changesNotice`. Keep the old test names. Add `approve_without_review_sets_the_flag` and `retry_is_a_chip_not_a_write_route` (`jobActions` never returns a type that maps to a path other than approve, rework or cancel).
+- [ ] **Step 1: Write the failing tests.** Port every case of `dashboard/tests/projects.test.js` that covers `jobActions`, `dialogBody`, `dialogView`, the `build*Body` functions, `cancelTitle`, `overrideWarning` and `jobPathFor`, and every case of `dashboard/tests/board.test.js` that covers `canRetry`, `retryApprove`, `retryRework`, `approveBlocked`, `approveCommand`, `reviewMissing`, `openChanges`, `checksFailed`, `nothingToMerge` and `changesNotice`. Keep the old test names. Add `approve_without_review_sets_the_flag` and `retry_maps_to_a_write_path` (`jobPathFor("p", "001", "retry")` is `api/projects/p/jobs/001/retry`, and a bad action is null).
 
 - [ ] **Step 2: Run** `bun run test actions` and expect FAIL.
 

@@ -18,7 +18,7 @@
 - Keep the accessibility pieces: an `aria-live="polite"` `role="status"` announcer, a status pill with the connecting, live, stale and error states, dialogs with labelled titles, and a budget strip that is hidden with no limit or on error.
 - Budget strip turns amber from 80% and red at 100% with the text "New runs are waiting". Its text is built from numbers and a fixed phrase only.
 - The selected project is kept in `sessionStorage` under the key `factory-project`.
-- Write buttons are disabled while a write runs. The only write routes are create job, approve, rework and cancel.
+- Write buttons are disabled while a write runs. The only write routes are create job, approve, rework, retry and cancel.
 - The page title is "Rocket Factory". The token is never read, stored or logged by the frontend.
 
 ## Review Focus
@@ -67,7 +67,7 @@
 - Consumes: `buildCreateBody`, `buildReworkBody`, `buildWaiveBody`, `buildOverrideBody`, `buildCancelBody`, `dialogView`, `jobPathFor`, `postApi`, `ApiError`.
 - Produces: `<NewJobPanel project onCreated/>` (fields: spec path, plans folder, model, slug, Run now, Run as series, One job; the model field stays), `<ActionDialog request={{kind, job, project}} onClose onDone/>`, `useWrite(): { run(work): Promise<void>; busy: boolean; error: ApiError | null }`.
 
-- [ ] **Step 1: Write the failing tests:** `a_bad_rework_note_is_refused`, `cancel_needs_force_for_a_live_lease`, `create_sends_the_body_the_old_page_sent` (compare with `buildCreateBody` output for the same form), `a_write_error_shows_its_code_in_the_dialog`, `the_buttons_are_disabled_while_a_write_runs`, `the_new_job_panel_is_hidden_in_a_disabled_project`.
+- [ ] **Step 1: Write the failing tests:** `a_bad_rework_note_is_refused`, `cancel_needs_force_for_a_live_lease`, `create_sends_the_body_the_old_page_sent` (compare with `buildCreateBody` output for the same form), `a_write_error_shows_its_code_in_the_dialog`, `the_buttons_are_disabled_while_a_write_runs`, `the_new_job_panel_is_hidden_in_a_disabled_project`, `retry_posts_without_a_dialog_and_toasts_queued`.
 - [ ] **Step 2: Run** `bun run test new-job actions` and expect FAIL.
 - [ ] **Step 3: Implement** with shadcn Collapsible for the panel and Dialog for the confirm. Port `startAction` and `runWrite` from `app.js` lines 431 to 560 (including the `api_timeout` wording and the refresh of the state after success).
 - [ ] **Step 4: Run** `bun run typecheck && bun run lint && bun run test`. Expected: PASS.
@@ -80,9 +80,9 @@
 
 **Interfaces:**
 - Consumes: `usePark`, `parkKindLabel` and park helpers ported into `lib/park.ts` (`parkKindClass`, `markLines`, `PARK_RED`, `PARK_HIT`).
-- Produces: `<ParkDialog project jobId onClose/>`, `<CommandsPanel/>`, `copyText(text: string): Promise<boolean>` (clipboard API with the old `legacyCopy` fallback), `toast(message: string)` through Sonner.
+- Produces: `<ParkDialog project jobId onClose onRetry/>` (the "Try again" button shown when the job can retry, which calls `onRetry`), `<CommandsPanel/>`, `copyText(text: string): Promise<boolean>` (clipboard API with the old `legacyCopy` fallback), `toast(message: string)` through Sonner.
 
-- [ ] **Step 1: Write the failing tests:** port the park cases of `board.test.js` (`parkKindLabel`, `parkKindClass`, `markLines`, `renderParkPart`) as `park.test.ts`; add `a_park_404_shows_plain_text`, `copy_shows_a_toast`, `the_commands_list_matches_the_old_page` (six commands, same descriptions).
+- [ ] **Step 1: Write the failing tests:** port the park cases of `board.test.js` (`parkKindLabel`, `parkKindClass`, `markLines`, `renderParkPart`) as `park.test.ts`; add `a_park_404_shows_plain_text`, `try_again_in_the_park_dialog_posts_a_retry`, `copy_shows_a_toast`, `the_commands_list_matches_the_old_page` (six commands, same descriptions).
 - [ ] **Step 2: Run** `bun run test park commands` and expect FAIL.
 - [ ] **Step 3: Implement.** Park text renders as React nodes with the same hit marking, never as HTML. Remove the spike page and its test data from plan 01's `App.tsx`.
 - [ ] **Step 4: Run** `bun run typecheck && bun run lint && bun run test && bun run test:e2e`. Expected: PASS, no CSP violations.

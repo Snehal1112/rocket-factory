@@ -37,11 +37,11 @@ The dashboard frontend (`dashboard/static/`: `app.js`, `board.js`, `projects.js`
 
 1. The token never reaches the browser. The Rust dashboard injects it from `<home>/api.token`. A check greps every built asset for it, and the existing smoke scripts keep grepping `/`, `/app.js`, `/projects.js` and `/api/projects` for the old frontend.
 2. CSP stays `default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'` (`dashboard/src/server.rs`, `CSP`). No inline script, no external fonts, scripts or requests. `style-src` falls back to `default-src 'self'`, so inline `style` attributes written in HTML are blocked, while styles set through the DOM style API are allowed. Today's bar widths use the DOM API for this reason. Radix and shadcn set inline styles for positioning through the DOM, which the CSP allows, but the first spike must prove it in a browser with the CSP header on, for Dialog, Tabs and the toast. If a component only works with an inline `<style>` element or attribute in markup, it is replaced, not allowed.
-3. Writes are `POST` with `Content-Type: application/json`, an `Origin` equal to `http://<Host>`, a loopback Host, and a body of at most 64 KiB. Only four write routes exist: create job, approve, rework, cancel. Writes can take 70 s, and the page never retries after `api_timeout`.
+3. Writes are `POST` with `Content-Type: application/json`, an `Origin` equal to `http://<Host>`, a loopback Host, and a body of at most 64 KiB. Only five write routes exist: create job, approve, rework, retry and cancel (the browser calls `POST api/projects/<project>/jobs/<id>/<action>` in home mode). Writes can take 70 s, and the page never retries after `api_timeout`.
 4. Mode is detected at runtime: `GET /api/projects` is 404 in root mode and 200 in home mode.
 5. Data contracts stay as they are: `StateView`, job, spec card, draft card, `ParkView`, and errors as `{"error":{"code","message"}}`. A missing or empty file is an empty view. A park 404 is plain text. Unknown and missing optional fields are tolerated.
 6. Stage vocabulary: spec, build, review, approve, merged, needs-human. Unknown stages go in a stray column.
-7. Action rules: needs-human gives approve, rework and cancel. Approve gives approve and cancel. Merged and cancelled give none. Everything else gives cancel only. Retry is not a write route: it is a copyable `factory retry <id>` chip, followed by approve and rework chips only when `retryApprove` and `retryRework` allow them (rework stays for `KEEPS_REWORK` park kinds and a build-stage resume). The port copies that logic exactly. Approving a needs-human job whose code review is missing needs `without_review` (otherwise 409). Rework notes are one line, at most 200 characters. Cancel takes `reason` and `force`.
+7. Action rules are `baseActions` and `jobActions` in `dashboard/static/projects.js`, ported exactly: needs-human gives approve, rework and cancel; approve gives approve and cancel; merged and cancelled give none; everything else gives cancel only; a needs-human job with a resume stage gives retry first, with rework or approve beside it by park kind (`KEEPS_REWORK`). Retry is a write route (`POST .../retry`, home mode only): the card shows a Retry button, the park dialog shows a "Try again" button, and the copyable `factory retry <id>` chip, with the conditional approve and rework chips of `retryApprove` and `retryRework`, stays beside them as today. Approving a needs-human job whose code review is missing needs `without_review` (otherwise 409). Rework notes are one line, at most 200 characters. Cancel takes `reason` and `force`.
 8. Accessibility stays: an aria-live announcer, a status pill with stale and error states, dialogs for confirm and park, a budget strip hidden when no limit is set. Radix gives focus trapping and keyboard handling; the port must not lose the announcer or the status states.
 9. The dashboard is loopback only and never writes the board, ledger or events.
 10. Dependencies are pinned exactly and are releases at least two weeks old, per the owner's earlier rule. Bun is the package manager and runner, never npm or Yarn.
@@ -64,7 +64,7 @@ The New job form keeps every field it has today, including the optional model, s
 
 Development: Vite dev server with hot reload, and the Rust dashboard running separately. The dev proxy is Caddy, as the 2026-10-18 draft decided: `/api/*` goes to the Rust dashboard and everything else to Vite, with `Host` and `Origin` rewritten so the Rust checks stay unchanged. The Caddyfile and a one-line start script live in `dashboardv1/`.
 
-Static build: `bun run build` writes plain files to `dashboardv1/dist/`. The Rust dashboard serves them with the same security headers on every reply. Embedding the folder at compile time is the recommended default, builder's call. The server picks the frontend by a run-time flag, defaulting to the old one. Only one frontend is served per run (my call). With the new one selected, `/` serves its `index.html`, its hashed `/assets/*` files are served, and the old asset paths (`/app.js` and the others) are not served. The `/api/*` routes and the security headers are identical in both. A Rust build without `dist/` still compiles and serves the old frontend only. `dist/` is not committed.
+Static build: `bun run build` writes plain files to `dashboardv1/dist/`. The Rust dashboard embeds them at compile time, so the binary serves only files that were in `dist/` at build time and maps no request path to the file system. A build script reads `dashboardv1/dist/` if it exists and generates a table of path, content type and bytes with `include_bytes!`; with no `dist/` it generates an empty table, so a Rust build without the frontend still compiles and serves the old page only. No new crate is added. Every reply carries the same security headers. The server picks the frontend by a run-time flag, `--ui <classic|v1>`, defaulting to `classic` (the old one) (my call on the flag name). Selecting `v1` on a build with no embedded files stops the server at start with a message that says to run `bun run build` and rebuild. Only one frontend is served per run (my call). With `v1` selected, `/` serves its `index.html`, its hashed `/assets/*` files are served, and the old asset paths (`/app.js` and the others) are not served. The `/api/*` routes and the security headers are identical in both.
 
 ## Stack (my calls, builder confirms versions)
 
@@ -105,7 +105,7 @@ dashboardv1/
 
 ## The Rust changes
 
-Small and separate, outside `dashboardv1/`: serve the built folder with the same headers, and a flag that selects the frontend. Existing Rust tests keep passing. `smoke.sh` and `smoke-home.sh` gain checks for the built assets when the new frontend is selected.
+Small and separate, outside `dashboardv1/`: embed the built folder through a build script and serve it with the same headers, and a `--ui` flag that selects the frontend. Existing Rust tests keep passing. `smoke.sh` and `smoke-home.sh` gain checks for the built assets when the new frontend is selected.
 
 ## Testing
 
@@ -125,11 +125,11 @@ All items in the parity checklist work against the demo seed in both modes, all 
 
 - Styling: shadcn on Tailwind v4 mapped onto the tokens, replacing "plain CSS split into modules".
 - Live push, the stream proxy route and the stream status states are removed from v1. The status pill keeps today's states.
-- Everything else (Caddy, Vite, Bun, embed-by-default, flag-selected frontend, parity checklist, constraints) carries over.
+- Everything else (Caddy, Vite, Bun, flag-selected frontend, parity checklist, constraints) carries over.
 
 ## Open for the builder
 
-- Embed or serve from disk, and the crate if embedding.
+- The exact shape of the generated table and the build script.
 - The exact extra tokens for shadcn names the dashboard lacks, within the theme rule.
 - Whether Sonner or a smaller toast fits the CSP and the current toast's behaviour.
 - Final library versions.
@@ -155,4 +155,4 @@ All items in the parity checklist work against the demo seed in both modes, all 
 - Build a new `dashboardv1/` app with shadcn on Tailwind v4, port everything, then switch. Options: that, React islands inside the current page, shadcn-style components with CSS modules and no Tailwind. Chosen: the first. Decided by: user
 - "Same design" means the same colours, fonts and layout, with shadcn component shapes allowed to differ slightly. Options: pixel-identical, or the looser rule. Chosen: the looser rule. Decided by: user
 - Live push from `factoryd` leaves version 1 and becomes a follow-up issue (#183). Decided by: user, by approving the written design.
-- Serve the built folder from disk through `--ui-dir`, not embedded. Decided by: call, because the design left it to the builder.
+- Embed the built frontend in the Rust binary, not serve a run-time folder. Options: embed (the spec's recommended default), serve `--ui-dir` from disk. Chosen: embed, because a run-time folder is served as same-origin script that can reach every write route in home mode and needs path-mapping code that must resist traversal. Decided by: user

@@ -1,15 +1,15 @@
-# Dashboard React 1: serve a built folder, scaffold the app, prove the CSP
+# Dashboard React 1: embed the built app, scaffold it, prove the CSP
 
 > **Spec:** docs/superpowers/specs/2026-12-18-dashboard-shadcn-react-design.md
 > **Executor:** the factory driver runs this plan with one fresh factory-builder implementer per task and no per-task review. The driver keeps the ledger, makes the commits and runs the final review.
 
-**Goal:** The Rust dashboard can serve a built `dashboardv1/dist/` folder, and a Bun, Vite, React and shadcn scaffold builds with the existing theme tokens and passes under the dashboard's CSP.
+**Goal:** The Rust dashboard can embed and serve a built `dashboardv1/dist/` folder, and a Bun, Vite, React and shadcn scaffold builds with the existing theme tokens and passes under the dashboard's CSP.
 
-**Commit:** feat(dashboard): serve a built React folder
+**Commit:** feat(dashboard): embed a built React frontend
 
-**Architecture:** A new `static_dir.rs` module in the dashboard maps a request path to a file under a folder given by `--ui-dir`, with the same headers as every other reply. The scaffold lives in `dashboardv1/` next to `dashboard/`. Tailwind v4 maps its colour and radius names onto the copied oklch tokens, and a Playwright run against the real Rust server proves that shadcn parts work with the CSP header on.
+**Architecture:** A build script in `dashboard/` reads `dashboardv1/dist/` when it exists and generates a static table of path, content type and bytes with `include_bytes!`, or an empty table when the folder is missing. A new `embedded_ui.rs` module looks a request path up in that table by exact match, so no request path ever touches the file system. A `--ui <classic|v1>` flag chooses the frontend. The scaffold lives in `dashboardv1/` next to `dashboard/`. Tailwind v4 maps its colour and radius names onto the copied oklch tokens, and a Playwright run against the real Rust server proves that shadcn parts work with the CSP header on.
 
-**Tech Stack:** Rust (`tiny_http`, no new crates), Bun, Vite, React 19, TypeScript strict, Tailwind v4, shadcn, Biome, Vitest, Playwright.
+**Tech Stack:** Rust (`tiny_http`, a build script, no new crates), Bun, Vite, React 19, TypeScript strict, Tailwind v4, shadcn, Biome, Vitest, Playwright.
 
 ## Global Constraints
 
@@ -22,18 +22,19 @@
 
 ## Review Focus
 
-1. A request path with `..`, a doubled slash, an encoded `%2e%2e` or a symlink that leaves the folder. The user expects a 404 and no file outside the folder. Pinned by `a_path_outside_the_folder_is_404`.
-2. `--ui-dir` pointing at a folder with no `index.html`. The user expects the server to refuse to start with a clear message. Pinned by `a_folder_without_index_html_is_refused`.
+1. A request path with `..`, a doubled slash or an encoded `%2e%2e`. The user expects a 404, because lookup is by exact match in the embedded table. Pinned by `an_odd_path_is_404`.
+2. `--ui v1` on a build with no embedded frontend. The user expects the server to refuse to start with a message that says to run `bun run build` and rebuild. Pinned by `v1_without_embedded_files_is_refused`.
 3. A POST to a static path. The user expects 405, as today. Pinned by `a_post_to_a_static_file_is_405`.
-4. A dev who built nothing. `cargo build` without `dashboardv1/dist/` must still work and serve the old page. Pinned by `no_ui_dir_serves_the_old_page`.
+4. A dev who built nothing. `cargo build` without `dashboardv1/dist/` must still work and serve the old page. Pinned by `the_classic_frontend_is_the_default`.
 5. Dark mode with no `.dark` class on the page. The theme must follow `prefers-color-scheme`. Pinned by `dark_follows_the_media_query` in the tokens test.
 
 ## File Structure
 
 | File | Responsibility |
 |---|---|
-| `dashboard/src/static_dir.rs` | map a request path to a file in the folder, content types, path safety |
-| `dashboard/src/server.rs`, `main.rs` | the `--ui-dir` flag, route selection, headers |
+| `dashboard/build.rs` | generate the embedded table from `dashboardv1/dist/`, or an empty one |
+| `dashboard/src/embedded_ui.rs` | exact-match lookup in the table, content types |
+| `dashboard/src/server.rs`, `main.rs` | the `--ui` flag, route selection, headers |
 | `dashboardv1/package.json`, `bun.lock`, `tsconfig.json`, `vite.config.ts`, `biome.json`, `components.json`, `index.html` | project setup |
 | `dashboardv1/src/styles/tokens.css` | the copied tokens plus the shadcn extras |
 | `dashboardv1/src/styles/index.css` | Tailwind import, dark variant, `@theme inline` mapping |
@@ -42,23 +43,23 @@
 
 ---
 
-### Task 1: The server serves a built folder
+### Task 1: The server embeds and serves a built frontend
 
 **Files:**
-- Create: `dashboard/src/static_dir.rs`
-- Modify: `dashboard/src/server.rs`, `dashboard/src/main.rs`
+- Create: `dashboard/build.rs`, `dashboard/src/embedded_ui.rs`
+- Modify: `dashboard/src/server.rs`, `dashboard/src/main.rs`, `dashboard/.gitignore` if it exists (`dashboard/Cargo.toml` is not changed: Cargo finds `build.rs` by itself, and there are no new crates)
 
 **Interfaces:**
-- Consumes: `Reply`, `text`, `route_request`, the existing header code in `server.rs`.
-- Produces: `pub fn serve_file(dir: &Path, request_path: &str) -> Option<Reply>` in `static_dir.rs` (`None` means 404); `Config.ui_dir: Option<PathBuf>`; `pub fn check_ui_dir(dir: &Path) -> Result<(), String>`.
+- Consumes: `Reply`, `text`, `route_request`, the header code in `server.rs`.
+- Produces: `pub fn lookup(path: &str) -> Option<Reply>` in `embedded_ui.rs` (`None` means 404; query stripped; `/` and `/index.html` give `index.html`); `pub fn is_embedded() -> bool`; `Config.ui: Ui` with `enum Ui { Classic, V1 }`; the generated `static ASSETS: &[(&str, &str, &[u8])]` (path, content type, bytes) included from `OUT_DIR`. `build.rs` walks `../dashboardv1/dist` in sorted order, maps extensions to content types (`.html` `text/html; charset=utf-8`, `.js` `text/javascript; charset=utf-8`, `.css` `text/css; charset=utf-8`, `.svg`, `.woff2`, `.png`, `.ico`, `.json` and `.map` with fitting types, anything else `application/octet-stream`), skips symlinks, and prints `cargo:rerun-if-changed=../dashboardv1/dist`.
 
-- [ ] **Step 1: Write the failing tests** in `static_dir.rs` (`#[cfg(test)]`, using `tempfile`): `serves_index_html_for_the_root`, `serves_a_hashed_asset_with_its_content_type` (`.js` is `text/javascript; charset=utf-8`, `.css` is `text/css; charset=utf-8`, `.svg`, `.woff2`, `.png`, `.ico`, `.json` and `.map` have fitting types, anything else `application/octet-stream`), `a_path_outside_the_folder_is_404` (cases `/../x`, `//etc/passwd`, `/%2e%2e/x`, and a symlink in the folder that points outside), `a_folder_without_index_html_is_refused`. In `server.rs` tests add `no_ui_dir_serves_the_old_page`, `with_ui_dir_the_old_asset_paths_are_404` (`/app.js`, `/board.js`, `/dashboard.css`, `/dashboard.html`), `with_ui_dir_every_reply_has_the_security_headers`, `a_post_to_a_static_file_is_405`, and `api_routes_are_the_same_with_ui_dir` (`/healthz`, `/api/version`).
+- [ ] **Step 1: Write the failing tests.** In `embedded_ui.rs` (`#[cfg(test)]`): `an_odd_path_is_404` (`/../x`, `//x`, `/%2e%2e/x`, `/assets/../index.html`), `an_unknown_path_is_404`, `the_query_is_ignored`. In `server.rs` tests: `the_classic_frontend_is_the_default`, `v1_without_embedded_files_is_refused` (a `check_ui(Ui::V1, embedded: false)` function returns `Err` whose text contains `bun run build`), `with_v1_the_old_asset_paths_are_404` (`/app.js`, `/board.js`, `/dashboard.css`, `/dashboard.html`), `with_v1_every_reply_has_the_security_headers`, `a_post_to_a_static_path_is_405`, `api_routes_are_the_same_with_v1` (`/healthz`, `/api/version`). The tests that need real embedded files take the lookup as a parameter and pass a small fake table, so they run without `dist/`.
 
-- [ ] **Step 2: Run** `cargo test -j4 --manifest-path dashboard/Cargo.toml static_dir` and expect FAIL (module missing).
+- [ ] **Step 2: Run** `cargo test -j4 --manifest-path dashboard/Cargo.toml embedded_ui` and expect FAIL (module missing).
 
-- [ ] **Step 3: Implement** `serve_file`, `check_ui_dir` and the route. `serve_file` strips the query, percent-decodes once, rejects any component that is not a plain name, canonicalizes the result and requires it to start with the canonical folder. `route_request` tries `serve_file` after the API routes only when `ui_dir` is set, and then the old asset table is skipped. `main.rs` parses `--ui-dir <path>` like the existing flags and calls `check_ui_dir` before binding the port, printing the reason and exiting non-zero on `Err`. The flag works in both `--root` and `--home` mode.
+- [ ] **Step 3: Implement** the build script, `lookup`, the `--ui` flag (parsed like the existing flags in `main.rs`, `check_ui` called before binding the port, message printed and non-zero exit on `Err`) and the route: with `Ui::V1`, `route_request` tries `lookup` after the API routes and skips the old asset table. The flag works in both `--root` and `--home` mode.
 
-- [ ] **Step 4: Run** `cargo test -j4 --manifest-path dashboard/Cargo.toml` and `bash dashboard/tests/smoke.sh`. Expected: PASS, 0 failed.
+- [ ] **Step 4: Run** `cargo test -j4 --manifest-path dashboard/Cargo.toml` and `bash dashboard/tests/smoke.sh`, with no `dashboardv1/dist/` present. Expected: PASS, 0 failed.
 
 ### Task 2: The scaffold builds and carries the theme
 
@@ -84,7 +85,7 @@
 - Modify: `dashboardv1/src/App.tsx` (a throwaway spike page), `dashboardv1/package.json` (`test:e2e` script)
 
 **Interfaces:**
-- Produces: `bun run test:e2e`, which builds, starts the Rust dashboard with `--root <demo root> --ui-dir dashboardv1/dist` (the demo root comes from `dashboard/tests/seed-demo.sh`), runs Playwright in Chromium and stops the server. The helper `startDashboard(): Promise<{ url: string; stop(): Promise<void> }>` in `dashboardv1/tests/e2e/server.ts` is reused by every later e2e test.
+- Produces: `bun run test:e2e`, which builds the frontend, runs `cargo build -j4 --manifest-path dashboard/Cargo.toml` after the frontend build so `dist/` is embedded, then starts the Rust dashboard with `--root <demo root> --ui v1` (the demo root comes from `dashboard/tests/seed-demo.sh`), runs Playwright in Chromium and stops the server. The helper `startDashboard(): Promise<{ url: string; stop(): Promise<void> }>` in `dashboardv1/tests/e2e/server.ts` is reused by every later e2e test.
 
 - [ ] **Step 1: Write the failing test** `policy.e2e.ts`: `dialog_tabs_and_toast_run_under_the_csp` opens the spike page, clicks a button that opens the Dialog, switches a Tab, fires a toast, and collects `console` messages and `securitypolicyviolation` events; it asserts the dialog is visible, the second tab panel is visible, the toast text is visible and the violation list is empty. Also `the_reply_carries_the_csp_header` (the `Content-Security-Policy` header equals the dashboard's string exactly).
 
