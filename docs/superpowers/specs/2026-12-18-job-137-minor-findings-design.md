@@ -40,8 +40,8 @@ merge_squash
   -> move_base(ref, ours, created)
        ref moved as expected           -> Moved
        ref moved by someone else
-         tracked files differ from `created` in the workdir -> Refused(files)   <- new
-         no tracked edits                                    -> restore(current tip), RefMoved
+         a tracked file differs from both `created` and the new tip -> Refused(files)   <- new
+         no such file                                               -> restore(current tip), RefMoved
   -> Moved      => MergeOutcome::Merged
      RefMoved   => MergeOutcome::BaseMoved
      Refused    => MergeOutcome::Refused { reason }
@@ -59,13 +59,15 @@ enum BaseMove {
 fn move_base(repo: &Repository, branch_ref: &str, ours: &Commit<'_>, new: &Commit<'_>) -> Result<BaseMove>
 ```
 
-On `ErrorCode::Modified`, `move_base` first diffs the tree of `new` (the job commit that was just checked out) against the working directory, tracked files only. When the diff is empty, nothing local can be lost: it calls `restore` onto the current tip as today and returns `RefMoved`. When it lists files, it touches nothing and returns `Refused` with the reason:
+On `ErrorCode::Modified`, `move_base` first diffs the tree of `new` (the job commit that was just checked out) against the working directory, tracked files only. A listed file is at risk only when its content also differs from the same path in the current tip (a path the tip does not have counts as different when the file exists). A file that matches the current tip is not an edit: it is the other person's own commit, made from this checkout. When no file is at risk, nothing local can be lost: it calls `restore` onto the current tip as today and returns `RefMoved`. When it lists files, it touches nothing and returns `Refused` with the reason:
 
 ```
 main moved during the merge and these tracked files have edits: a.txt, b.txt; check them with git status, then retry the job
 ```
 
 The file list is sorted and holds at most 10 names, then `and <n> more`. The ref stays on the other person's commit and the job commit is not landed, so the next merge sees a moved base and syncs. `merge_squash` maps `Refused` to `MergeOutcome::Refused { reason }`, which the engine parks as `merge refused: <reason>`.
+
+Example: the other person commits `a.txt` from the main checkout itself. `a.txt` differs from the job commit but equals the new tip, so the merge restores as today and returns `BaseMoved`.
 
 Example: the person edits `Cargo.toml` in the main checkout after the job commit was checked out, and a second person commits to `main` in the same moment. The merge parks with `merge refused: main moved during the merge and these tracked files have edits: Cargo.toml; ...`. `Cargo.toml` keeps the edit.
 
@@ -87,6 +89,8 @@ The engine test calls `fx.driver.repo().fail_next_merge_squash_with_base_moved()
 |---|---|
 | Main moved in the window, no tracked edits | restore onto the new tip, `BaseMoved`, the next turn syncs (as today) |
 | Main moved in the window, tracked edits | `Refused`, files and edits untouched, ref on the other commit |
+| The other commit was made from the main checkout, so its files sit in the workdir | not an edit, restore as today, `BaseMoved` |
+| A tracked file edited and also changed by the other commit | the content differs from the tip, so it is at risk and the merge refuses |
 | Untracked files in the workdir | not counted, as `restore` already leaves them alone |
 | More than 10 edited files | the first 10 names, then `and <n> more` |
 | The diff itself fails | the error is returned as a git error; nothing is restored |
@@ -102,6 +106,7 @@ In `crates/factory-git/src/merge.rs` (unit tests next to `a_commit_in_the_window
 - `the_refusal_names_the_edited_files` (two edited files appear sorted in the reason)
 - `more_than_ten_edited_files_are_counted` (12 edited files give 10 names and `and 2 more`)
 - `an_untracked_file_does_not_stop_the_restore`
+- `a_commit_made_from_the_checkout_is_not_an_edit` (the other commit is made through the main checkout's index and workdir; `move_base` returns `RefMoved`)
 
 In `crates/factory-engine/tests/merge.rs`:
 
@@ -126,7 +131,7 @@ Commands: `cargo test -j4 -p factory-git`, `cargo test -j4 -p factory-engine --t
 ## Acceptance criteria
 
 - A tracked edit made in the race window survives, and the merge returns a refusal that names the file.
-- With no tracked edit, the restore and the `BaseMoved` result are as before.
+- With no tracked edit, the restore and the `BaseMoved` result are as before, including when the other commit was made from the main checkout.
 - More than 10 edited files are listed as 10 names and a count.
 - The engine test reaches the `BaseMoved => continue` arm and ends in `MergeResult::Merged`.
 - The hook fires once and then the repo behaves normally.
@@ -146,4 +151,5 @@ None.
 - Which of the two findings are fixed? Options: both in one job; finding 1 only; finding 2 only. Chosen: both. Decided by: user
 - What state is left when the restore would overwrite edits? Options: return `Refused` and leave the files alone; restore only the files without edits; keep the forced restore. Chosen: return `Refused` and leave the files alone. Decided by: user
 - How does the engine test reach the arm? Options: a one-shot test hook on `Repo`; a thread that races a commit; a trait with a fake; skip it. Chosen: the one-shot test hook. Decided by: user
-- How are edits detected? Options: a safe checkout with `cb.safe()`; a diff of the job commit against the working directory. Chosen: the diff, because after the ref moved `HEAD` is the new tip and a safe checkout would treat the job files as edits. Decided by: call
+- How are edits detected? Options: a file at risk when it differs from both the job commit and the current tip; a diff against the job commit only; a diff against the current tip only. Chosen: differs from both, so the other person's own commit from this checkout is never a false refusal. Decided by: user
+- Safe checkout or a diff? Options: `cb.safe()`; a diff. Chosen: a diff, because after the ref moved `HEAD` is the new tip and a safe checkout would treat the job files as edits. Decided by: call

@@ -7,7 +7,7 @@
 
 **Commit:** fix(merge): keep edits when main moves mid-merge
 
-**Architecture:** `move_base` in `factory-git` returns a three-way `BaseMove`. When the ref moved, it diffs the job commit's tree against the working directory and refuses instead of restoring when tracked files differ. A one-shot test hook on `Repo` makes `merge_squash` return `BaseMoved` once, so an engine test can reach the retry arm.
+**Architecture:** `move_base` in `factory-git` returns a three-way `BaseMove`. When the ref moved, it diffs the job commit's tree against the working directory and refuses instead of restoring when a tracked file differs from both the job commit and the current tip. A one-shot test hook on `Repo` makes `merge_squash` return `BaseMoved` once, so an engine test can reach the retry arm.
 
 **Tech Stack:** Rust, `git2` (no shelling out to git), `tempfile`, the engine fixtures in `crates/factory-engine/tests/common`.
 
@@ -15,7 +15,7 @@
 
 - Git is never shelled out to: use `git2` only.
 - The test hook is `#[doc(hidden)]` and never called outside tests.
-- With no tracked edits, the restore and the `BaseMoved` result are as before.
+- With no tracked edits, the restore and the `BaseMoved` result are as before. A file that equals the current tip is not an edit.
 - A refusal touches no file and leaves the ref on the other person's commit.
 - Cargo runs with `-j4` per crate, never `--workspace` or `--all`.
 - Tests use `.expect("...")` and `expect_err`, never the unwrap call.
@@ -23,10 +23,11 @@
 
 ## Review Focus
 
-1. Untracked files in the working directory never stop the restore. Pinned by `an_untracked_file_does_not_stop_the_restore`.
-2. A long list of edited files is cut to 10 names plus a count. Pinned by `more_than_ten_edited_files_are_counted`.
-3. The refusal names the files sorted, so two runs print the same text. Pinned by `the_refusal_names_the_edited_files`.
-4. The hook fires once, then the repo behaves normally. Pinned by `a_base_moved_squash_is_retried_and_merges`, which must end in `Merged`.
+1. A commit the other person made from the main checkout is not an edit. Pinned by `a_commit_made_from_the_checkout_is_not_an_edit`.
+2. Untracked files in the working directory never stop the restore. Pinned by `an_untracked_file_does_not_stop_the_restore`.
+3. A long list of edited files is cut to 10 names plus a count. Pinned by `more_than_ten_edited_files_are_counted`.
+4. The refusal names the files sorted, so two runs print the same text. Pinned by `the_refusal_names_the_edited_files`.
+5. The hook fires once, then the repo behaves normally. Pinned by `a_base_moved_squash_is_retried_and_merges`, which must end in `Merged`.
 
 ## File Structure
 
@@ -70,10 +71,11 @@ The others:
 | `the_refusal_names_the_edited_files` | edit `b.txt` then `a.txt` (both tracked) | the reason holds `a.txt, b.txt` in that order |
 | `more_than_ten_edited_files_are_counted` | 12 tracked files, all edited | the reason holds 10 names and `and 2 more` |
 | `an_untracked_file_does_not_stop_the_restore` | write an untracked `scratch.txt` | `RefMoved`, and `scratch.txt` still exists |
+| `a_commit_made_from_the_checkout_is_not_an_edit` | the other commit is made through the checkout: write `person.txt`, add it to the index and commit on main, so the workdir already holds it | `RefMoved`, no refusal, `statuses` is empty |
 
 - [ ] **Step 3: Run them and expect failure.** Run `cargo test -j4 -p factory-git merge`. Expected: `cannot find type 'BaseMove' in this scope`.
 
-- [ ] **Step 4: Implement** `BaseMove` and the new `move_base`. On `ErrorCode::Modified`, diff the tree of `new` against the working directory with `diff_tree_to_workdir` (tracked files only, untracked files not included), collect the changed paths, and sort them. Empty: call `restore` onto the current tip and return `RefMoved`. Not empty: return `Refused` with `main moved during the merge and these tracked files have edits: <names>; check them with git status, then retry the job`, with at most 10 names and then `and <n> more`. Update `merge_squash` for the three results. Any other error keeps today's path.
+- [ ] **Step 4: Implement** `BaseMove` and the new `move_base`. On `ErrorCode::Modified`, diff the tree of `new` against the working directory with `diff_tree_to_workdir` (tracked files only, untracked files not included), then keep only the paths whose workdir content also differs from the same path in the current tip (`Oid::hash_file` of the file against the tip's tree entry; a file the tip lacks counts as different, and so does a file deleted from the workdir that the tip holds). Sort the kept paths. Empty: call `restore` onto the current tip and return `RefMoved`. Not empty: return `Refused` with `main moved during the merge and these tracked files have edits: <names>; check them with git status, then retry the job`, with at most 10 names and then `and <n> more`. Update `merge_squash` for the three results. Any other error keeps today's path.
 
 - [ ] **Step 5: Run the tests and expect them to pass.** Run `cargo test -j4 -p factory-git`. Expected: all pass, including the 4 new tests and the unchanged `a_commit_in_the_window_is_kept`.
 
