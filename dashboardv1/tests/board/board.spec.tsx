@@ -63,11 +63,6 @@ describe("board", () => {
     renderBoard({ jobs: [job("001", "build")] }, "demo");
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   });
-
-  it("the_log_notice_shows_skipped_lines", () => {
-    renderBoard({ skipped_lines: 2 });
-    expect(screen.getByText("2 event log lines skipped")).toBeTruthy();
-  });
 });
 
 describe("summary", () => {

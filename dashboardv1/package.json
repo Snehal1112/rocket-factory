@@ -8,6 +8,7 @@
     "typecheck": "tsc -b",
     "lint": "biome check .",
     "test": "vitest run",
+    "screens": "bun run build && cargo build -j4 --manifest-path ../dashboard/Cargo.toml && bun scripts/screens.ts",
     "test:e2e": "bun run build && cargo build -j4 --manifest-path ../dashboard/Cargo.toml && playwright test"
   },
   "dependencies": {

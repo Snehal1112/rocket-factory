@@ -37,11 +37,6 @@ export function Board({ state, project, onAction, onPark }: Props) {
           {strays} {plural(strays, "job", "jobs")} with an unknown stage
         </p>
       ) : null}
-      {state.skipped_lines > 0 ? (
-        <p className="mt-3 text-attention">
-          {state.skipped_lines} event log {plural(state.skipped_lines, "line", "lines")} skipped
-        </p>
-      ) : null}
     </>
   );
 }

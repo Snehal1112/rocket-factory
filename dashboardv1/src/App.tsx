@@ -10,8 +10,11 @@ import { Board } from "@/features/board/Board";
 import { BudgetStrip } from "@/features/budget/BudgetStrip";
 import type { CardAction } from "@/features/cards/JobCard";
 import { CommandsPanel } from "@/features/commands/CommandsPanel";
+import { CostsPanel } from "@/features/costs/CostsPanel";
 import { Header } from "@/features/header/Header";
 import { NewJobPanel } from "@/features/new-job/NewJobPanel";
+import { LogNotice } from "@/features/notice/LogNotice";
+import { UnassignedAgents } from "@/features/others/UnassignedAgents";
 import { ParkDialog } from "@/features/park/ParkDialog";
 import { ProjectNote } from "@/features/projects/ProjectNote";
 import { ProjectTabs } from "@/features/projects/ProjectTabs";
@@ -86,6 +89,13 @@ export default function App() {
           onAction={act}
           onPark={setParkId}
         />
+      ) : null}
+      {state.data && !disabled ? (
+        <>
+          <CostsPanel costs={state.data.costs} now={state.data.generated_at} />
+          <UnassignedAgents agents={state.data.unassigned_agents} now={state.data.generated_at} />
+          <LogNotice state={state.data} />
+        </>
       ) : null}
       {request ? (
         <ActionDialog

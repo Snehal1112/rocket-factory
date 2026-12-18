@@ -1,0 +1,31 @@
+# Dev proxy: one origin for Vite (hot reload) and the Rust dashboard (/api).
+# Ports come from the environment: PROXY_PORT (this proxy), DASH_PORT (the Rust dashboard) and VITE_PORT.
+{
+	admin off
+	auto_https off
+}
+
+http://:{$PROXY_PORT:5174} {
+	bind 127.0.0.1
+
+	# Both write checks of the Rust dashboard stay in force here. The first two answers run
+	# before anything is rewritten, so a foreign Host or Origin never reaches the dashboard.
+	@foreign_host expression `{http.request.hostport} not in ['127.0.0.1:{$PROXY_PORT:5174}', 'localhost:{$PROXY_PORT:5174}']`
+	@foreign_write expression `{http.request.method} not in ['GET', 'HEAD'] && {http.request.header.Origin} != 'http://' + {http.request.hostport}`
+
+	route {
+		respond @foreign_host "forbidden host" 403
+		respond @foreign_write "forbidden origin" 403
+
+		handle /api/* {
+			reverse_proxy 127.0.0.1:{$DASH_PORT:8765} {
+				header_up Host 127.0.0.1:{$DASH_PORT:8765}
+				header_up Origin http://127.0.0.1:{$DASH_PORT:8765}
+			}
+		}
+
+		handle {
+			reverse_proxy 127.0.0.1:{$VITE_PORT:5173}
+		}
+	}
+}

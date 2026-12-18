@@ -9,7 +9,7 @@ const DOT_CLASS: Record<AgentStatus, string> = {
   done: "bg-success",
 };
 
-function AgentLine({ agent, now }: { agent: Job["agents"][number]; now: number }) {
+export function AgentLine({ agent, now }: { agent: Job["agents"][number]; now: number }) {
   const view = agentView(agent, now);
   return (
     <li data-agent={view.status} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">

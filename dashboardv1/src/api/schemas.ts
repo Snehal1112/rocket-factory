@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+// The page runs under a CSP without `unsafe-eval`. Zod's probe for `new Function` would be reported
+// as a violation, so it is switched off.
+z.config({ jitless: true });
+
 // A bad optional value is dropped, never thrown.
 const lenient = <T extends z.ZodType>(schema: T) => schema.optional().catch(undefined);
 

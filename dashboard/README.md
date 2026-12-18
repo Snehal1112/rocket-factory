@@ -10,6 +10,17 @@ cargo run -j4 --manifest-path dashboard/Cargo.toml -- --root <project checkout> 
 
 Open http://127.0.0.1:8765/. `--root` is the main checkout (the folder that holds `.superpowers/`). Default port 8765.
 
+### Frontend (`--ui`)
+
+`--ui classic` (the default) serves the page from `static/`. `--ui v1` serves the React frontend of `dashboardv1/`, which `build.rs` embeds from `dashboardv1/dist/` at build time (`bun run --cwd dashboardv1 build`, then rebuild the dashboard). A binary built without `dist/` refuses `--ui v1`. Both frontends use the same `/api/*` routes, headers and CSP. The old page stays the default, and switching it is the owner's call. See `dashboardv1/README.md`.
+
+| Path with `--ui v1` | Returns |
+|---|---|
+| `/` and `/index.html` | the React page |
+| `/assets/<hashed file>` | a built script, style or font, matched exactly against the embedded table |
+| `/app.js`, `/board.js`, `/dashboard.css`, `/dashboard.html` | 404 (the old assets are not served) |
+| `/api/*`, `/healthz` | the same as the old frontend |
+
 ### Home mode
 
 ```bash
@@ -72,7 +83,10 @@ cargo test -j4 --manifest-path dashboard/Cargo.toml
 node --test dashboard/tests/*.test.js
 bash dashboard/tests/smoke.sh
 bash dashboard/tests/smoke-home.sh
+bash dashboard/tests/smoke-v1.sh
 ```
+
+`smoke-v1.sh` builds `dashboardv1`, rebuilds the dashboard so `dist/` is embedded, and runs `--ui v1` in root mode and in home mode (a real `factoryd` in a scratch home). It checks the page, the CSP header, a hashed asset, the 404 of `/app.js`, the `/api/state` shape and that the token is in no reply. It also starts the Caddy dev proxy and checks that a write with a foreign `Origin` or `Host` gets 403 and a same-origin write gets the same status as a direct one. It needs `bun` and `caddy`.
 
 `smoke-home.sh` starts a real `factoryd` with two temporary projects (and a stub for `factory`), then `factory-server --home`, and checks the project list, the refused writes and a valid create.
 

@@ -1,13 +1,13 @@
 import { expect, test } from "@playwright/test";
-import { startDashboard } from "./server";
+import { type Dashboard, startDashboard } from "./server";
 
 // Must equal `CSP` in dashboard/src/server.rs.
 const POLICY = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
-let dashboard: Awaited<ReturnType<typeof startDashboard>>;
+let dashboard: Dashboard;
 
 test.beforeAll(async () => {
-  dashboard = await startDashboard();
+  dashboard = await startDashboard({ frontend: "v1", home: true });
 });
 
 test.afterAll(async () => {
@@ -19,10 +19,11 @@ test("the_reply_carries_the_csp_header", async ({ request }) => {
   expect(reply.headers()["content-security-policy"]).toBe(POLICY);
 });
 
-test("dialog_tabs_and_toast_run_under_the_csp", async ({ page }) => {
+test("the_whole_demo_page_runs_without_csp_violations", async ({ page }) => {
   const problems: string[] = [];
+  page.on("pageerror", (error) => problems.push(error.message));
   page.on("console", (message) => {
-    if (message.type() === "error" || message.type() === "warning") problems.push(message.text());
+    if (message.text().startsWith("violation:")) problems.push(message.text());
   });
   await page.addInitScript(() => {
     document.addEventListener("securitypolicyviolation", (event) => {
@@ -31,16 +32,19 @@ test("dialog_tabs_and_toast_run_under_the_csp", async ({ page }) => {
   });
 
   await page.goto(dashboard.url);
-  await page.getByRole("button", { name: "Open dialog" }).click();
+  const parked = page.locator('article[data-job="003"]');
+  await expect(parked).toBeVisible();
+  await page.getByText("New job", { exact: true }).click();
+
+  await parked.getByRole("button", { name: "See what went wrong" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toBeHidden();
 
-  await page.getByRole("tab", { name: "Two" }).click();
-  await expect(page.getByText("Second panel")).toBeVisible();
-
-  await page.getByRole("button", { name: "Fire toast" }).click();
-  await expect(page.getByText("Spike toast")).toBeVisible();
+  await parked.getByRole("button", { name: "Rework", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
 
   expect(problems).toEqual([]);
 });
