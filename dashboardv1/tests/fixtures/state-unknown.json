@@ -1,0 +1,17 @@
+{
+  "generated_at": 1792000000.0,
+  "future_field": { "anything": true },
+  "jobs": [
+    {
+      "id": "001",
+      "slug": "odd",
+      "stage": "teleporting",
+      "feature": "A job with a stage this page does not know",
+      "tokens": "lots",
+      "round": "two",
+      "series": 5,
+      "last_review": "none",
+      "brand_new_field": [1, 2, 3]
+    }
+  ]
+}

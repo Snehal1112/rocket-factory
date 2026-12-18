@@ -1,0 +1,177 @@
+{
+  "generated_at": 1792000000.0,
+  "board_error": null,
+  "jobs": [
+    {
+      "id": "001",
+      "dir": "2026-10-13-001-demo",
+      "slug": "demo",
+      "created": "2026-10-13",
+      "feature": "Add a request timeout setting",
+      "branch": "factory/001-demo",
+      "stage": "build",
+      "reason": null,
+      "round": 0,
+      "stage_since": 1791999700.0,
+      "reviews": { "security": "pending", "ux": "pending", "ui": "pending", "code": "pending" },
+      "stage_history": [
+        { "stage": "spec", "ts": 1791998500.0 },
+        { "stage": "build", "ts": 1791999100.0 },
+        { "stage": "build", "ts": 1791999700.0 }
+      ],
+      "series": { "next_plan": "p3.md", "index": 2, "total": 3 },
+      "tokens": { "weighted": 2500000, "raw": 14000000 },
+      "agents": [],
+      "seconds_in_stage": 300.0,
+      "plan": {
+        "title": "Request timeout",
+        "goal": "Let the user set a request timeout.",
+        "tasks": [
+          { "number": 1, "title": "Add the setting", "status": "done" },
+          { "number": 2, "title": "Wire it to the client", "status": "active" },
+          { "number": 3, "title": "Document it", "status": "pending" }
+        ]
+      },
+      "stage_durations": [
+        { "stage": "spec", "seconds": 600.0, "current": false },
+        { "stage": "build", "seconds": 900.0, "current": true }
+      ],
+      "token_view": {
+        "weighted": 2500000,
+        "raw": 14000000,
+        "budget": 3000000,
+        "fraction": 0.83,
+        "live": false
+      },
+      "has_park": false,
+      "gates": null
+    },
+    {
+      "id": "002",
+      "dir": "2026-10-13-002-demo",
+      "slug": "demo",
+      "created": "2026-10-13",
+      "feature": "Fix collection import crash on empty folders",
+      "branch": "factory/002-demo",
+      "stage": "review",
+      "reason": null,
+      "round": 1,
+      "stage_since": 1791999700.0,
+      "reviews": { "security": "pass", "ux": "skipped", "ui": "skipped", "code": "running" },
+      "stage_history": [
+        { "stage": "spec", "ts": 1791998500.0 },
+        { "stage": "build", "ts": 1791999100.0 },
+        { "stage": "review", "ts": 1791999700.0 }
+      ],
+      "series": null,
+      "tokens": { "weighted": 900000, "raw": 5200000 },
+      "provider": "codex",
+      "agents": [],
+      "seconds_in_stage": 300.0,
+      "plan": null,
+      "stage_durations": [],
+      "token_view": null,
+      "has_park": false,
+      "gates": {
+        "list": [
+          {
+            "gate": "checks",
+            "stage": "build",
+            "state": "pass",
+            "detail": "all green",
+            "round": 1,
+            "history": "pass"
+          }
+        ],
+        "stopped_at": null
+      }
+    },
+    {
+      "id": "003",
+      "dir": "2026-10-13-003-demo",
+      "slug": "demo",
+      "created": "2026-10-13",
+      "feature": "Rename the environment variables panel",
+      "branch": "factory/003-demo",
+      "stage": "needs-human",
+      "reason": "touches the collection trust gate",
+      "round": 2,
+      "stage_since": 1791999700.0,
+      "reviews": { "security": "changes", "ux": "pass", "ui": "pass", "code": "pass" },
+      "stage_history": [{ "stage": "needs-human", "ts": 1791999700.0 }],
+      "series": null,
+      "tokens": { "weighted": 3100000, "raw": 17000000 },
+      "park_kind": "checks-failed",
+      "park_at": 1791999880,
+      "last_review": { "round": 2, "verdict": "changes", "blockers": 2, "file": "review-2.md" },
+      "agents": [],
+      "seconds_in_stage": 300.0,
+      "plan": null,
+      "stage_durations": [],
+      "token_view": null,
+      "has_park": true,
+      "gates": null
+    },
+    {
+      "id": "004",
+      "dir": "2026-10-13-004-demo",
+      "slug": "demo",
+      "created": "2026-10-13",
+      "feature": "Show response size in the status bar",
+      "branch": "factory/004-demo",
+      "stage": "merged",
+      "reason": null,
+      "round": 0,
+      "stage_since": 1791999700.0,
+      "reviews": { "security": "pass", "ux": "pass", "ui": "pass", "code": "pass" },
+      "stage_history": [{ "stage": "merged", "ts": 1791999700.0 }],
+      "series": null,
+      "tokens": { "weighted": 400000, "raw": 2300000 },
+      "agents": [],
+      "seconds_in_stage": 300.0,
+      "plan": null,
+      "stage_durations": [],
+      "token_view": null,
+      "has_park": false,
+      "gates": null
+    }
+  ],
+  "specs": [
+    {
+      "series_id": "S1",
+      "title": "Baseline benchmarks",
+      "goal": "Measure the hot paths before any performance change.",
+      "stage": "spec",
+      "stage_since": 1791999700.0,
+      "plans": [
+        { "job_id": "006", "index": 1, "title": "Harness and fixtures", "state": "building" },
+        { "job_id": "007", "index": 2, "title": "Collection benches", "state": "waiting" }
+      ]
+    }
+  ],
+  "drafts": [
+    {
+      "slug": "dark-mode",
+      "feature": "Add a dark mode",
+      "stage": "interviewing",
+      "spec_file": null,
+      "created": "2026-10-18",
+      "updated_at": 1791999880.0,
+      "seconds_since_update": 120.0,
+      "stale": false
+    },
+    {
+      "slug": "offline-cache",
+      "feature": "Cache responses for offline use",
+      "stage": "writing-spec",
+      "spec_file": "docs/specs/offline-cache.md",
+      "created": "2026-10-17",
+      "updated_at": 1791910000.0,
+      "seconds_since_update": 90000.0,
+      "stale": true
+    }
+  ],
+  "unassigned_agents": [],
+  "skipped_lines": 0,
+  "costs": null
+}
