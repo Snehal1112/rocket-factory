@@ -3,6 +3,7 @@ import type {
   budgetSchema,
   costsSchema,
   draftCardSchema,
+  jobCostSchema,
   jobSchema,
   parkSchema,
   projectSchema,
@@ -16,6 +17,7 @@ export type Job = z.output<typeof jobSchema>;
 export type SpecCard = z.output<typeof specCardSchema>;
 export type DraftCard = z.output<typeof draftCardSchema>;
 export type ParkView = z.output<typeof parkSchema>;
+export type JobCost = z.output<typeof jobCostSchema>;
 export type Project = z.output<typeof projectSchema>;
 export type BudgetUsage = z.output<typeof budgetSchema>;
 export type VersionReply = z.output<typeof versionSchema>;

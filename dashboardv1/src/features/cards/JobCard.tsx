@@ -42,6 +42,7 @@ type Props = {
   // Without it the card has no buttons, as in a single-project root view.
   onAction?: (action: CardAction, job: Job) => void;
   onPark: (jobId: string) => void;
+  onCost: (jobId: string) => void;
 };
 
 const CHIP_STAGES = ["review", "approve", "needs-human", "merged"];
@@ -152,7 +153,7 @@ function Parked({ job, onPark }: Pick<Props, "job" | "onPark">) {
 }
 
 // One job on the board.
-export function JobCard({ job, now, specs, onAction, onPark }: Props) {
+export function JobCard({ job, now, specs, onAction, onPark, onCost }: Props) {
   const stage = STAGES.find((candidate) => candidate.key === job.stage) ?? STAGES[0];
   const machineWait = (job.machine_wait ?? "").trim();
   const showAge = job.stage !== "merged" && job.stage !== "needs-human";
@@ -201,6 +202,19 @@ export function JobCard({ job, now, specs, onAction, onPark }: Props) {
       <Estimate job={job} />
       {started ? <Durations job={job} /> : null}
       {started ? <TokenBar job={job} /> : null}
+      {started ? (
+        <p className="mt-[0.45rem]">
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            aria-label={`Cost of job ${job.id}`}
+            onClick={() => onCost(job.id)}
+          >
+            Cost
+          </Button>
+        </p>
+      ) : null}
       {CHIP_STAGES.includes(job.stage) && !hasGates ? <ReviewChips job={job} /> : null}
       {started ? <Agents agents={job.agents} now={now} merged={job.stage === "merged"} /> : null}
       {started ? <Facts job={job} /> : null}

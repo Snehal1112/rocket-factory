@@ -25,7 +25,16 @@ const plan = {
 };
 
 function renderCard(job = makeJob(), extra: Partial<Parameters<typeof JobCard>[0]> = {}) {
-  return render(<JobCard job={job} now={200} onAction={() => {}} onPark={() => {}} {...extra} />);
+  return render(
+    <JobCard
+      job={job}
+      now={200}
+      onAction={() => {}}
+      onPark={() => {}}
+      onCost={() => {}}
+      {...extra}
+    />,
+  );
 }
 
 // A card whose retry button posts, as the page wires it.
@@ -36,6 +45,7 @@ function RetryCard({ job }: { job: ReturnType<typeof makeJob> }) {
       job={job}
       now={0}
       onPark={() => {}}
+      onCost={() => {}}
       onAction={(action) => {
         if (action === "retry") void direct.start("retry", job, "alpha");
       }}
@@ -68,6 +78,23 @@ describe("job card", () => {
   it("a_job_without_a_park_record_has_no_park_button", () => {
     renderCard(makeJob({ stage: "needs-human", has_park: false }));
     expect(screen.queryByRole("button", { name: "See what went wrong" })).toBeNull();
+  });
+
+  it("the_cost_button_opens_the_job", () => {
+    const onCost = vi.fn();
+    renderCard(makeJob(), { onCost });
+    fireEvent.click(screen.getByRole("button", { name: "Cost of job 001" }));
+    expect(onCost).toHaveBeenCalledWith("001");
+  });
+
+  it("a_job_that_has_not_started_has_no_cost_button", () => {
+    renderCard(makeJob({ stage: "spec" }));
+    expect(screen.queryByRole("button", { name: "Cost of job 001" })).toBeNull();
+  });
+
+  it("the_cost_button_shows_without_actions", () => {
+    renderCard(makeJob(), { onAction: undefined });
+    expect(screen.getByRole("button", { name: "Cost of job 001" })).toBeTruthy();
   });
 
   it("a_merged_job_shows_all_tasks_done_and_no_actions", () => {

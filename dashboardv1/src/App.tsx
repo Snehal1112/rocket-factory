@@ -12,6 +12,7 @@ import type { CardAction } from "@/features/cards/JobCard";
 import { CommandsPanel } from "@/features/commands/CommandsPanel";
 import { CostsPanel } from "@/features/costs/CostsPanel";
 import { Header } from "@/features/header/Header";
+import { JobCostDialog } from "@/features/job-cost/JobCostDialog";
 import { NewJobPanel } from "@/features/new-job/NewJobPanel";
 import { LogNotice } from "@/features/notice/LogNotice";
 import { UnassignedAgents } from "@/features/others/UnassignedAgents";
@@ -61,7 +62,9 @@ export default function App() {
 
   const [request, setRequest] = useLocalState<ActionRequest | null>(null);
   const [parkId, setParkId] = useLocalState<string | null>(null);
+  const [costId, setCostId] = useLocalState<string | null>(null);
   const parkedJob = state.data?.jobs.find((job) => job.id === parkId);
+  const costJob = state.data?.jobs.find((job) => job.id === costId);
   const act = (action: CardAction, job: Job) => {
     if (selected === null) return;
     if (action === "retry" || action === "approve") void direct.start(action, job, selected);
@@ -88,6 +91,7 @@ export default function App() {
           project={mode.data === "home" ? selected : null}
           onAction={act}
           onPark={setParkId}
+          onCost={setCostId}
         />
       ) : null}
       {state.data && !disabled ? (
@@ -113,6 +117,15 @@ export default function App() {
           retryBusy={direct.busy}
           moved={parkedJob?.stage !== "needs-human"}
           fallbackReason={parkedJob?.reason}
+        />
+      ) : null}
+      {costId !== null ? (
+        <JobCostDialog
+          key={costId}
+          project={selected}
+          jobId={costId}
+          live={costJob?.token_view?.live === true}
+          onClose={() => setCostId(null)}
         />
       ) : null}
       <CommandsPanel />

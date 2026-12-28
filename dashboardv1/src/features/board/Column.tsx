@@ -10,10 +10,11 @@ type Props = {
   specs?: SpecCard[];
   onAction?: (action: CardAction, job: Job) => void;
   onPark: (jobId: string) => void;
+  onCost: (jobId: string) => void;
 };
 
 // One stage of the board: its heading, a count of every card and the cards the limit leaves.
-export function Column({ column, now, specs, onAction, onPark }: Props) {
+export function Column({ column, now, specs, onAction, onPark, onCost }: Props) {
   return (
     <section className="min-w-0 rounded-lg border bg-card/50 p-3">
       <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold">
@@ -37,6 +38,7 @@ export function Column({ column, now, specs, onAction, onPark }: Props) {
               specs={specs}
               onAction={onAction}
               onPark={onPark}
+              onCost={onCost}
             />
           ) : (
             <SpecCardView key={`spec-${card.spec.series_id}`} spec={card.spec} />

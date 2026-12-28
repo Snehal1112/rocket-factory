@@ -5,6 +5,7 @@ import {
   ApiError,
   detectMode,
   errorText,
+  fetchJobCost,
   fetchPark,
   fetchProjects,
   fetchState,
@@ -154,6 +155,53 @@ describe("fetchPark", () => {
     const park = await fetchPark("root", null, "7");
     expect(fetchMock.mock.calls[0]?.[0]).toBe("api/jobs/7/park");
     expect(park?.kind).toBe("checks-failed");
+  });
+});
+
+describe("fetchJobCost", () => {
+  const body = {
+    runs: [
+      {
+        role: "builder",
+        round: 1,
+        provider: "claude",
+        model: "claude-sonnet-5-5",
+        tokens: { input: 1, cache_write: 2, cache_read: 3, output: 4 },
+        micro_usd: { input: 1, cache_write: 2, cache_read: 3, output: 4 },
+        approximate: false,
+      },
+    ],
+    total_micro_usd: 10,
+    unpriced: 0,
+    approximate: 0,
+    skipped: 0,
+  };
+
+  it("fetch_job_cost_uses_the_mode_path", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => reply(200, body));
+    vi.stubGlobal("fetch", fetchMock);
+    const cost = await fetchJobCost("root", null, "144");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("api/jobs/144/cost");
+    expect(cost.total_micro_usd).toBe(10);
+    expect(cost.runs[0]?.micro_usd?.output).toBe(4);
+    await fetchJobCost("home", "alpha", "144");
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("api/projects/alpha/jobs/144/cost");
+  });
+
+  it("a_missing_job_is_an_error", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("no such job", { status: 404 })));
+    const error = await fetchJobCost("root", null, "999").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 404 });
+  });
+
+  it("a_bad_micro_usd_becomes_null", async () => {
+    const bad = { ...body, runs: [{ ...body.runs[0], micro_usd: { input: "x" } }] };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(200, bad)));
+    const cost = await fetchJobCost("root", null, "144");
+    expect(cost.runs).toHaveLength(1);
+    expect(cost.runs[0]?.micro_usd).toBeNull();
+    expect(cost.runs[0]?.tokens.cache_write).toBe(2);
   });
 });
 

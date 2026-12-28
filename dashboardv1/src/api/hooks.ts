@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   detectMode,
   fetchBudget,
+  fetchJobCost,
   fetchPark,
   fetchProjects,
   fetchState,
@@ -74,5 +75,17 @@ export function usePark(project: string | null, id: string | null) {
     queryFn: () => fetchPark(mode ?? "root", project, id ?? ""),
     enabled: mode !== undefined && id !== null && (mode === "root" || project !== null),
     retry: false,
+  });
+}
+
+// The cost is read again every time the dialog opens, because a running agent adds to it.
+export function useJobCost(project: string | null, id: string) {
+  const mode = useMode().data;
+  return useQuery({
+    queryKey: ["job-cost", mode, project, id],
+    queryFn: () => fetchJobCost(mode ?? "root", project, id),
+    enabled: mode !== undefined && (mode === "root" || project !== null),
+    retry: false,
+    staleTime: 0,
   });
 }

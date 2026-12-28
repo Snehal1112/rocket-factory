@@ -84,24 +84,45 @@ fn cap_parts(view: &mut ParkView) {
     }
 }
 
-/// Loads the park record of one job. The path comes from the board, never from the request.
-pub fn load_park(paths: &Paths, board: &Board, id: &str) -> ParkReply {
+/// The lookup of one file in a job folder.
+#[derive(Debug, PartialEq)]
+pub enum JobFile {
+    /// A bad id, a job not on the board, an unsafe folder name, or a file that leaves the sdd folder.
+    Unknown,
+    /// A known job without the file, or without its folder.
+    Missing,
+    /// The resolved path of the file, inside the sdd folder.
+    Found(PathBuf),
+}
+
+/// Finds `name` in the folder of job `id`. The path comes from the board, never from the request.
+pub fn job_file(paths: &Paths, board: &Board, id: &str, name: &str) -> JobFile {
     if !valid_id(id) {
-        return ParkReply::NotFound;
+        return JobFile::Unknown;
     }
     let Some(job) = board.jobs.iter().find(|j| j.id == id) else {
-        return ParkReply::NotFound;
+        return JobFile::Unknown;
     };
     let Some(path) = park_path(paths, &job.dir) else {
-        return ParkReply::NotFound;
+        return JobFile::Unknown;
     };
-    // A symlinked job folder must not lead outside the sdd folder.
+    let path = path.with_file_name(name);
+    // A symlinked job folder or file must not lead outside the sdd folder.
     let (Ok(real), Ok(real_sdd)) = (path.canonicalize(), paths.sdd.canonicalize()) else {
+        return JobFile::Missing;
+    };
+    if real.starts_with(&real_sdd) {
+        JobFile::Found(real)
+    } else {
+        JobFile::Unknown
+    }
+}
+
+/// Loads the park record of one job.
+pub fn load_park(paths: &Paths, board: &Board, id: &str) -> ParkReply {
+    let JobFile::Found(real) = job_file(paths, board, id, PARK_FILE) else {
         return ParkReply::NotFound;
     };
-    if !real.starts_with(&real_sdd) {
-        return ParkReply::NotFound;
-    }
     let Ok(text) = std::fs::read_to_string(&real) else {
         return ParkReply::NotFound;
     };
@@ -248,6 +269,61 @@ mod tests {
         assert!(matches!(
             load_park(&Paths::for_root(root.path()), &board_with("d"), "001"),
             ParkReply::NotFound
+        ));
+    }
+
+    #[test]
+    fn job_file_tells_unknown_from_missing() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let paths = Paths::for_root(root.path());
+        let board = board_with("d");
+        // The job folder does not exist yet.
+        assert!(matches!(
+            job_file(&paths, &board, "001", "usage.jsonl"),
+            JobFile::Missing
+        ));
+        write_park(root.path(), "d", "{}");
+        assert!(matches!(
+            job_file(&paths, &board, "001", "usage.jsonl"),
+            JobFile::Missing
+        ));
+        assert!(matches!(
+            job_file(&paths, &board, "001", PARK_FILE),
+            JobFile::Found(_)
+        ));
+        for id in ["zz", "999"] {
+            assert!(
+                matches!(
+                    job_file(&paths, &board, id, "usage.jsonl"),
+                    JobFile::Unknown
+                ),
+                "{id:?}"
+            );
+        }
+        assert!(matches!(
+            job_file(&paths, &board_with("../x"), "001", "usage.jsonl"),
+            JobFile::Unknown
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_usage_file_outside_the_jobs_folder_is_not_found() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let outside = tempfile::tempdir().expect("outside");
+        let target = outside.path().join("secret.jsonl");
+        std::fs::write(&target, "{}").expect("file");
+        write_park(root.path(), "d", "{}");
+        let folder = root.path().join(".superpowers/sdd/d");
+        std::os::unix::fs::symlink(&target, folder.join("usage.jsonl")).expect("symlink");
+        assert!(matches!(
+            job_file(
+                &Paths::for_root(root.path()),
+                &board_with("d"),
+                "001",
+                "usage.jsonl"
+            ),
+            JobFile::Unknown
         ));
     }
 

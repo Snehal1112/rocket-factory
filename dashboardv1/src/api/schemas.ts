@@ -258,6 +258,29 @@ export const parkSchema = z.object({
   risky: lenient(z.boolean()),
 });
 
+// One figure for each of the four token types.
+const byTokenType = <T extends z.ZodType>(figure: T) =>
+  z.object({ input: figure, cache_write: figure, cache_read: figure, output: figure });
+
+export const costRunSchema = z.object({
+  role: text.catch(""),
+  round: count,
+  provider: text.catch(""),
+  model: text.catch(""),
+  tokens: byTokenType(count).catch({ input: 0, cache_write: 0, cache_read: 0, output: 0 }),
+  // A price that does not parse reads as no price, never as zero dollars.
+  micro_usd: byTokenType(z.number()).nullable().catch(null),
+  approximate: z.boolean().catch(false),
+});
+
+export const jobCostSchema = z.object({
+  runs: lenientList(costRunSchema),
+  total_micro_usd: count,
+  unpriced: count,
+  approximate: count,
+  skipped: count,
+});
+
 export const projectSchema = z.object({
   name: text,
   status: text.catch("ready"),

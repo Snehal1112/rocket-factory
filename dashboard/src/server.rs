@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::embedded_ui;
 use crate::events::{pump, Registry, Tailer, LOG_WINDOW_BYTES};
 use crate::home_mode;
+use crate::job_cost::{load_cost, CostLoad};
 use crate::park::{load_park, ParkReply};
 use crate::paths::Paths;
 use crate::state::{build_draft_cards, build_state, load_board, DEFAULT_DRAFT_STALE_SECS};
@@ -340,11 +341,12 @@ pub fn route_request(app: &App, request: &Request, port: u16, now: f64) -> Reply
         return text(405, "method not allowed");
     }
     if let Mode::Root(project) = &app.mode {
-        if let Some(id) = path
-            .strip_prefix("/api/jobs/")
-            .and_then(|rest| rest.strip_suffix("/park"))
-        {
+        let job_route = path.strip_prefix("/api/jobs/");
+        if let Some(id) = job_route.and_then(|rest| rest.strip_suffix("/park")) {
             return api_park(&project.paths, id);
+        }
+        if let Some(id) = job_route.and_then(|rest| rest.strip_suffix("/cost")) {
+            return api_cost(&project.paths, id);
         }
     }
     match path {
@@ -400,6 +402,16 @@ pub fn api_park(paths: &Paths, id: &str) -> Reply {
         },
         ParkReply::NotFound => text(404, "no park details for this job"),
         ParkReply::Broken => text(422, "park details are not readable"),
+    }
+}
+
+/// The estimated cost of one job under `paths`.
+pub fn api_cost(paths: &Paths, id: &str) -> Reply {
+    let (board, _) = load_board(&paths.board);
+    match load_cost(paths, &board, id) {
+        CostLoad::Found(view) => json_reply(200, &view),
+        CostLoad::Unknown => text(404, "no such job"),
+        CostLoad::Unreadable => text(500, "cannot read the cost log"),
     }
 }
 
@@ -890,6 +902,48 @@ mod tests {
         assert_eq!(
             route(&app, "GET", "/api/jobs/001/park/extra", host, 1, 5.0).status,
             404
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_cost_route_answers_in_root_mode() -> TestResult {
+        let (dir, app) = app_with_board(Some(JOB))?;
+        let host = Some("127.0.0.1:1");
+        // A known job without a log has no runs.
+        let empty = route(&app, "GET", "/api/jobs/001/cost", host, 1, 5.0);
+        assert_eq!(empty.status, 200);
+        assert_eq!(empty.content_type, "application/json");
+        let json: serde_json::Value = serde_json::from_slice(&empty.body)?;
+        assert_eq!(json["runs"], serde_json::json!([]));
+        let folder = dir.path().join(".superpowers/sdd/d");
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(
+            folder.join("usage.jsonl"),
+            r#"{"role":"builder","round":1,"model":"claude-sonnet-5-5","usage_v":4,"output":1000000}
+"#,
+        )?;
+        let ok = route(&app, "GET", "/api/jobs/001/cost?x=1", host, 1, 5.0);
+        assert_eq!(ok.status, 200);
+        let json: serde_json::Value = serde_json::from_slice(&ok.body)?;
+        assert_eq!(json["runs"].as_array().map(|r| r.len()), Some(1));
+        assert_eq!(json["runs"][0]["micro_usd"]["output"], 10_000_000);
+        assert_eq!(json["total_micro_usd"], 10_000_000);
+        // A log that cannot be read is an error, not a job without runs.
+        std::fs::remove_file(folder.join("usage.jsonl"))?;
+        std::fs::create_dir(folder.join("usage.jsonl"))?;
+        let broken = route(&app, "GET", "/api/jobs/001/cost", host, 1, 5.0);
+        assert_eq!(broken.status, 500);
+        assert_eq!(broken.body, b"cannot read the cost log");
+        for id in ["002", "zz"] {
+            let url = format!("/api/jobs/{id}/cost");
+            let reply = route(&app, "GET", &url, host, 1, 5.0);
+            assert_eq!(reply.status, 404, "{id}");
+            assert_eq!(reply.body, b"no such job");
+        }
+        assert_eq!(
+            route(&app, "POST", "/api/jobs/001/cost", host, 1, 5.0).status,
+            405
         );
         Ok(())
     }

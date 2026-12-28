@@ -1,13 +1,22 @@
 import { isSafeProject } from "@/lib/actions";
 import {
   budgetSchema,
+  jobCostSchema,
   parkSchema,
   parseObject,
   parseState,
   projectsSchema,
   versionSchema,
 } from "./schemas";
-import type { BudgetUsage, Mode, ParkView, Project, StateView, VersionReply } from "./types";
+import type {
+  BudgetUsage,
+  JobCost,
+  Mode,
+  ParkView,
+  Project,
+  StateView,
+  VersionReply,
+} from "./types";
 
 export class ApiError extends Error {
   readonly code: string;
@@ -135,4 +144,14 @@ export async function fetchPark(
     if (error instanceof ApiError && error.status === 404) return null;
     throw error;
   }
+}
+
+// Unlike park, a 404 is an error: the job is not on the board.
+export async function fetchJobCost(
+  mode: Mode,
+  project: string | null,
+  id: string,
+): Promise<JobCost> {
+  const path = `${projectBase(mode, project)}/jobs/${encodeURIComponent(id)}/cost`;
+  return parseObject(jobCostSchema, await getJson(path));
 }

@@ -12,7 +12,8 @@ use serde_json::{json, Value};
 
 use crate::paths::Paths;
 use crate::server::{
-    api_park, json_reply, state_reply, HomeState, Project, Reply, Request, DASHBOARD_VERSION,
+    api_cost, api_park, json_reply, state_reply, HomeState, Project, Reply, Request,
+    DASHBOARD_VERSION,
 };
 
 const API_TIMEOUT: Duration = Duration::from_secs(5);
@@ -367,6 +368,17 @@ fn project_park(home: &HomeState, name: &str, id: &str) -> Reply {
     }
 }
 
+fn project_cost(home: &HomeState, name: &str, id: &str) -> Reply {
+    let entry = match find_project(home, name) {
+        Ok(entry) => entry,
+        Err(reply) => return reply,
+    };
+    match project_paths(&entry) {
+        Some(paths) => api_cost(&paths, id),
+        None => crate::server::text(404, "no such job"),
+    }
+}
+
 /// Checks Origin and Content-Type of a write. The Host was checked before.
 fn check_write(request: &Request) -> Result<(), Reply> {
     let host = request.host.unwrap_or("");
@@ -501,6 +513,13 @@ pub fn route(home: &HomeState, request: &Request, path: &str, now: f64) -> Optio
         [_, "jobs", id, "park"] if valid_job_id(id) => {
             if is_get {
                 project_park(home, name, id)
+            } else {
+                wrong_method()
+            }
+        }
+        [_, "jobs", id, "cost"] if valid_job_id(id) => {
+            if is_get {
+                project_cost(home, name, id)
             } else {
                 wrong_method()
             }
@@ -760,6 +779,37 @@ mod tests {
     fn the_park_route_reads_the_job_folder() -> TestResult {
         let s = setup()?;
         assert_eq!(get(&s.app, "/api/projects/alpha/jobs/001/park").status, 404);
+        Ok(())
+    }
+
+    #[test]
+    fn the_cost_route_reads_the_job_folder() -> TestResult {
+        let s = setup()?;
+        let url = "/api/projects/alpha/jobs/001/cost";
+        let empty = get(&s.app, url);
+        assert_eq!(empty.status, 200);
+        let json: Value = serde_json::from_slice(&empty.body)?;
+        assert_eq!(json["runs"], json!([]));
+        let folder = s._repo.path().join("jobs/2026-10-13-001-x");
+        std::fs::write(
+            folder.join("usage.jsonl"),
+            r#"{"role":"reviewer","round":2,"model":"claude-opus-5-5","usage_v":4,"input":1000000}
+"#,
+        )?;
+        let reply = get(&s.app, url);
+        assert_eq!(reply.status, 200);
+        let json: Value = serde_json::from_slice(&reply.body)?;
+        assert_eq!(json["runs"][0]["role"], "reviewer");
+        assert_eq!(json["total_micro_usd"], 4_000_000);
+        let text = String::from_utf8_lossy(&reply.body);
+        let repo = s._repo.path().to_string_lossy().to_string();
+        assert!(!text.contains(TOKEN) && !text.contains(&repo));
+        assert_eq!(get(&s.app, "/api/projects/nope/jobs/001/cost").status, 404);
+        assert_eq!(get(&s.app, "/api/projects/alpha/jobs/zz/cost").status, 404);
+        assert_eq!(get(&s.app, "/api/projects/alpha/jobs/002/cost").status, 404);
+        // A project that cannot take work has no job folders.
+        assert_eq!(get(&s.app, "/api/projects/zeta/jobs/001/cost").status, 404);
+        assert_eq!(good_post(&s.app, url, b"{}").status, 405);
         Ok(())
     }
 

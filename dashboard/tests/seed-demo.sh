@@ -79,6 +79,18 @@ cat >"$sdd/2026-10-13-003-demo/park.json" <<JSON
   "text":"## cargo test -j4 -p factory-engine (exit 101)\nrunning 3 tests\ntest ports::tests::usage_line_has_the_counters ... ok\ntest ports::tests::a_killed_run_names_its_stop_reason ... FAILED\n\nfailures:\n\n---- ports::tests::a_killed_run_names_its_stop_reason stdout ----\nthread 'ports::tests::a_killed_run_names_its_stop_reason' panicked at src/ports.rs:171:9:\nassertion \`left == right\` failed\n  left: \"done\"\n right: \"budget-stop\"\n\nerror: test failed, to rerun pass \`-p factory-engine --lib\`"}]}
 JSON
 
+# Job 003 has eight logged agent runs, for a look at the cost chart. They cost $2.93 together.
+cat >"$sdd/2026-10-13-003-demo/usage.jsonl" <<'JSONL'
+{"job":"003","role":"builder","round":1,"provider":"claude","model":"claude-sonnet-5-5","usage_v":4,"input":52,"cache_creation":77989,"cache_read":1621813,"output":21760}
+{"job":"003","role":"builder","round":1,"provider":"claude","model":"claude-sonnet-5-5","usage_v":4,"input":76,"cache_creation":57521,"cache_read":4275573,"output":20977}
+{"job":"003","role":"builder","round":1,"provider":"claude","model":"claude-sonnet-5-5","usage_v":4,"input":34,"cache_creation":53531,"cache_read":793646,"output":13809}
+{"job":"003","role":"reviewer","round":1,"provider":"claude","model":"claude-opus-5-5","usage_v":4,"input":20,"cache_creation":63900,"cache_read":439086,"output":6636}
+{"job":"003","role":"security-review","round":1,"provider":"claude","model":"claude-opus-5-5","usage_v":4,"input":8,"cache_creation":49906,"cache_read":106262,"output":4480}
+{"job":"003","role":"builder","round":2,"provider":"claude","model":"claude-sonnet-5-5","usage_v":4,"input":22,"cache_creation":20139,"cache_read":733313,"output":5855}
+{"job":"003","role":"reviewer","round":2,"provider":"claude","model":"claude-sonnet-5-5","usage_v":4,"input":4,"cache_creation":23165,"cache_read":14161,"output":1022}
+{"job":"003","role":"security-review","round":2,"provider":"claude","model":"claude-sonnet-5-5","usage_v":4,"input":4,"cache_creation":22855,"cache_read":13851,"output":825}
+JSONL
+
 # A cost summary and estimates, for a look at the panel and the card lines.
 cat >"$data/costs.json" <<JSON
 {"generated_at":$((now - 240)),"thresholds":{"small_max_bytes":12288,"medium_max_bytes":25600},

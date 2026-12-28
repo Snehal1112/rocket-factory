@@ -3,6 +3,7 @@ mod embedded_ui;
 mod events;
 mod gates;
 mod home_mode;
+mod job_cost;
 mod model;
 mod park;
 mod paths;

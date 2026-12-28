@@ -12,7 +12,15 @@ function job(id: string, stage: string, extra: Record<string, unknown> = {}) {
 
 function renderBoard(raw: Record<string, unknown>, project: string | null = null) {
   const state = parseState({ generated_at: 500, ...raw });
-  return render(<Board state={state} project={project} onAction={() => {}} onPark={() => {}} />);
+  return render(
+    <Board
+      state={state}
+      project={project}
+      onAction={() => {}}
+      onPark={() => {}}
+      onCost={() => {}}
+    />,
+  );
 }
 
 function columnOf(title: string): HTMLElement {
