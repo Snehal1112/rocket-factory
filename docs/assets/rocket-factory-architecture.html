@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Rocket Factory works</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 36px 20px; background: #f4f7fb; color: #1a2744; font: 15px/1.6 Geist, system-ui, sans-serif; }
+  main { max-width: 1280px; margin: auto; }
+  header { max-width: 840px; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: clamp(29px, 4vw, 42px); letter-spacing: -.04em; font-weight: 400; }
+  h2 { font-size: 25px; font-weight: 600; letter-spacing: -.03em; }
+  h3 { font-size: 15px; }
+  .eyebrow { color: #3d4f72; font: 500 10px "Geist Mono", monospace; letter-spacing: .14em; }
+  .intro { color: #3d4f72; margin-top: 4px; max-width: 85ch; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-top: 15px; }
+  a { color: #1b4f9c; text-underline-offset: 3px; }
+  section { margin-top: 30px; border-top: 1px solid #b7c3d4; padding-top: 20px; }
+  .diagram-container { width: 100%; overflow-x: auto; margin-top: 10px; }
+  svg { display: block; width: 100%; min-width: 1280px; }
+  .details { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px 40px; }
+  .details p { margin-top: 4px; color: #3d4f72; }
+  .scroll-hint { display: none; }
+  footer { margin-top: 30px; border-top: 1px solid #b7c3d4; padding-top: 14px; }
+  code { font: .9em "Geist Mono", ui-monospace, monospace; overflow-wrap: anywhere; }
+  @media (max-width: 1319px) {
+    .scroll-hint { display: block; color: #4a6285; margin-top: 8px; font-size: 12px; }
+  }
+  @media (max-width: 680px) { .details { grid-template-columns: 1fr; } }
+  @media print {
+    body { padding: 0; }
+    nav, .scroll-hint { display: none; }
+    .diagram-container { overflow-x: visible; break-inside: avoid; }
+    svg { min-width: 0; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">CURRENT ARCHITECTURE</p>
+    <h1>How Rocket Factory works</h1>
+    <p class="intro">An operator approves what to build. The supervisor schedules the work, the Rust driver runs the job, and the dashboard shows its progress.</p>
+    <nav aria-label="Page sections"><a href="#services">Architecture</a><a href="#job">The life of a job</a><a href="#references">Repository references</a></nav>
+  </header>
+  <section id="services">
+    <h2>From operator to running job</h2>
+    <p class="intro">The diagram follows the supervised, multi-project path with <code>factory-server --home</code> and dashboard v1.</p>
+    <p class="scroll-hint">Scroll sideways to see the complete architecture.</p>
+    <div class="diagram-container" tabindex="0" role="region" aria-label="Rocket Factory architecture map"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" role="img" aria-labelledby="rocket-factory-architecture-title rocket-factory-architecture-desc">
+      <title id="rocket-factory-architecture-title">Rocket Factory architecture</title>
+      <desc id="rocket-factory-architecture-desc">Planning creates queued work, factoryd launches the driver, and the driver runs agents and Git operations while the dashboard reads local project state.</desc>
+      <defs><marker id="rocket-factory-architecture-call" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><path d="M0 0 L8 3 L0 6 Z" fill="#1b4f9c"/></marker><marker id="rocket-factory-architecture-local" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><path d="M0 0 L8 3 L0 6 Z" fill="#3d4f72"/></marker><marker id="rocket-factory-architecture-files" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><path d="M0 0 L8 3 L0 6 Z" fill="#3d4f72"/></marker></defs>
+      <rect width="1280" height="720" fill="#f4f7fb"/>
+      <g font-family="Geist, sans-serif"><path d="M180 136 V224" fill="none" stroke="#1b4f9c" stroke-width="1.5" marker-end="url(#rocket-factory-architecture-call)"/><path d="M304 260 H504" fill="none" stroke="#1b4f9c" stroke-width="1.5" marker-end="url(#rocket-factory-architecture-call)"/><path d="M628 136 V224" fill="none" stroke="#3d4f72" stroke-width="1.5" marker-end="url(#rocket-factory-architecture-local)"/><path d="M752 260 H1092 Q1100 260 1100 252 V136" fill="none" stroke="#3d4f72" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#rocket-factory-architecture-files)"/><path d="M628 296 V408" fill="none" stroke="#3d4f72" stroke-width="1.5" marker-end="url(#rocket-factory-architecture-local)"/><path d="M180 296 V408" fill="none" stroke="#3d4f72" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#rocket-factory-architecture-files)"/><path d="M504 444 H304" fill="none" stroke="#3d4f72" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#rocket-factory-architecture-files)"/><path d="M752 432 H844 Q852 432 852 424 V392 Q852 384 860 384 H976" fill="none" stroke="#3d4f72" stroke-width="1.5" marker-end="url(#rocket-factory-architecture-local)"/><path d="M752 456 H868 Q876 456 876 464 V536 Q876 544 884 544 H976" fill="none" stroke="#3d4f72" stroke-width="1.5" marker-end="url(#rocket-factory-architecture-local)"/><rect x="188" y="172" width="102" height="14" fill="#f4f7fb"/><text x="190" y="182" text-anchor="start" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">POLL / ACTIONS</text><rect x="342" y="238" width="124" height="14" fill="#f4f7fb"/><text x="404" y="248" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">AUTH HTTP</text><rect x="636" y="172" width="120" height="14" fill="#f4f7fb"/><text x="638" y="182" text-anchor="start" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">ENQUEUE JOB</text><rect x="984" y="186" width="108" height="14" fill="#f4f7fb"/><text x="1090" y="196" text-anchor="end" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">QUEUE / STATUS</text><rect x="636" y="344" width="120" height="14" fill="#f4f7fb"/><text x="638" y="354" text-anchor="start" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">START DRIVER</text><rect x="188" y="344" width="104" height="14" fill="#f4f7fb"/><text x="190" y="354" text-anchor="start" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">READ STATE</text><rect x="342" y="422" width="124" height="14" fill="#f4f7fb"/><text x="404" y="432" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">WRITE STATE</text><rect x="860" y="362" width="108" height="14" fill="#f4f7fb"/><text x="914" y="372" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">START AGENT</text><rect x="884" y="522" width="84" height="14" fill="#f4f7fb"/><text x="926" y="532" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">GIT / CHECKS</text><g>
+      <rect x="56" y="64" width="248" height="72" rx="6" fill="#e8eef5" stroke="#b7c3d4"/>
+      <text x="72" y="94" font-size="17" font-weight="600" fill="#1a2744">Dashboard v1</text>
+      <text x="72" y="115" font-size="12" fill="#3d4f72">React board and job actions</text>
+    </g><g>
+      <rect x="504" y="64" width="248" height="72" rx="6" fill="#e8eef5" stroke="#b7c3d4"/>
+      <text x="520" y="94" font-size="17" font-weight="600" fill="#1a2744">Operator planning</text>
+      <text x="520" y="115" font-size="12" fill="#3d4f72">/factory, spec and plans</text>
+    </g><g>
+      <rect x="976" y="64" width="248" height="72" rx="6" fill="#e8eef5" stroke="#b7c3d4"/>
+      <text x="992" y="94" font-size="17" font-weight="600" fill="#1a2744">Factory home</text>
+      <text x="992" y="115" font-size="12" fill="#3d4f72">Registry, queue and results</text>
+    </g><g>
+      <rect x="56" y="224" width="248" height="72" rx="6" fill="#e8eef5" stroke="#b7c3d4"/>
+      <text x="72" y="254" font-size="17" font-weight="600" fill="#1a2744">factory-server</text>
+      <text x="72" y="275" font-size="12" fill="#3d4f72">Local dashboard HTTP server</text>
+    </g><g>
+      <rect x="504" y="224" width="248" height="72" rx="6" fill="#e8eef5" stroke="#b7c3d4"/>
+      <text x="520" y="254" font-size="17" font-weight="600" fill="#1a2744">factoryd</text>
+      <text x="520" y="275" font-size="12" fill="#3d4f72">Queue, leases and daily budget</text>
+    </g><g>
+      <rect x="56" y="408" width="248" height="72" rx="6" fill="#e8eef5" stroke="#b7c3d4"/>
+      <text x="72" y="438" font-size="17" font-weight="600" fill="#1a2744">Project state</text>
+      <text x="72" y="459" font-size="12" fill="#3d4f72">Board, logs, costs and job files</text>
+    </g><g>
+      <rect x="504" y="408" width="248" height="72" rx="6" fill="#e3ecf8" stroke="#1b4f9c"/>
+      <text x="520" y="438" font-size="17" font-weight="600" fill="#1a2744">factory driver</text>
+      <text x="520" y="459" font-size="12" fill="#3d4f72">Rust CLI and execution engine</text>
+    </g><g>
+      <rect x="976" y="348" width="248" height="72" rx="6" fill="#e8eef5" stroke="#b7c3d4"/>
+      <text x="992" y="378" font-size="17" font-weight="600" fill="#1a2744">Agent processes</text>
+      <text x="992" y="399" font-size="12" fill="#3d4f72">Claude Code or Codex</text>
+    </g><g>
+      <rect x="976" y="508" width="248" height="72" rx="6" fill="#e8eef5" stroke="#b7c3d4"/>
+      <text x="992" y="538" font-size="17" font-weight="600" fill="#1a2744">Git repository</text>
+      <text x="992" y="559" font-size="12" fill="#3d4f72">Job worktree and base branch</text>
+    </g><line x1="56" y1="624" x2="1224" y2="624" stroke="#b7c3d4"/>
+    <path d="M56 660 H92" fill="none" stroke="#1b4f9c" stroke-width="1.5" marker-end="url(#rocket-factory-architecture-call)"/><path d="M288 660 H324" fill="none" stroke="#3d4f72" stroke-width="1.5" marker-end="url(#rocket-factory-architecture-local)"/><path d="M568 660 H604" fill="none" stroke="#3d4f72" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#rocket-factory-architecture-files)"/>
+    <g fill="#3d4f72" font-size="13">
+      <text x="104" y="665">HTTP request</text>
+      <text x="336" y="665">Job, agent or Git operation</text>
+      <text x="616" y="665">Local file access</text>
+    </g></g>
+    </svg></div>
+    <div class="details">
+      <div><h3>Planning and job creation</h3><p>The <code>/factory</code> workflow turns an approved spec and plans into jobs via <code>factory new</code>. It enqueues the run with <code>factoryd</code> when available, or starts <code>factory run</code> directly in the background.</p></div>
+      <div><h3>Scheduling across projects</h3><p><code>factoryd</code> manages the queue, child records and results under the factory home. It starts at most one driver per project, subject to leases, the parallelism limit and the configured daily token budget.</p></div>
+      <div><h3>Execution, Git and durable state</h3><p>The Rust driver starts headless agents. Builders edit the job worktree and reviewers assess the diff. The driver owns the board, runs checks, and decides when to commit, merge or park. It records progress, review evidence and token usage under the project state and job directories.</p></div>
+      <div><h3>Dashboard and operating modes</h3><p>Dashboard v1 polls <code>factory-server</code>. In <code>--home</code> mode the server reads local project files and uses the authenticated loopback API for project paths, budget and actions. The token stays on the server. In <code>--root</code> mode it reads one checkout directly and can run without <code>factoryd</code>.</p></div>
+    </div>
+  </section>
+  <section id="job">
+    <h2>What happens to one job</h2>
+    <p class="intro">The driver runs the build, checks and review for each plan. Related plans run in order when requested as a series.</p>
+    <p class="scroll-hint">Scroll sideways to see the merge and park branches.</p>
+    <div class="diagram-container" tabindex="0" role="region" aria-label="Job lifecycle flowchart"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" role="img" aria-labelledby="rocket-factory-job-flow-title rocket-factory-job-flow-desc">
+      <title id="rocket-factory-job-flow-title">From approved plans to merge or park</title>
+      <desc id="rocket-factory-job-flow-desc">The factory creates a job per plan, builds in a worktree, runs checks and reviews with bounded fix rounds, and merges or parks the job based on gates.</desc>
+      <defs><marker id="rocket-factory-job-flow-call" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><path d="M0 0 L8 3 L0 6 Z" fill="#1b4f9c"/></marker><marker id="rocket-factory-job-flow-local" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><path d="M0 0 L8 3 L0 6 Z" fill="#3d4f72"/></marker><marker id="rocket-factory-job-flow-files" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><path d="M0 0 L8 3 L0 6 Z" fill="#3d4f72"/></marker></defs>
+      <rect width="1280" height="720" fill="#f4f7fb"/>
+      <g font-family="Geist, sans-serif"><path d="M636 76 V112" fill="none" stroke="#3d4f72" stroke-width="1.5" marker-end="url(#rocket-factory-job-flow-local)"/><path d="M636 184 V220" fill="none" stroke="#3d4f72" stroke-width="1.5" marker-end="url(#rocket-factory-job-flow-local)"/><path d="M636 292 V328" fill="none" stroke="#3d4f72" stroke-width="1.5" marker-end="url(#rocket-factory-job-flow-local)"/><path d="M636 400 V444" fill="none" stroke="#3d4f72" stroke-width="1.5" marker-end="url(#rocket-factory-job-flow-local)"/><path d="M476 364 H368 Q360 364 360 356 V264 Q360 256 368 256 H476" fill="none" stroke="#3d4f72" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#rocket-factory-job-flow-files)"/><path d="M796 492 H1080 Q1088 492 1088 500 V576" fill="none" stroke="#1b4f9c" stroke-width="1.5" marker-end="url(#rocket-factory-job-flow-call)"/><path d="M636 540 V576" fill="none" stroke="#3d4f72" stroke-width="1.5" marker-end="url(#rocket-factory-job-flow-local)"/><rect x="368" y="300" width="104" height="14" fill="#f4f7fb"/><text x="370" y="310" text-anchor="start" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">FIX ROUND</text><rect x="876" y="470" width="132" height="14" fill="#f4f7fb"/><text x="942" y="480" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">SAFE TO MERGE</text><rect x="644" y="552" width="100" height="14" fill="#f4f7fb"/><text x="646" y="562" text-anchor="start" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">NEEDS INPUT</text><rect x="476" y="24" width="320" height="52" rx="26" fill="#e8eef5" stroke="#b7c3d4"/>
+    <text x="636" y="56" text-anchor="middle" font-size="16" font-weight="600" fill="#1a2744">Operator approves spec and plans</text><g>
+      <rect x="476" y="112" width="320" height="72" rx="6" fill="#e8eef5" stroke="#b7c3d4"/>
+      <text x="492" y="142" font-size="17" font-weight="600" fill="#1a2744">Create and queue</text>
+      <text x="492" y="163" font-size="12" fill="#3d4f72">Validate spec; create one job per plan</text>
+    </g><g>
+      <rect x="476" y="220" width="320" height="72" rx="6" fill="#e8eef5" stroke="#b7c3d4"/>
+      <text x="492" y="250" font-size="17" font-weight="600" fill="#1a2744">Build in a job worktree</text>
+      <text x="492" y="271" font-size="12" fill="#3d4f72">Builder works through the plan tasks</text>
+    </g><g>
+      <rect x="476" y="328" width="320" height="72" rx="6" fill="#e8eef5" stroke="#b7c3d4"/>
+      <text x="492" y="358" font-size="17" font-weight="600" fill="#1a2744">Run checks and review</text>
+      <text x="492" y="379" font-size="12" fill="#3d4f72">Driver runs checks; agents review diff</text>
+    </g><path d="M636 444 L796 492 L636 540 L476 492 Z" fill="#e3ecf8" stroke="#1b4f9c" stroke-width="1.2"/>
+    <text x="636" y="489" text-anchor="middle" font-size="16" font-weight="600" fill="#1a2744">Can this change merge?</text>
+    <text x="636" y="509" text-anchor="middle" font-size="11" fill="#3d4f72">Checks, review and policy gates</text>
+    <rect x="476" y="576" width="320" height="64" rx="28" fill="#e8eef5" stroke="#b7c3d4"/>
+    <rect x="952" y="576" width="272" height="64" rx="28" fill="#e8eef5" stroke="#b7c3d4"/>
+    <g text-anchor="middle" fill="#1a2744" font-size="16" font-weight="600">
+      <text x="636" y="604">Park as needs-human</text>
+      <text x="1088" y="604">Merge into the base branch</text>
+    </g>
+    <g text-anchor="middle" fill="#3d4f72" font-size="11">
+      <text x="636" y="623">Record evidence and next actions</text>
+      <text x="1088" y="623">Continue the series if requested</text>
+    </g>
+    <text x="56" y="263" fill="#1a2744" font-size="15" font-weight="600">Fix rounds are bounded</text>
+    <text x="56" y="285" fill="#3d4f72" font-size="12">The driver can send failures back</text>
+    <text x="56" y="303" fill="#3d4f72" font-size="12">to the builder before parking.</text>
+    <line x1="56" y1="664" x2="1224" y2="664" stroke="#b7c3d4"/></g>
+    </svg></div>
+    <div class="details">
+      <div><h3>When the driver can merge</h3><p>The normal automatic path requires passing checks, reviewer approval and the applicable policy gates. If the base branch moves, the driver syncs and rechecks before trying to merge.</p></div>
+      <div><h3>When a person needs to act</h3><p>The job records the reason and waits in <code>needs-human</code>. Depending on the reason, the operator can retry, approve, rework or cancel. In home mode the dashboard sends those commands through <code>factoryd</code>.</p></div>
+    </div>
+  </section>
+  <footer id="references">
+    <h2>Repository references</h2>
+    <nav aria-label="Repository references">
+      <a href="../../README.md">Project overview</a>
+      <a href="../reference/software-factory.md">Driver and pipeline</a>
+      <a href="../reference/projects-and-supervisor.md">Supervisor and project layouts</a>
+      <a href="../../dashboard/README.md">Dashboard behavior</a>
+      <a href="dashboard-v1-refresh-plan.html">Proposed dashboard refresh rollout</a>
+    </nav>
+  </footer>
+</main>
+</body>
+</html>

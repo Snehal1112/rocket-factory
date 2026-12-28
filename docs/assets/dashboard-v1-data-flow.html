@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How dashboard v1 gets its data</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 40px 24px 24px; color: #1a2744; background: #f4f7fb; font-family: Geist, system-ui, sans-serif; }
+    main { max-width: 1280px; min-width: 0; margin-inline: auto; }
+    .eyebrow { margin: 0 0 8px; font: 500 11px "Geist Mono", monospace; letter-spacing: .14em; color: #3d4f72; }
+    h1 { margin: 0 0 8px; font-size: 28px; font-weight: 400; letter-spacing: -.035em; }
+    .intro { margin: 0 0 24px; font-size: 14px; line-height: 1.55; color: #3d4f72; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    svg { display: block; width: 100%; min-width: 1280px; }
+    .scroll-hint { display: none; }
+    @media (max-width: 1327px) {
+      .scroll-hint { display: block; margin: 0 0 8px; font-size: 12px; color: #3d4f72; }
+    }
+    @media print {
+      .scroll-hint { display: none; }
+      body { padding: 0; }
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <p class="eyebrow">DASHBOARD V1 · HOME MODE</p>
+  <h1>How dashboard v1 gets its data</h1>
+  <p class="intro">Dashboard v1 talks to factory-server. Compare how factory-server gets board data and when it calls factoryd.</p>
+  <p class="scroll-hint">Scroll sideways to compare both setups.</p>
+  <div class="diagram-container" tabindex="0" role="region" aria-label="Dashboard architecture today and proposed">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" role="img" data-diagram="architecture-delta" aria-labelledby="dashboard-v1-data-flow-title dashboard-v1-data-flow-desc">
+      <title id="dashboard-v1-data-flow-title">How dashboard v1 gets its data</title>
+      <desc id="dashboard-v1-data-flow-desc">Today the browser polls factory-server, which reads project files and asks factoryd for metadata, while the proposed system pushes change notifications and shares project and budget requests across browser tabs.</desc>
+      <defs>
+        <marker id="request" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <path d="M0 0 L8 3 L0 6 Z" fill="#1b4f9c"/>
+        </marker>
+        <marker id="local" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <path d="M0 0 L8 3 L0 6 Z" fill="#3d4f72"/>
+        </marker>
+        <marker id="event" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polyline points="0,0 8,3 0,6" fill="none" stroke="#1b4f9c" stroke-width="1.2"/>
+        </marker>
+      </defs>
+
+      <rect width="1280" height="720" fill="#f4f7fb"/>
+      <g font-family="Geist, sans-serif" fill="#1a2744">
+        <text x="56" y="40" font-size="23" font-weight="600">Today</text>
+        <text x="56" y="64" font-size="13">Each foreground tab checks once a second.</text>
+        <text x="832" y="40" font-size="23" font-weight="600">Proposed</text>
+        <text x="832" y="64" font-size="13">The server signals when the board needs a refresh.</text>
+      </g>
+      <path d="M56 84 H448 M832 84 H1224" fill="none" stroke="#b7c3d4"/>
+      <g data-snapshot="before" data-grid="440 440 4" transform="translate(32 72)">
+        <path data-kind="relationship" data-object-id="board-request" data-status="changed" data-from="browser" data-to="server" data-signature="poll every second" d="M220 116 V200" fill="none" stroke="#1b4f9c" stroke-width="1.2" marker-end="url(#request)"/>
+        <path data-kind="relationship" data-object-id="supervisor-reads" data-status="changed" data-from="server" data-to="daemon" data-signature="forward each read" d="M180 260 V364" fill="none" stroke="#1b4f9c" stroke-width="1.2" marker-end="url(#request)"/>
+        <path data-kind="relationship" data-object-id="read-files" data-status="unchanged" data-from="server" data-to="files" data-signature="read local board, costs and agent state" d="M260 260 V364" fill="none" stroke="#3d4f72" stroke-width="1.2" marker-end="url(#local)"/>
+        <rect x="108" y="148" width="104" height="12" fill="#f4f7fb"/>
+        <text x="160" y="157" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">POLL EVERY 1 S</text>
+        <rect x="64" y="304" width="108" height="12" fill="#f4f7fb"/>
+        <text x="118" y="313" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">EACH READ</text>
+        <rect x="268" y="304" width="104" height="12" fill="#f4f7fb"/>
+        <text x="320" y="313" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">READ FILES</text>
+        <g data-kind="component" data-object-id="browser" data-status="unchanged" data-signature="The browser tab">
+          <rect data-role="bounds" x="104" y="56" width="232" height="60" rx="6" fill="#f4f7fb" stroke="#b7c3d4"/>
+          <text x="220" y="81" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#1a2744">Dashboard v1</text>
+          <text x="220" y="99" text-anchor="middle" font-family="Geist, sans-serif" font-size="11" fill="#4a6285">The browser tab</text>
+        </g>
+        <g data-kind="component" data-object-id="server" data-status="unchanged" data-signature="Builds and serves board JSON">
+          <rect data-role="bounds" x="104" y="200" width="232" height="60" rx="6" fill="#e8eef5" stroke="#b7c3d4"/>
+          <text x="220" y="225" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#1a2744">factory-server</text>
+          <text x="220" y="243" text-anchor="middle" font-family="Geist, sans-serif" font-size="11" fill="#4a6285">Builds and serves board JSON</text>
+        </g>
+        <g data-kind="component" data-object-id="daemon" data-status="unchanged" data-signature="Projects, budget, actions">
+          <rect data-role="bounds" x="16" y="364" width="188" height="60" rx="6" fill="#f4f7fb" stroke="#b7c3d4"/>
+          <text x="110" y="389" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#1a2744">factoryd</text>
+          <text x="110" y="407" text-anchor="middle" font-family="Geist, sans-serif" font-size="11" fill="#4a6285">Projects, budget, actions</text>
+        </g>
+        <g data-kind="component" data-object-id="files" data-status="unchanged" data-signature="Board, costs and agent log">
+          <rect data-role="bounds" x="236" y="364" width="188" height="60" rx="6" fill="#f4f7fb" stroke="#b7c3d4"/>
+          <text x="330" y="389" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#1a2744">Local project files</text>
+          <text x="330" y="407" text-anchor="middle" font-family="Geist, sans-serif" font-size="11" fill="#4a6285">Board, costs and agent log</text>
+        </g>
+      </g>
+      <g data-snapshot="after" data-grid="440 440 4" transform="translate(808 72)">
+        <path data-kind="relationship" data-object-id="board-request" data-status="changed" data-from="browser" data-to="server" data-signature="fetch on notification" d="M180 116 V200" fill="none" stroke="#1b4f9c" stroke-width="1.2" marker-end="url(#request)"/>
+        <path data-kind="relationship" data-object-id="event" data-status="added" data-from="server" data-to="browser" data-signature="push board-changed SSE" d="M260 200 V116" fill="none" stroke="#1b4f9c" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#event)"/>
+        <path data-kind="relationship" data-object-id="supervisor-reads" data-status="changed" data-from="server" data-to="daemon" data-signature="share project and budget reads" d="M180 260 V364" fill="none" stroke="#1b4f9c" stroke-width="1.2" marker-end="url(#request)"/>
+        <path data-kind="relationship" data-object-id="read-files" data-status="unchanged" data-from="server" data-to="files" data-signature="read local board, costs and agent state" d="M260 260 V364" fill="none" stroke="#3d4f72" stroke-width="1.2" marker-end="url(#local)"/>
+        <rect x="64" y="148" width="104" height="12" fill="#f4f7fb"/>
+        <text x="116" y="157" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">FETCH BOARD</text>
+        <rect x="64" y="304" width="108" height="12" fill="#f4f7fb"/>
+        <text x="118" y="313" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">SHARED READS</text>
+        <rect x="268" y="304" width="104" height="12" fill="#f4f7fb"/>
+        <text x="320" y="313" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#3d4f72">READ FILES</text>
+        <rect x="268" y="148" width="144" height="12" fill="#f4f7fb"/>
+        <text x="340" y="157" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#1b4f9c">BOARD CHANGED</text>
+        <g data-kind="component" data-object-id="browser" data-status="unchanged" data-signature="The browser tab">
+          <rect data-role="bounds" x="104" y="56" width="232" height="60" rx="6" fill="#f4f7fb" stroke="#b7c3d4"/>
+          <text x="220" y="81" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#1a2744">Dashboard v1</text>
+          <text x="220" y="99" text-anchor="middle" font-family="Geist, sans-serif" font-size="11" fill="#4a6285">The browser tab</text>
+        </g>
+        <g data-kind="component" data-object-id="server" data-status="unchanged" data-signature="Builds and serves board JSON">
+          <rect data-role="bounds" x="104" y="200" width="232" height="60" rx="6" fill="#e8eef5" stroke="#b7c3d4"/>
+          <text x="220" y="225" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#1a2744">factory-server</text>
+          <text x="220" y="243" text-anchor="middle" font-family="Geist, sans-serif" font-size="11" fill="#4a6285">Builds and serves board JSON</text>
+        </g>
+        <g data-kind="component" data-object-id="daemon" data-status="unchanged" data-signature="Projects, budget, actions">
+          <rect data-role="bounds" x="16" y="364" width="188" height="60" rx="6" fill="#f4f7fb" stroke="#b7c3d4"/>
+          <text x="110" y="389" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#1a2744">factoryd</text>
+          <text x="110" y="407" text-anchor="middle" font-family="Geist, sans-serif" font-size="11" fill="#4a6285">Projects, budget, actions</text>
+        </g>
+        <g data-kind="component" data-object-id="files" data-status="unchanged" data-signature="Board, costs and agent log">
+          <rect data-role="bounds" x="236" y="364" width="188" height="60" rx="6" fill="#f4f7fb" stroke="#b7c3d4"/>
+          <text x="330" y="389" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#1a2744">Local project files</text>
+          <text x="330" y="407" text-anchor="middle" font-family="Geist, sans-serif" font-size="11" fill="#4a6285">Board, costs and agent log</text>
+        </g>
+      </g>
+      <g font-family="Geist, sans-serif" fill="#1a2744">
+        <rect x="492" y="128" width="296" height="368" rx="6" fill="#e8eef5"/>
+        <text x="516" y="164" font-size="18" font-weight="600">What changes</text>
+        <text x="516" y="198" data-change="CHANGED" data-target="supervisor-reads" font-size="13">
+          <tspan font-weight="600">CHANGED · Shared reads</tspan>
+          <tspan x="516" dy="22">Tabs share these factoryd reads.</tspan>
+          <tspan x="516" dy="18">Proposed windows are 5 s and 15 s.</tspan>
+        </text>
+        <text x="516" y="278" data-change="ADDED" data-target="event" font-size="13">
+          <tspan font-weight="600" fill="#1b4f9c">ADDED · Board notification</tspan>
+          <tspan x="516" dy="22">factory-server sees a file change</tspan>
+          <tspan x="516" dy="18">and tells the browser by SSE.</tspan>
+        </text>
+        <text x="516" y="358" data-change="CHANGED" data-target="board-request" font-size="13">
+          <tspan font-weight="600">CHANGED · Board refresh</tspan>
+          <tspan x="516" dy="22">The browser fetches on a signal</tspan>
+          <tspan x="516" dy="18">and polls if the stream drops.</tspan>
+        </text>
+        <text x="516" y="466" font-size="12" fill="#4a6285">SSE stands for Server-Sent Events.</text>
+      </g>
+
+      <g font-family="Geist, sans-serif" fill="#1a2744">
+        <rect x="56" y="552" width="1168" height="88" rx="6" fill="#e8eef5"/>
+        <line x1="692" y1="568" x2="692" y2="624" stroke="#b7c3d4"/>
+        <text x="80" y="582" font-size="15" font-weight="600">Home mode needs factoryd</text>
+        <text x="80" y="608" font-size="13">It supplies project information and budget usage, and handles job actions.</text>
+        <text x="716" y="582" font-size="15" font-weight="600">Root mode can run without factoryd</text>
+        <text x="716" y="608" font-size="13">factory-server knows its local project path.</text>
+      </g>
+
+      <g fill="none" stroke-width="1.2">
+        <path d="M56 680 H84" stroke="#1b4f9c" marker-end="url(#request)"/>
+        <path d="M216 680 H244" stroke="#3d4f72" marker-end="url(#local)"/>
+        <path d="M384 680 H412" stroke="#1b4f9c" stroke-dasharray="5 4" marker-end="url(#event)"/>
+      </g>
+      <g font-family="Geist, sans-serif" font-size="12" fill="#3d4f72">
+        <text x="96" y="684">HTTP request</text>
+        <text x="256" y="684">Local read</text>
+        <text x="424" y="684">SSE notification</text>
+      </g>
+    </svg>
+  </div>
+</main>
+</body>
+</html>

@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard v1 refresh plan</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #1a2744; background: #f4f7fb; font: 14px/1.6 Geist, system-ui, sans-serif; padding: 40px 20px; }
+    main { max-width: 960px; margin: auto; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: 30px; font-weight: 400; letter-spacing: -.04em; }
+    h2 { font-size: 23px; font-weight: 600; letter-spacing: -.025em; line-height: 1.25; }
+    h3 { font-size: 14px; font-weight: 600; }
+    .eyebrow { margin-block-end: 6px; color: #3d4f72; font: 500 10px "Geist Mono", monospace; letter-spacing: .12em; }
+    .lede { margin-top: 8px; max-width: 75ch; color: #3d4f72; }
+    nav { display: flex; flex-wrap: wrap; gap: 12px 24px; margin-top: 16px; }
+    a { color: #1b4f9c; text-underline-offset: 3px; }
+    section { padding-top: 28px; margin-top: 32px; border-top: 1px solid #b7c3d4; }
+    .diagram-container { width: 100%; overflow-x: auto; margin-top: 18px; }
+    svg { display: block; width: 100%; min-width: 960px; }
+    .detail { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 40px; margin-top: 12px; }
+    .detail p { margin-top: 4px; color: #3d4f72; }
+    code { font-family: "Geist Mono", ui-monospace, monospace; font-size: .9em; overflow-wrap: anywhere; }
+    ul { margin: 8px 0 0; padding-left: 20px; }
+    li + li { margin-top: 6px; }
+    .handoff { padding: 16px 20px; background: #e8eef5; border: 1px solid #b7c3d4; border-radius: 6px; margin-top: 24px; }
+    .scroll-hint { display: none; }
+    @media (max-width: 999px) {
+      .scroll-hint { display: block; margin-top: 12px; color: #3d4f72; font-size: 12px; }
+    }
+    @media (max-width: 620px) {
+      .detail { grid-template-columns: 1fr; gap: 18px; }
+    }
+    @media print {
+      body { padding: 0; }
+      nav, .scroll-hint { display: none; }
+      .diagram-container { overflow-x: visible; break-inside: avoid; }
+      svg { min-width: 0; }
+      .detail > div { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">PROPOSED ROLLOUT</p>
+    <h1>Dashboard v1 refresh plan</h1>
+    <p class="lede">Ship shared reads first to reduce work on factoryd. Then push board changes from factory-server so the browser refreshes when it has something new to show.</p>
+    <nav aria-label="Plan sections">
+      <a href="#shared-reads">1. Shared reads</a>
+      <a href="#board-notifications">2. Board notifications</a>
+      <a href="#measure">What to measure</a>
+    </nav>
+  </header>
+
+  <section id="shared-reads" aria-labelledby="step-one-heading">
+    <h2 id="step-one-heading">1. Share project and budget refreshes</h2>
+    <p class="lede">Dashboard v1 can keep polling as it does today. When several requests need the same data, factory-server shares the result across tabs.</p>
+    <p class="scroll-hint">Scroll sideways to see the complete request sequence.</p>
+    <div class="diagram-container" tabindex="0" role="region" aria-label="Sequence for shared project and budget refreshes">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" role="img" aria-labelledby="rollout-cache-dashboard-v1-shared-refreshes-title rollout-cache-dashboard-v1-shared-refreshes-desc">
+      <title id="rollout-cache-dashboard-v1-shared-refreshes-title">Step 1 · Share project and budget refreshes</title>
+      <desc id="rollout-cache-dashboard-v1-shared-refreshes-desc">Two tabs share one factoryd request when project data expires, and later requests reuse the cached reply, with separate five-second project and fifteen-second budget refresh windows.</desc>
+      <defs>
+        <marker id="rollout-cache-arrow-request" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <path d="M0 0 L8 3 L0 6 Z" fill="#1b4f9c"/>
+        </marker>
+        <marker id="rollout-cache-arrow-reply" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <path d="M0 0 L8 3 L0 6 Z" fill="#3d4f72"/>
+        </marker>
+      </defs>
+
+      <rect width="960" height="600" fill="#f4f7fb"/>
+      <g stroke="#b7c3d4" stroke-dasharray="3 3">
+        <line x1="120" y1="64" x2="120" y2="448"/>
+        <line x1="284" y1="64" x2="284" y2="448"/>
+        <line x1="576" y1="64" x2="576" y2="448"/>
+        <line x1="824" y1="64" x2="824" y2="448"/>
+      </g>
+      <rect x="572" y="108" width="8" height="192" fill="#e8eef5" stroke="#4a6285" stroke-width=".8"/>
+
+      <g stroke="#1b4f9c" stroke-width="1.2" marker-end="url(#rollout-cache-arrow-request)">
+        <line x1="120" y1="108" x2="572" y2="108"/>
+        <line x1="580" y1="156" x2="824" y2="156" stroke-width="2"/>
+        <line x1="284" y1="204" x2="572" y2="204"/>
+        <line x1="284" y1="384" x2="576" y2="384"/>
+      </g>
+      <g stroke="#3d4f72" stroke-width="1.2" stroke-dasharray="5 4" marker-end="url(#rollout-cache-arrow-reply)">
+        <line x1="824" y1="252" x2="580" y2="252"/>
+        <line x1="572" y1="300" x2="120" y2="300"/>
+        <line x1="576" y1="340" x2="284" y2="340"/>
+        <line x1="576" y1="432" x2="284" y2="432"/>
+      </g>
+
+      <g text-anchor="middle" font-family="Geist Mono, monospace" font-size="8" letter-spacing=".06em" fill="#3d4f72">
+        <rect x="300" y="88" width="92" height="12" fill="#f4f7fb"/>
+        <text x="346" y="97">GET PROJECTS</text>
+        <rect x="644" y="136" width="116" height="12" fill="#f4f7fb"/>
+        <text x="702" y="145" fill="#1b4f9c" font-weight="600">GET PROJECTS</text>
+        <rect x="380" y="184" width="96" height="12" fill="#f4f7fb"/>
+        <text x="428" y="193">GET PROJECTS</text>
+        <rect x="644" y="232" width="116" height="12" fill="#f4f7fb"/>
+        <text x="702" y="241">PROJECT LIST</text>
+        <rect x="300" y="280" width="92" height="12" fill="#f4f7fb"/>
+        <text x="346" y="289">FRESH REPLY</text>
+        <rect x="380" y="320" width="100" height="12" fill="#f4f7fb"/>
+        <text x="430" y="329">SAME RESULT</text>
+        <rect x="380" y="364" width="100" height="12" fill="#f4f7fb"/>
+        <text x="430" y="373">GET PROJECTS</text>
+        <rect x="380" y="412" width="100" height="12" fill="#f4f7fb"/>
+        <text x="430" y="421">CACHED REPLY</text>
+      </g>
+
+      <g stroke="#b7c3d4" fill="#e8eef5">
+        <rect x="56" y="16" width="128" height="48" rx="6"/>
+        <rect x="220" y="16" width="128" height="48" rx="6"/>
+        <rect x="472" y="16" width="208" height="48" rx="6"/>
+        <rect x="740" y="16" width="168" height="48" rx="6"/>
+      </g>
+      <g text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#1a2744">
+        <text x="120" y="37">Tab A</text>
+        <text x="284" y="37">Tab B</text>
+        <text x="576" y="37">factory-server</text>
+        <text x="824" y="37">factoryd</text>
+      </g>
+      <g text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#4a6285">
+        <text x="120" y="52">Dashboard v1</text>
+        <text x="284" y="52">Dashboard v1</text>
+        <text x="576" y="52">Shared cache and refresh</text>
+        <text x="824" y="52">Upstream API</text>
+      </g>
+
+      <g font-family="Geist, sans-serif" font-size="12" fill="#1a2744">
+        <line x1="612" y1="324" x2="612" y2="420" stroke="#b7c3d4"/>
+        <text x="628" y="338" font-weight="600">Expiry triggers one call.</text>
+        <text x="628" y="355">Concurrent requests wait for it.</text>
+        <text x="628" y="390" font-weight="600">Later requests reuse the reply</text>
+        <text x="628" y="407">while it is still fresh.</text>
+      </g>
+
+      <rect x="56" y="472" width="852" height="64" rx="6" fill="#e8eef5"/>
+      <line x1="544" y1="484" x2="544" y2="524" stroke="#b7c3d4"/>
+      <g font-family="Geist, sans-serif" fill="#1a2744">
+        <text x="76" y="496" font-size="12" font-weight="600">Project metadata · 5 seconds</text>
+        <text x="76" y="518" font-size="12">Project list and board lookup share one entry.</text>
+        <text x="568" y="496" font-size="12" font-weight="600">Budget · 15 seconds</text>
+        <text x="568" y="518" font-size="12">All tabs share the global budget entry.</text>
+      </g>
+
+      <line x1="56" y1="568" x2="84" y2="568" stroke="#1b4f9c" stroke-width="1.2" marker-end="url(#rollout-cache-arrow-request)"/>
+      <line x1="208" y1="568" x2="236" y2="568" stroke="#3d4f72" stroke-width="1.2" stroke-dasharray="5 4" marker-end="url(#rollout-cache-arrow-reply)"/>
+      <g font-family="Geist, sans-serif" font-size="11" fill="#3d4f72">
+        <text x="96" y="572">HTTP request</text>
+        <text x="248" y="572">HTTP reply</text>
+      </g>
+    </svg>
+    </div>
+    <div class="detail">
+      <div>
+        <h3>Projects · 5-second window</h3>
+        <p><code>GET /api/projects</code> and the project lookup inside <code>GET /api/projects/{project}/state</code> use the same internal <code>GET /projects</code> result. It supplies the project list and file paths. The board snapshot still comes from local files.</p>
+      </div>
+      <div>
+        <h3>Budget · 15-second window</h3>
+        <p><code>GET /api/usage</code> shares a separate <code>GET /usage?days=14</code> result. The displayed budget is global across projects and tabs.</p>
+      </div>
+      <div>
+        <h3>Fresh, expired, and concurrent requests</h3>
+        <p>Serve a fresh entry immediately. A missing or expired entry starts one upstream request for that resource. Concurrent callers wait for that result. A failed refresh follows the existing API error path and leaves the next eligible request free to retry.</p>
+      </div>
+      <div>
+        <h3>Where the cache lives</h3>
+        <p>One cache per factory-server in <code>--home</code> mode. All browser tabs connected to that instance share it. Project paths and the factoryd bearer token are handled on the server.</p>
+      </div>
+    </div>
+    <p class="handoff"><strong>What step 2 reuses:</strong> When a board notification triggers a fetch, the board endpoint resolves the project through the same shared lookup.</p>
+  </section>
+
+  <section id="board-notifications" aria-labelledby="step-two-heading">
+    <h2 id="step-two-heading">2. Push board-change notifications</h2>
+    <p class="lede">The browser keeps one same-origin Server-Sent Events (SSE) connection for the selected board. It fetches a full snapshot through the existing JSON endpoint.</p>
+    <p class="scroll-hint">Scroll sideways to see the complete notification sequence.</p>
+    <div class="diagram-container" tabindex="0" role="region" aria-label="Sequence for live board notifications">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" role="img" aria-labelledby="rollout-sse-dashboard-v1-board-notifications-title rollout-sse-dashboard-v1-board-notifications-desc">
+      <title id="rollout-sse-dashboard-v1-board-notifications-title">Step 2 · Notify the browser of board changes</title>
+      <desc id="rollout-sse-dashboard-v1-board-notifications-desc">After subscribing and loading a snapshot, dashboard v1 refetches the selected board when factory-server detects a local change and sends a notification, with polling during disconnections and a fresh snapshot on reconnect.</desc>
+      <defs>
+        <marker id="rollout-sse-arrow-request" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <path d="M0 0 L8 3 L0 6 Z" fill="#1b4f9c"/>
+        </marker>
+        <marker id="rollout-sse-arrow-return" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <path d="M0 0 L8 3 L0 6 Z" fill="#3d4f72"/>
+        </marker>
+        <marker id="rollout-sse-arrow-event" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polyline points="0,0 8,3 0,6" fill="none" stroke="#1b4f9c" stroke-width="1.2"/>
+        </marker>
+        <marker id="rollout-sse-arrow-local" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polyline points="0,0 8,3 0,6" fill="none" stroke="#3d4f72" stroke-width="1.2"/>
+        </marker>
+      </defs>
+
+      <rect width="960" height="600" fill="#f4f7fb"/>
+      <g stroke="#b7c3d4" stroke-dasharray="3 3">
+        <line x1="168" y1="64" x2="168" y2="448"/>
+        <line x1="480" y1="64" x2="480" y2="448"/>
+        <line x1="792" y1="64" x2="792" y2="288"/>
+      </g>
+
+      <g fill="none" stroke-width="1.2">
+        <line x1="168" y1="124" x2="480" y2="124" stroke="#1b4f9c" marker-end="url(#rollout-sse-arrow-request)"/>
+        <line x1="480" y1="168" x2="168" y2="168" stroke="#3d4f72" stroke-dasharray="5 4" marker-end="url(#rollout-sse-arrow-return)"/>
+        <line x1="168" y1="212" x2="480" y2="212" stroke="#1b4f9c" marker-end="url(#rollout-sse-arrow-request)"/>
+        <line x1="480" y1="256" x2="168" y2="256" stroke="#3d4f72" stroke-dasharray="5 4" marker-end="url(#rollout-sse-arrow-return)"/>
+        <line x1="792" y1="288" x2="480" y2="288" stroke="#3d4f72" stroke-dasharray="5 4" marker-end="url(#rollout-sse-arrow-local)"/>
+        <line x1="480" y1="344" x2="168" y2="344" stroke="#1b4f9c" stroke-dasharray="5 4" stroke-width="2" marker-end="url(#rollout-sse-arrow-event)"/>
+        <line x1="168" y1="392" x2="480" y2="392" stroke="#1b4f9c" marker-end="url(#rollout-sse-arrow-request)"/>
+        <line x1="480" y1="436" x2="168" y2="436" stroke="#3d4f72" stroke-dasharray="5 4" marker-end="url(#rollout-sse-arrow-return)"/>
+      </g>
+
+      <g text-anchor="middle" font-family="Geist Mono, monospace" font-size="8" letter-spacing=".06em" fill="#3d4f72">
+        <rect x="264" y="104" width="120" height="12" fill="#f4f7fb"/>
+        <text x="324" y="113">SUBSCRIBE</text>
+        <rect x="264" y="148" width="120" height="12" fill="#f4f7fb"/>
+        <text x="324" y="157">STREAM READY</text>
+        <rect x="264" y="192" width="120" height="12" fill="#f4f7fb"/>
+        <text x="324" y="201">GET STATE</text>
+        <rect x="264" y="236" width="120" height="12" fill="#f4f7fb"/>
+        <text x="324" y="245">INITIAL JSON</text>
+        <rect x="576" y="268" width="120" height="12" fill="#f4f7fb"/>
+        <text x="636" y="277">CHANGE SEEN</text>
+        <rect x="264" y="324" width="120" height="12" fill="#f4f7fb"/>
+        <text x="324" y="333" fill="#1b4f9c" font-weight="600">BOARD CHANGED</text>
+        <rect x="264" y="372" width="120" height="12" fill="#f4f7fb"/>
+        <text x="324" y="381">GET STATE</text>
+        <rect x="264" y="416" width="120" height="12" fill="#f4f7fb"/>
+        <text x="324" y="425">LATEST JSON</text>
+      </g>
+
+      <g fill="#e8eef5" stroke="#b7c3d4">
+        <rect x="56" y="16" width="224" height="48" rx="6"/>
+        <rect x="368" y="16" width="224" height="48" rx="6"/>
+        <rect x="680" y="16" width="224" height="48" rx="6"/>
+      </g>
+      <g text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#1a2744">
+        <text x="168" y="37">Dashboard v1</text>
+        <text x="480" y="37">factory-server</text>
+        <text x="792" y="37">Local project state</text>
+      </g>
+      <g text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#4a6285">
+        <text x="168" y="52">EventSource + TanStack Query</text>
+        <text x="480" y="52">SSE and JSON endpoints</text>
+        <text x="792" y="52">Board, cost summary, agent log</text>
+      </g>
+
+      <g font-family="Geist, sans-serif" font-size="13" fill="#1a2744">
+        <line x1="544" y1="324" x2="544" y2="428" stroke="#b7c3d4"/>
+        <text x="560" y="339" font-weight="600">One notification per burst</text>
+        <text x="560" y="362">The event carries the project name.</text>
+        <text x="560" y="382">The browser refetches the selected board.</text>
+        <text x="560" y="402">factory-server reuses the step 1 lookup.</text>
+        <text x="560" y="425" font-family="Geist Mono, monospace" font-size="11" fill="#4a6285">GET /api/projects/{project}/state</text>
+      </g>
+
+      <g font-family="Geist, sans-serif" fill="#1a2744">
+        <rect x="56" y="472" width="848" height="64" rx="6" fill="#e8eef5"/>
+        <text x="76" y="496" font-size="12" font-weight="600">If the stream drops</text>
+        <text x="76" y="518" font-size="13">Poll while disconnected. Refetch on reconnect to catch up on changes, then resume event-driven refreshes.</text>
+      </g>
+
+      <g stroke-width="1.2">
+        <line x1="56" y1="568" x2="84" y2="568" stroke="#1b4f9c" marker-end="url(#rollout-sse-arrow-request)"/>
+        <line x1="208" y1="568" x2="236" y2="568" stroke="#3d4f72" stroke-dasharray="5 4" marker-end="url(#rollout-sse-arrow-return)"/>
+        <line x1="336" y1="568" x2="364" y2="568" stroke="#3d4f72" stroke-dasharray="5 4" marker-end="url(#rollout-sse-arrow-local)"/>
+        <line x1="472" y1="568" x2="500" y2="568" stroke="#1b4f9c" stroke-dasharray="5 4" marker-end="url(#rollout-sse-arrow-event)"/>
+      </g>
+      <g font-family="Geist, sans-serif" font-size="11" fill="#3d4f72">
+        <text x="96" y="572">HTTP request</text>
+        <text x="248" y="572">HTTP reply</text>
+        <text x="376" y="572">Local signal</text>
+        <text x="512" y="572">SSE notification</text>
+      </g>
+    </svg>
+    </div>
+    <div class="detail">
+      <div>
+        <h3>Connect and load</h3>
+        <p>Subscribe to a proposed route such as <code>GET /api/board-events?project=alpha</code>, then fetch the initial snapshot once the stream is ready. On project switch, close the old stream and fetch state for the new project. TanStack Query keys keep replies scoped to their project.</p>
+      </div>
+      <div>
+        <h3>Detect changes and refresh</h3>
+        <p>Watch <code>board.json</code> and <code>costs.json</code>, including file replacements. Reuse the existing <code>events.jsonl</code> tailer for agent updates. Group bursts into a project-scoped <code>board-changed</code> event. If another change arrives during a fetch, refresh again after it finishes.</p>
+      </div>
+      <div>
+        <h3>Recover and keep the board current</h3>
+        <p>Poll the selected board while SSE is unavailable. Refetch on reconnect to catch up, then stop routine board polling. Update elapsed-time displays in the browser so time passing alone does not require a new snapshot.</p>
+      </div>
+      <div>
+        <h3>Modes and job actions</h3>
+        <p>In <code>--home</code>, factoryd still supplies project metadata, budget, and job actions. In <code>--root</code>, factory-server already knows the local path and can serve <code>GET /api/state</code> and local notifications without factoryd. Job actions continue through the existing HTTP POST path, with a refresh after a successful write.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="measure" aria-labelledby="measure-heading">
+    <h2 id="measure-heading">What to measure at each rollout step</h2>
+    <ul>
+      <li><strong>After step 1:</strong> Count upstream project and usage reads with one and five foreground tabs. Today's estimate is 180/min per tab with a selected project. Proposed steady-state traffic is about 16/min per factory-server under continuous demand (12 project reads and 4 usage reads). These estimates exclude startup, version checks, and explicit refreshes. Measure CPU and disk activity separately.</li>
+      <li><strong>After step 2:</strong> Count idle board fetches and measure change-to-render latency during CLI edits and active runs. Use under one second at the 95th percentile on localhost as an initial target. Exercise bursts, rapid project switches, and disconnect/reconnect to check that the displayed board catches up.</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>

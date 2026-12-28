@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rocket Factory project overview</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 36px 20px; background: #f4f7fb; color: #1a2744; font: 15px/1.55 Geist, system-ui, sans-serif; }
+    main { max-width: 1280px; margin: auto; }
+    h1, p { margin: 0; }
+    h1 { font-size: clamp(29px, 4vw, 42px); font-weight: 400; letter-spacing: -.04em; }
+    .intro { max-width: 70ch; margin: 4px 0 20px; color: #3d4f72; }
+    .diagram-container { width: 100%; overflow-x: auto; border-top: 1px solid #b7c3d4; }
+    svg { display: block; width: 100%; min-width: 1280px; }
+    footer { padding-top: 12px; border-top: 1px solid #b7c3d4; }
+    a { color: #1b4f9c; text-underline-offset: 3px; }
+    .scroll-hint { display: none; }
+    @media (max-width: 1319px) {
+      .scroll-hint { display: block; margin: 0 0 8px; color: #4a6285; font-size: 12px; }
+    }
+    @media print {
+      body { padding: 0; }
+      .scroll-hint { display: none; }
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Rocket Factory project overview</h1>
+  <p class="intro">Describe a feature, approve the plan, and follow the job as Rocket Factory builds, checks, and reviews the change.</p>
+  <p class="scroll-hint">Scroll sideways to follow the job and see its possible outcomes.</p>
+  <div class="diagram-container" tabindex="0" role="region" aria-label="Rocket Factory overview flowchart">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" role="img" aria-labelledby="rocket-factory-overview-title rocket-factory-overview-desc">
+      <title id="rocket-factory-overview-title">Rocket Factory project overview</title>
+      <desc id="rocket-factory-overview-desc">An approved feature plan becomes a job that factoryd schedules and the Rust driver builds and verifies before merging or parking it, while a local dashboard shows progress.</desc>
+      <defs>
+        <marker id="overview-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <path d="M0 0 L8 3 L0 6 Z" fill="#3d4f72"/>
+        </marker>
+        <marker id="overview-blue-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <path d="M0 0 L8 3 L0 6 Z" fill="#1b4f9c"/>
+        </marker>
+      </defs>
+      <rect width="1280" height="720" fill="#f4f7fb"/>
+      <text x="56" y="108" font-family="Geist, sans-serif" font-size="25" font-weight="600" fill="#1a2744">From feature idea to reviewed code</text>
+
+      <g fill="none" stroke="#3d4f72" stroke-width="1.5" marker-end="url(#overview-arrow)">
+        <path d="M256 236 H324"/>
+        <path d="M532 236 H600"/>
+        <path d="M856 236 H912"/>
+        <path d="M1128 236 H1192 Q1200 236 1200 244 V494 Q1200 502 1192 502 H1144"/>
+      </g>
+      <path d="M1020 300 V360" fill="none" stroke="#1b4f9c" stroke-width="1.5" marker-end="url(#overview-blue-arrow)"/>
+      <path d="M728 300 V448" fill="none" stroke="#3d4f72" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#overview-arrow)"/>
+
+      <g fill="#f4f7fb">
+        <rect x="1028" y="322" width="48" height="14"/>
+        <rect x="1088" y="332" width="104" height="14"/>
+        <rect x="736" y="366" width="120" height="14"/>
+      </g>
+      <g fill="#3d4f72" font-family="Geist Mono, monospace" font-size="10" letter-spacing=".04em">
+        <text x="1030" y="333" fill="#1b4f9c">PASS</text>
+        <text x="1190" y="343" text-anchor="end">NEEDS INPUT</text>
+        <text x="738" y="377">JOB PROGRESS</text>
+      </g>
+
+      <g fill="#e8eef5" stroke="#b7c3d4">
+        <rect x="56" y="172" width="200" height="128" rx="20"/>
+        <rect x="324" y="172" width="208" height="128" rx="6"/>
+        <rect x="600" y="172" width="256" height="128" rx="6" fill="#e3ecf8" stroke="#1b4f9c"/>
+        <rect x="896" y="360" width="248" height="84" rx="20"/>
+        <rect x="896" y="460" width="248" height="84" rx="20"/>
+        <rect x="420" y="448" width="408" height="100" rx="6" fill="#f4f7fb"/>
+      </g>
+      <path d="M1020 172 L1128 236 L1020 300 L912 236 Z" fill="#e8eef5" stroke="#3d4f72" stroke-width="1.2"/>
+
+      <g fill="#1a2744" font-family="Geist, sans-serif">
+        <g font-size="17" font-weight="600">
+          <text x="76" y="209">Plan the feature</text>
+          <text x="344" y="209">Schedule the job</text>
+          <text x="620" y="209">Build and verify</text>
+          <text x="1020" y="241" text-anchor="middle">Ready to merge?</text>
+          <text x="920" y="396">Merge the change</text>
+          <text x="920" y="496">Pause for a person</text>
+          <text x="444" y="486">Follow progress in the dashboard</text>
+        </g>
+        <g fill="#3d4f72" font-size="13">
+          <text x="76" y="238">Describe the feature.</text>
+          <text x="76" y="260">Approve spec and plan.</text>
+          <text x="344" y="238">Queues work and</text>
+          <text x="344" y="260">starts the Rust driver.</text>
+          <text x="620" y="238">Agents work in a Git worktree.</text>
+          <text x="620" y="260">Driver checks, agents review.</text>
+          <text x="920" y="420">Update the base branch.</text>
+          <text x="920" y="520">Record why the job stopped.</text>
+          <text x="444" y="512">See job stages, agent activity and costs.</text>
+        </g>
+      </g>
+
+      <g fill="#4a6285" font-family="Geist Mono, monospace" font-size="10" letter-spacing=".08em">
+        <text x="76" y="282">OPERATOR + /FACTORY</text>
+        <text x="344" y="282">FACTORYD</text>
+        <text x="620" y="282">FACTORY DRIVER</text>
+      </g>
+
+      <g font-family="Geist, sans-serif" fill="#1a2744">
+        <line x1="56" y1="608" x2="1224" y2="608" stroke="#b7c3d4"/>
+        <text x="56" y="645" font-size="15" font-weight="600">One job per plan</text>
+        <text x="56" y="669" font-size="13" fill="#3d4f72">Plans in a series run in order. The supervisor can run different projects in parallel.</text>
+        <text x="724" y="645" font-size="15" font-weight="600">The Rust driver controls the merge</text>
+        <text x="724" y="669" font-size="13" fill="#3d4f72">Automatic merges require passing checks, review and policy gates.</text>
+      </g>
+    </svg>
+  </div>
+  <footer><a href="rocket-factory-architecture.html">Explore the system architecture and job lifecycle</a></footer>
+</main>
+</body>
+</html>
