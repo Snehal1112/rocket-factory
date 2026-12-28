@@ -45,6 +45,12 @@
     box-sizing: border-box;
   }
 
+  /* Selected text gets a light green wash, from the success token. */
+  ::selection {
+    background: color-mix(in oklch, var(--success) 28%, transparent);
+    color: inherit;
+  }
+
   body {
     margin: 0;
     background: var(--background);
