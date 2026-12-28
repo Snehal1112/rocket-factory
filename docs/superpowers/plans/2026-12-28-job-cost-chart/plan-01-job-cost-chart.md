@@ -290,3 +290,5 @@ const RUNS = [
 - [ ] **Step 3: Run** `bun run --cwd dashboardv1 test:e2e`. It builds the page and the server itself. Expected: PASS, the existing policy, parity, token and leak tests included. A CSP violation is fixed in `chart.tsx`, never in the policy.
 - [ ] **Step 4: Update the docs.** `dashboard/README.md`: both cost routes in the endpoint table with the reply fields, `usage.jsonl` under "What it reads", job 003's demo cost, and where the price list lives and that it needs an update when prices or models change. `docs/reference/software-factory.md`, section Dashboard: one bullet on the Cost button (React page only), what it counts, and that it is an estimate from list prices.
 - [ ] **Step 5: Run** `cargo test -j4 --manifest-path dashboard/Cargo.toml` and `node --test dashboard/tests/*.test.js`. Expected: PASS.
+
+Next plan: none
