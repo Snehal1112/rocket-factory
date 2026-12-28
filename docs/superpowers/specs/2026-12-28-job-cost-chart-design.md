@@ -2,6 +2,10 @@
 
 Status: approved by the owner on 2026-12-28. Nothing here is built.
 
+## Goal
+
+A Cost button on each started job card opens a dialog with a shadcn chart of the job's estimated dollars, split by run, by role and by token type.
+
 ## Intent
 
 The owner wants to open any job and see what it really cost and where the money went. `factory tokens <id>` prints weighted tokens per role and per run, in a terminal and without money. Weighted tokens count output like input and Opus like Sonnet, so they do not show which part was expensive.
@@ -94,6 +98,16 @@ Job 144 · cost                                   $2.93 estimated
 | `claude-opus-5-5`, `claude-opus-5-6` | $4 | $5 | $8 | $0.20 | $20 |
 
 Every job logged so far uses `claude-sonnet-5-5`, `claude-opus-5-5` or `sonnet`. Other models, Codex included, count as "no price" until added.
+
+## Acceptance criteria
+
+- Every started job card in the React page has a Cost button, and a job that has not started has none.
+- The button opens a dialog on the By run view, with By role and By token type as tabs. No view is a table.
+- The dialog for the eight logged runs of job 144 shows $2.93 estimated.
+- Each row of the states table in "What the owner sees" behaves as written there.
+- The chart draws in colour in light and dark with the unchanged content security policy and no violation.
+- The cost routes work in root and home mode, are read-only, and never return a path or the API token.
+- The classic page, the board JSON, `usage.jsonl` and `factory tokens` are unchanged.
 
 ## Checks
 

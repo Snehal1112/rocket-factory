@@ -53,7 +53,7 @@
 
 **Files:**
 - Create: `dashboard/src/job_cost.rs`
-- Modify: `dashboard/src/park.rs`, `server.rs`, `home_mode.rs`, `main.rs`
+- Modify: `dashboard/src/park.rs`, `server.rs`, `home_mode.rs`, `main.rs`, `dashboard/README.md`
 - Test: the `tests` modules of `job_cost.rs`, `park.rs`, `server.rs` and `home_mode.rs`
 
 **Interfaces:**
@@ -143,7 +143,8 @@ const JOB_144: [(&str, u64, &str, u64, u64, u64, u64, u64); 8] = [
 
 - [ ] **Step 3: Run** `cargo test -j4 --manifest-path dashboard/Cargo.toml cost`. Expected: FAIL to compile, `job_cost` has no `cost_view`.
 - [ ] **Step 4: Implement** `job_file`, `job_cost.rs` and `pub fn api_cost(paths: &Paths, id: &str) -> Reply` in `server.rs`, modelled on `api_park`. The 404 text is `no such job`. In home mode, a project without paths gives the same 404. Match `[_, "jobs", id, "cost"] if valid_job_id(id)` beside the park arm.
-- [ ] **Step 5: Run** `cargo test -j4 --manifest-path dashboard/Cargo.toml`, `cargo fmt --manifest-path dashboard/Cargo.toml` and `cargo clippy -j4 --manifest-path dashboard/Cargo.toml --all-targets -- -D warnings`. Expected: all pass, the park tests unchanged.
+- [ ] **Step 5: Update `dashboard/README.md`:** both cost routes in the endpoint table with the reply fields, `usage.jsonl` under "What it reads", and where the price list lives and that it needs an update when prices or models change.
+- [ ] **Step 6: Run** `cargo test -j4 --manifest-path dashboard/Cargo.toml`, `cargo fmt --manifest-path dashboard/Cargo.toml` and `cargo clippy -j4 --manifest-path dashboard/Cargo.toml --all-targets -- -D warnings`. Expected: all pass, the park tests unchanged.
 
 ### Task 2: Cost data and bars in the page
 
@@ -224,15 +225,15 @@ const RUNS = [
 - [ ] **Step 3: Implement** the schema, client, hook and `lib/job-cost.ts`.
 - [ ] **Step 4: Run** `bun run --cwd dashboardv1 test job-cost api`, `bun run --cwd dashboardv1 typecheck` and `bun run --cwd dashboardv1 lint`. Expected: PASS.
 
-### Task 3: Cost button, dialog and chart
+### Task 3: Cost button, dialog, chart and browser check
 
 **Files:**
-- Create: `dashboardv1/src/ui/chart.tsx`, `dashboardv1/src/features/job-cost/JobCostDialog.tsx`, `CostChart.tsx`
-- Modify: `dashboardv1/package.json`, `bun.lock`, `src/features/cards/JobCard.tsx`, `src/features/board/Board.tsx`, `Column.tsx`, `src/App.tsx`
+- Create: `dashboardv1/src/ui/chart.tsx`, `dashboardv1/src/features/job-cost/JobCostDialog.tsx`, `CostChart.tsx`, `dashboardv1/tests/e2e/job-cost.e2e.ts`
+- Modify: `dashboardv1/package.json`, `bun.lock`, `src/features/cards/JobCard.tsx`, `src/features/board/Board.tsx`, `Column.tsx`, `src/App.tsx`, `dashboard/tests/seed-demo.sh`, `docs/reference/software-factory.md`
 - Test: `dashboardv1/tests/job-cost-dialog.spec.tsx` (new), `tests/cards/job-card.spec.tsx`, and the `<JobCard>` and `<Board>` calls in `tests/board/board.spec.tsx` and `tests/cards/facts-warning.spec.tsx`
 
 **Interfaces:**
-- Consumes: `useJobCost(project, id)`, `costBars`, `costTotal`, `costNotes`, `CostBar`, `CostView`, and the existing `Dialog`, `Tabs`, `TabsList`, `TabsTrigger` and `Button`.
+- Consumes: `useJobCost(project, id)`, `costBars`, `costTotal`, `costNotes`, `CostBar`, `CostView`, the existing `Dialog`, `Tabs`, `TabsList`, `TabsTrigger` and `Button`, and in the browser test `startDashboard({ frontend: "v1", home: true })` and the violation listener pattern of `policy.e2e.ts`.
 - Produces: `<JobCostDialog project={string | null} jobId={string} live={boolean} onClose={() => void} />`, `<CostChart bars={CostBar[]} label={string} />`, and a required prop `onCost: (jobId: string) => void` on `Board`, `Column` and `JobCard`.
 
 **The chart component:** run `bun add --cwd dashboardv1 --exact recharts@3.11.3`, then add shadcn's `chart` for the `new-york` style to `src/ui/chart.tsx`. Then:
@@ -269,26 +270,16 @@ const RUNS = [
 - [ ] **Step 2: Run** `bun run --cwd dashboardv1 test job-cost-dialog job-card`. Expected: FAIL, no module `JobCostDialog`.
 - [ ] **Step 3: Implement** the chart component, `CostChart`, `JobCostDialog`, the button and the wiring.
 - [ ] **Step 4: Run** `bun run --cwd dashboardv1 test`, `typecheck`, `lint` and `build`. Expected: PASS.
-
-### Task 4: Browser check and docs
-
-**Files:**
-- Create: `dashboardv1/tests/e2e/job-cost.e2e.ts`
-- Modify: `dashboard/tests/seed-demo.sh`, `dashboard/README.md`, `docs/reference/software-factory.md`
-
-**Interfaces:**
-- Consumes: `startDashboard({ frontend: "v1", home: true })`, the button name `Cost of job 003`, and the violation listener pattern of `policy.e2e.ts`.
-
-- [ ] **Step 1: Add demo data.** `seed-demo.sh` writes `usage.jsonl` into `$sdd/2026-10-13-003-demo/` with the eight job 144 runs, `"job":"003"` and `"usage_v":4`.
-- [ ] **Step 2: Write the browser tests**
+- [ ] **Step 5: Add demo data.** `seed-demo.sh` writes `usage.jsonl` into `$sdd/2026-10-13-003-demo/` with the eight job 144 runs, `"job":"003"` and `"usage_v":4`.
+- [ ] **Step 6: Write the browser tests**
 
 | Test | Asserts |
 |---|---|
 | `the_cost_chart_draws_without_csp_violations` | in light and in dark (`page.emulateMedia`): open the dialog, `$2.93 estimated`, 8 `.recharts-bar-rectangle path` elements, the first and fourth have different computed `fill`, neither is `none` nor black, hovering a bar shows `claude-sonnet-5-5`, all three tabs open, and no violation or page error |
 | `the_cost_dialog_fits_a_phone` | at 390 px the dialog is no wider than the page, and the page does not scroll sideways |
 
-- [ ] **Step 3: Run** `bun run --cwd dashboardv1 test:e2e`. It builds the page and the server itself. Expected: PASS, the existing policy, parity, token and leak tests included. A CSP violation is fixed in `chart.tsx`, never in the policy.
-- [ ] **Step 4: Update the docs.** `dashboard/README.md`: both cost routes in the endpoint table with the reply fields, `usage.jsonl` under "What it reads", job 003's demo cost, and where the price list lives and that it needs an update when prices or models change. `docs/reference/software-factory.md`, section Dashboard: one bullet on the Cost button (React page only), what it counts, and that it is an estimate from list prices.
-- [ ] **Step 5: Run** `cargo test -j4 --manifest-path dashboard/Cargo.toml` and `node --test dashboard/tests/*.test.js`. Expected: PASS.
+- [ ] **Step 7: Run** `bun run --cwd dashboardv1 test:e2e`. It builds the page and the server itself. Expected: PASS, the existing policy, parity, token and leak tests included. A CSP violation is fixed in `chart.tsx`, never in the policy.
+- [ ] **Step 8: Update `docs/reference/software-factory.md`,** section Dashboard: one bullet on the Cost button (React page only), what it counts, and that it is an estimate from list prices.
+- [ ] **Step 9: Run** `node --test dashboard/tests/*.test.js`. Expected: PASS.
 
 Next plan: none
