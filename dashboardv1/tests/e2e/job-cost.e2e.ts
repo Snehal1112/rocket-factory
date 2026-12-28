@@ -58,6 +58,12 @@ for (const scheme of ["light", "dark"] as const) {
     await expect(page.locator(bars)).toHaveCount(3);
     await page.getByRole("tab", { name: "By token type" }).click();
     await expect(page.locator(bars)).toHaveCount(4);
+    // Every figure is in the text colour of the dialog, never in the colour of its bar.
+    const text = await page.getByRole("dialog").evaluate((node) => getComputedStyle(node).color);
+    const figures = await page
+      .locator(".recharts-label-list text")
+      .evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).fill));
+    expect(figures).toEqual([text, text, text, text]);
     await page.getByRole("tab", { name: "By run" }).click();
     await expect(page.locator(bars)).toHaveCount(8);
 

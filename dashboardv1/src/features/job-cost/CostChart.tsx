@@ -68,7 +68,7 @@ export function CostChart({ bars, label }: Props) {
               {data.map((bar, index) => (
                 <Cell key={bar.key} fill={`var(--color-bar-${index})`} />
               ))}
-              <LabelList dataKey="text" position="right" className="fill-foreground" />
+              <LabelList dataKey="text" position="right" fill="var(--foreground)" />
             </Bar>
           </BarChart>
         </ChartContainer>
