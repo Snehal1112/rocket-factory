@@ -4,6 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 This is rocket-factory, the standalone software factory: a Rust driver workspace at the repo root and a local dashboard in `dashboard/` (its own workspace). It was extracted from Rocket's `tools/factory` and `tools/factory-server` with history. Read `docs/reference/software-factory.md` first for the pipeline, job model, merge rules and dashboard. Do not repeat it here. Every `project.toml` setting, with defaults and examples, is in `docs/reference/project-toml-reference.md`. A new user starts with `docs/guides/getting-started.md` (build, PATH, install, register, first run). The design for the standalone version is `docs/superpowers/specs/2026-10-16-standalone-software-factory-design.md`.
 `docs/README.md` indexes every doc by purpose and says which one to read for which question. Start there, then open only the doc you need.
+Use [`docs/diagrams/README.md`](docs/diagrams/README.md) to trace the system architecture, job lifecycle, and dashboard data flow to their source files.
 Releases go through `scripts/release.sh` and `docs/operations/releasing.md`; never tag by hand.
 
 ## Commands

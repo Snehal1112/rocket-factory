@@ -9,6 +9,7 @@ Start here. Find the question you have, open that one doc. Paths are relative to
 | How do I install the factory and run my first feature? | `guides/getting-started.md` |
 | What is every command, option and recipe, in plain words? | `guides/factory-user-guide.md` |
 | How do I let the factory build cards from a Notion database? | `guides/notion-intake.md` |
+| How do the components, job lifecycle, and dashboard fit together? | [`diagrams/README.md`](diagrams/README.md) |
 | How does the pipeline work: stages, job model, gates, merge rules, dashboard? | `reference/software-factory.md`; for the dashboard modes and flags, `../dashboard/README.md`; for the React frontend, `../dashboardv1/README.md` |
 | What can I set in `project.toml`, with defaults and validation? | `reference/project-toml-reference.md` |
 | Which flags does each `factory` and `factoryd` command take? | `reference/factory-admin-manual.md` |
@@ -24,13 +25,14 @@ Start here. Find the question you have, open that one doc. Paths are relative to
 ## Folders
 
 - `guides/`: for people learning or using the factory. Task-first, with checks after each step.
+- `diagrams/`: text-readable Mermaid maps with links to source code and rendered diagrams.
 - `reference/`: look-ups. Verified against the code, so re-check them after a change to a command, a setting or a gate.
 - `operations/`: steps you run on a machine or at release time.
 - `roadmap/`: research and ordering for future work. Leads, not proof; re-verify against source.
 - `assets/`: `factory-explained.html` (how the factory works, in diagrams) and `images/` (the page's diagrams as SVG files, used by the root `README.md`, and `factory-turns.svg`, which a test reads).
 - `superpowers/`: specs and plans written by the brainstorming and planning skills. The paths are fixed by those skills and by `factory new`. See `superpowers/README.md` for the list.
 
-## For Claude
+## For Claude and Codex
 
 - Read this file, then only the one doc the question needs. `reference/software-factory.md` and `guides/factory-user-guide.md` are large (50 KB or more); search them by heading instead of reading them whole.
 - Docs you write go in the folder that matches their purpose, and get a row in the table above. A new spec or plan series gets a row in `superpowers/README.md`.

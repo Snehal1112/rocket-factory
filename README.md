@@ -106,6 +106,7 @@ To upgrade: `git pull`, rebuild, `factory upgrade --dry-run`, then `factory upgr
 |---|---|
 | Install and run my first feature | [docs/guides/getting-started.md](docs/guides/getting-started.md) |
 | Learn every command and recipe in plain words | [docs/guides/factory-user-guide.md](docs/guides/factory-user-guide.md) |
+| See how the components, job lifecycle, and dashboard fit together | [docs/diagrams/README.md](docs/diagrams/README.md) |
 | Understand the pipeline, gates, merge rules, leases, logging | [docs/reference/software-factory.md](docs/reference/software-factory.md) |
 | Look up a `project.toml` setting and its default | [docs/reference/project-toml-reference.md](docs/reference/project-toml-reference.md) |
 | Look up the flags of `factory` and `factoryd` | [docs/reference/factory-admin-manual.md](docs/reference/factory-admin-manual.md) |

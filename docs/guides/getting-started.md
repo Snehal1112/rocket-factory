@@ -2,6 +2,8 @@
 
 This guide takes you from a fresh machine to your first merged feature. Follow the parts in order. Each part ends with a check that tells you what you should see, so you always know whether to continue.
 
+For a visual walkthrough, see the [Rocket Factory beginner diagrams](../diagrams/rocket-factory-beginner.html).
+
 Every command here was run against a throwaway home and a throwaway repository before this guide was written.
 
 ## 1. What the factory is
