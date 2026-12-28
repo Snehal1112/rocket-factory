@@ -11,6 +11,7 @@ export const STAGES: Stage[] = [
   { key: "needs-human", title: "Needs human", sub: "Waiting for your call" },
 ];
 
+// The merged cards shown at first, and how many each "Show more" adds.
 export const MERGED_LIMIT = 10;
 export const STRAY_KEY = "unknown";
 
@@ -58,7 +59,12 @@ type Dated = { card: Card; since: number };
 
 // The cards of the board, one column per stage, then a stray column for an unknown stage. Each
 // column is newest first by `stage_since`, and drafts stay first in the spec column.
-export function groupByStage(jobs: Job[], specs: SpecCard[], drafts: DraftCard[]): Column[] {
+export function groupByStage(
+  jobs: Job[],
+  specs: SpecCard[],
+  drafts: DraftCard[],
+  mergedLimit: number = MERGED_LIMIT,
+): Column[] {
   const known = new Set(STAGES.map((stage) => stage.key));
   const dated = (inColumn: (stage: string) => boolean): Dated[] => [
     ...specs
@@ -82,7 +88,7 @@ export function groupByStage(jobs: Job[], specs: SpecCard[], drafts: DraftCard[]
       ...stage,
       count: own.length + sorted.length,
       drafts: own,
-      cards: stage.key === "merged" ? sorted.slice(0, MERGED_LIMIT) : sorted,
+      cards: stage.key === "merged" ? sorted.slice(0, mergedLimit) : sorted,
     };
   });
   const strays = newestFirst(dated((key) => !known.has(key)));

@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseState } from "@/api/schemas";
 import { Board } from "@/features/board/Board";
@@ -50,6 +50,56 @@ describe("board", () => {
     expect(within(merged).getByText("12")).toBeTruthy();
     expect(within(merged).getByText("Feature 012")).toBeTruthy();
     expect(within(merged).queryByText("Feature 001")).toBeNull();
+  });
+
+  it("show_more_adds_ten_older_merged_cards_at_a_time", () => {
+    const jobs = Array.from({ length: 25 }, (_, i) =>
+      job(String(i + 1).padStart(3, "0"), "merged"),
+    );
+    renderBoard({ jobs });
+    const merged = within(columnOf("Merged"));
+    expect(merged.getByText("10 of 25")).toBeTruthy();
+
+    fireEvent.click(merged.getByRole("button", { name: "Show 10 more" }));
+    expect(merged.getAllByRole("article")).toHaveLength(20);
+    expect(merged.getByText("20 of 25")).toBeTruthy();
+    expect(merged.getByText("Feature 006")).toBeTruthy();
+    expect(merged.queryByText("Feature 005")).toBeNull();
+
+    fireEvent.click(merged.getByRole("button", { name: "Show 5 more" }));
+    expect(merged.getAllByRole("article")).toHaveLength(25);
+    expect(merged.queryByRole("button", { name: /^Show \d+ more$/ })).toBeNull();
+    expect(merged.queryByText(/ of 25$/)).toBeNull();
+  });
+
+  it("ten_merged_cards_need_no_show_more_button", () => {
+    const jobs = Array.from({ length: 10 }, (_, i) =>
+      job(String(i + 1).padStart(3, "0"), "merged"),
+    );
+    renderBoard({ jobs });
+    expect(screen.queryByRole("button", { name: /^Show \d+ more$/ })).toBeNull();
+  });
+
+  it("the_opened_merged_cards_stay_after_a_refresh", () => {
+    const jobs = Array.from({ length: 25 }, (_, i) =>
+      job(String(i + 1).padStart(3, "0"), "merged"),
+    );
+    const board = (all: unknown[]) => (
+      <Board
+        state={parseState({ generated_at: 500, jobs: all })}
+        project={null}
+        onAction={() => {}}
+        onPark={() => {}}
+        onCost={() => {}}
+      />
+    );
+    const view = render(board(jobs));
+    fireEvent.click(screen.getByRole("button", { name: "Show 10 more" }));
+    view.rerender(board([...jobs, job("026", "merged")]));
+    const merged = within(columnOf("Merged"));
+    expect(merged.getAllByRole("article")).toHaveLength(20);
+    expect(merged.getByText("20 of 26")).toBeTruthy();
+    expect(merged.getByText("Feature 026")).toBeTruthy();
   });
 
   it("an_unknown_stage_gets_a_stray_column", () => {

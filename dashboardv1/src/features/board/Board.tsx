@@ -1,6 +1,7 @@
+import { useState } from "react";
 import type { Job, StateView } from "@/api/types";
 import type { CardAction } from "@/features/cards/JobCard";
-import { groupByStage, STRAY_KEY } from "@/lib/board";
+import { groupByStage, MERGED_LIMIT, STRAY_KEY } from "@/lib/board";
 import { plural } from "@/lib/format";
 import { Column } from "./Column";
 import { Summary } from "./Summary";
@@ -16,7 +17,8 @@ type Props = {
 
 // The summary line and the columns, one per stage, with a stray column for an unknown stage.
 export function Board({ state, project, onAction, onPark, onCost }: Props) {
-  const columns = groupByStage(state.jobs, state.specs, state.drafts);
+  const [mergedLimit, setMergedLimit] = useState(MERGED_LIMIT);
+  const columns = groupByStage(state.jobs, state.specs, state.drafts, mergedLimit);
   const strays = columns.find((column) => column.key === STRAY_KEY)?.count ?? 0;
   return (
     <>
@@ -32,6 +34,7 @@ export function Board({ state, project, onAction, onPark, onCost }: Props) {
               onAction={project === null ? undefined : onAction}
               onPark={onPark}
               onCost={onCost}
+              onMore={() => setMergedLimit((shown) => shown + MERGED_LIMIT)}
             />
           ))}
         </div>

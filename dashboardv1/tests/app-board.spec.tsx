@@ -138,6 +138,46 @@ describe("app board wiring", () => {
     expect(screen.queryByText("review_missing: The review has not run.")).toBeNull();
   });
 
+  it("switching_projects_goes_back_to_ten_merged_cards", async () => {
+    const merged = (prefix: string) =>
+      Array.from({ length: 15 }, (_, i) => ({
+        ...job(String(i + 1).padStart(3, "0"), { stage: "merged" }),
+        feature: `${prefix} ${i + 1}`,
+      }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((path: string) => {
+        if (path === "api/projects") {
+          const names = ["alpha", "beta"];
+          return Promise.resolve(
+            reply(
+              200,
+              names.map((name) => ({ name, status: "ready" })),
+            ),
+          );
+        }
+        const name = /^api\/projects\/(\w+)\/state$/.exec(path)?.[1];
+        return Promise.resolve(
+          name ? reply(200, { generated_at: 500, jobs: merged(name) }) : reply(404, {}),
+        );
+      }),
+    );
+    renderApp();
+    const open = async (name: string) => {
+      const tab = await screen.findByRole("tab", { name });
+      fireEvent.mouseDown(tab, { button: 0 });
+      await screen.findByText(`${name} 15`);
+    };
+    // Both boards are loaded once, so the last switch shows a cached board at once.
+    await open("beta");
+    await open("alpha");
+    fireEvent.click(screen.getByRole("button", { name: "Show 5 more" }));
+    expect(screen.getByText("alpha 1")).toBeTruthy();
+    await open("beta");
+    expect(screen.getByText("10 of 15")).toBeTruthy();
+    expect(screen.queryByText("beta 1")).toBeNull();
+  });
+
   it("root_mode_shows_no_buttons", async () => {
     stubApi(false);
     renderApp();

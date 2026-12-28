@@ -87,6 +87,8 @@ export default function App() {
       {mode.data === "home" ? <NewJobPanel project={project} /> : null}
       {state.data && !disabled ? (
         <Board
+          // A new project starts at the first merged cards again.
+          key={selected ?? ""}
           state={state.data}
           project={mode.data === "home" ? selected : null}
           onAction={act}
