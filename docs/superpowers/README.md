@@ -31,6 +31,7 @@ This index lists each spec with its plans. It does not track whether a series me
 | Harness hardening (issue #40) | `specs/2026-10-30-harness-hardening-design.md` | `plans/2026-10-30-harness-hardening/` |
 | Notion as a work source | `specs/2026-12-12-notion-intake-design.md` | `plans/2026-12-12-notion-intake/` |
 | Safe auto-merge | `specs/2026-12-13-safe-auto-merge-design.md` | `plans/2026-12-13-safe-auto-merge/` |
+| Job cost chart | `specs/2026-12-28-job-cost-chart-design.md` | `plans/2026-12-28-job-cost-chart/` |
 
 Plans with no spec of their own:
 
