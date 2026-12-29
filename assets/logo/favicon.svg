@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img">
+  <title>rocket-factory</title>
+  <style>.ink{fill:#171B1E}.go{fill:#007040}@media (prefers-color-scheme:dark){.ink{fill:#F1F5F5}.go{fill:#20D897}}</style>
+  <path class="go" fill="#007040" d="M30 2H19.06Q20.52 9.29 11.33 20.67Q22.71 11.48 30 12.94Z"/>
+  <path class="ink" fill="#171B1E" d="M17.16 6.18A12.1 12.1 0 1 0 25.82 14.84Q23.47 15.28 20.57 16.75A6.56 6.56 0 1 1 15.25 11.43Q16.72 8.53 17.16 6.18Z"/>
+</svg>

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 848 176" role="img">
+  <title>rocket-factory</title>
+  <g transform="translate(16 16) scale(0.25)">
+  <path fill="#007040" d="M448 64H298Q318 164 192 320Q348 194 448 214Z"/>
+  <path fill="#171B1E" d="M271.87 121.37A166 166 0 1 0 390.63 240.13Q358.42 246.1 318.61 266.25A90 90 0 1 1 245.75 193.39Q265.9 153.58 271.87 121.37Z"/>
+  </g>
+  <text x="164" y="128" fill="#171B1E" font-family="Inter, Helvetica, Arial, sans-serif" font-weight="700" font-size="96" textLength="652" lengthAdjust="spacingAndGlyphs">rocket-factory</text>
+</svg>
