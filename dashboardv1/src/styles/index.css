@@ -27,6 +27,9 @@
   --color-ring: var(--ring);
   --color-success: var(--success);
   --color-success-wash: var(--success-wash);
+  /* The changed words of a diff line sit on the wash, so they get a stronger tint. */
+  --color-success-strong: color-mix(in oklch, var(--success) 35%, transparent);
+  --color-destructive-strong: color-mix(in oklch, var(--destructive) 35%, transparent);
   --color-brand: var(--brand);
   --color-attention: var(--attention);
   --color-attention-wash: var(--attention-wash);

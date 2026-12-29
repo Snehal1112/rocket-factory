@@ -36,7 +36,6 @@ function groupByFolder(files: ChangedFile[]): Group[] {
 export function FileList({ files, selected, onSelect }: Props) {
   const prefix = useId();
   const optionId = (index: number) => `${prefix}-${index}`;
-  const widest = Math.max(1, ...files.map((file) => file.added + file.removed));
 
   // The id is rebuilt from the prefix inside the effect, so it runs only when the selection moves.
   useEffect(() => {
@@ -94,12 +93,6 @@ export function FileList({ files, selected, onSelect }: Props) {
                   {file.removed > 0 ? (
                     <span className="text-destructive">−{thousands(file.removed)}</span>
                   ) : null}
-                  <span aria-hidden="true" className="h-2 w-12 rounded-sm bg-muted">
-                    <span
-                      className="block h-full rounded-sm bg-primary"
-                      style={{ width: `${((file.added + file.removed) / widest) * 100}%` }}
-                    />
-                  </span>
                 </span>
               </div>
             );

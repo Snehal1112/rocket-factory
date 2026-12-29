@@ -1,5 +1,6 @@
 //! The files a job changed, read from git for the Changes panel. The server never writes anything.
 
+use std::io::Read;
 use std::path::Path;
 
 use factory_git::{ChangeLimits, FileChange, FileStatus, GitError, Repo};
@@ -16,6 +17,14 @@ const LEDGER_FILE: &str = "progress.md";
 
 /// The project config under a checkout, which names the base branch.
 const CONFIG_FILE: &str = ".claude/factory/config.toml";
+
+/// The builders' notes folder in a job folder.
+const NOTES_FOLDER: &str = "commit-notes";
+
+/// The most bytes of one note or of one merge body, and the most notes one reply reads.
+const NOTE_LEN: usize = 16 * 1024;
+const NOTE_BYTES: u64 = NOTE_LEN as u64;
+const NOTES_MAX: usize = 20;
 
 /// The most bytes of one patch, of all patches together, and the most files one reply lists.
 const LIMITS: ChangeLimits = ChangeLimits {
@@ -69,6 +78,13 @@ impl From<FileChange> for FileView {
     }
 }
 
+/// A commit message, or a builder's note, split into its subject and body.
+#[derive(Debug, Serialize)]
+pub struct MessageView {
+    pub subject: String,
+    pub body: String,
+}
+
 #[derive(Debug, Serialize)]
 pub struct ChangesView {
     pub source: Source,
@@ -77,6 +93,9 @@ pub struct ChangesView {
     pub files: Vec<FileView>,
     /// Files past the limit that are not listed.
     pub omitted: usize,
+    /// The merge commit message, or the builders' notes of a job that is not merged. Empty when
+    /// there is none.
+    pub messages: Vec<MessageView>,
 }
 
 /// What the changes lookup of one job found.
@@ -147,13 +166,109 @@ fn open(path: &Path) -> Result<Repo, ChangesLoad> {
     Repo::open(path).map_err(|_| ChangesLoad::Unreadable)
 }
 
-fn view(repo: &Repo, source: Source, base: &str, head: &str) -> Result<ChangesView, ChangesLoad> {
+/// The merge commit message split at its first line, with a long body cut.
+fn merge_message(message: &str) -> MessageView {
+    let (subject, rest) = message.split_once('\n').unwrap_or((message, ""));
+    let blank: usize = rest
+        .split_inclusive('\n')
+        .take_while(|line| line.trim().is_empty())
+        .map(str::len)
+        .sum();
+    let mut body = rest[blank..].to_string();
+    if body.len() > NOTE_LEN {
+        let end = (0..=NOTE_LEN)
+            .rev()
+            .find(|&at| body.is_char_boundary(at))
+            .unwrap_or(0);
+        body.truncate(end);
+        body.push_str("\n(cut)");
+    }
+    MessageView {
+        subject: subject.trim().to_string(),
+        body,
+    }
+}
+
+/// Where a note file sorts: `build.md` first, then `task-N.md` and `round-N.md` by number.
+/// `None` for any other name.
+fn note_order(name: &str) -> Option<(u8, u32)> {
+    if name == "build.md" {
+        return Some((0, 0));
+    }
+    let number = |prefix: &str| {
+        name.strip_prefix(prefix)?
+            .strip_suffix(".md")?
+            .parse::<u32>()
+            .ok()
+    };
+    number("task-")
+        .map(|n| (1, n))
+        .or_else(|| number("round-").map(|n| (2, n)))
+}
+
+/// The note in `path`, when it is a small regular file inside the jobs folder that parses.
+fn read_note(path: &Path, real_sdd: &Path) -> Option<MessageView> {
+    let real = path.canonicalize().ok()?;
+    if !real.starts_with(real_sdd) {
+        return None;
+    }
+    // Opening a named pipe waits for a writer, so the kind is checked before the open.
+    if !std::fs::metadata(&real).ok()?.is_file() {
+        return None;
+    }
+    let file = std::fs::File::open(real).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    // One byte past the limit tells a file over the limit from one at it.
+    file.take(NOTE_BYTES + 1).read_to_string(&mut text).ok()?;
+    if text.len() > NOTE_LEN {
+        return None;
+    }
+    let note = factory_core::CommitNote::from_file_text(&text)?;
+    Some(MessageView {
+        subject: note.subject,
+        body: note.body,
+    })
+}
+
+/// The builders' notes of a job that is not merged, in build order. A missing folder gives none.
+fn note_messages(paths: &Paths, board: &Board, id: &str) -> Vec<MessageView> {
+    let JobFile::Found(folder) = job_file(paths, board, id, NOTES_FOLDER) else {
+        return Vec::new();
+    };
+    let (Ok(entries), Ok(real_sdd)) = (std::fs::read_dir(&folder), paths.sdd.canonicalize()) else {
+        return Vec::new();
+    };
+    let mut names: Vec<_> = entries
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            Some((note_order(&name)?, name))
+        })
+        .collect();
+    names.sort();
+    names
+        .iter()
+        .take(NOTES_MAX)
+        .filter_map(|(_, name)| read_note(&folder.join(name), &real_sdd))
+        .collect()
+}
+
+fn view(
+    repo: &Repo,
+    source: Source,
+    base: &str,
+    head: &str,
+    messages: Vec<MessageView>,
+) -> Result<ChangesView, ChangesLoad> {
     let changes = repo.file_changes(base, head, &LIMITS).map_err(git_failed)?;
     Ok(ChangesView {
         source,
         commit: Some(short(head)),
         files: changes.files.into_iter().map(FileView::from).collect(),
         omitted: changes.omitted,
+        messages,
     })
 }
 
@@ -171,6 +286,7 @@ fn merged(paths: &Paths, board: &Board, repo: &Path, id: &str) -> Result<Changes
             commit: None,
             files: Vec::new(),
             omitted: 0,
+            messages: Vec::new(),
         });
     }
     let sha = ledger
@@ -183,18 +299,24 @@ fn merged(paths: &Paths, board: &Board, repo: &Path, id: &str) -> Result<Changes
     if !has_trailer(&message, id) {
         return Err(ChangesLoad::NotRecorded);
     }
-    view(&repo, Source::Merged, &format!("{sha}^1"), sha)
+    let messages = vec![merge_message(&message)];
+    view(&repo, Source::Merged, &format!("{sha}^1"), sha, messages)
 }
 
 /// The job branch against the base branch, from the merge base to the head.
-fn branch(repo: &Path, base_branch: &str, head: &str) -> Result<ChangesView, ChangesLoad> {
+fn branch(
+    repo: &Path,
+    base_branch: &str,
+    head: &str,
+    messages: Vec<MessageView>,
+) -> Result<ChangesView, ChangesLoad> {
     let repo = open(repo)?;
     let tip = repo.tip(base_branch).map_err(|error| match error {
         GitError::NotFound(_) => ChangesLoad::BaseMissing,
         other => git_failed(other),
     })?;
     let base = repo.merge_base(&tip, head).map_err(git_failed)?;
-    view(&repo, Source::Branch, &base, head)
+    view(&repo, Source::Branch, &base, head, messages)
 }
 
 /// The changes of job `id`. A merged job uses only its ledger. Any other job with a head uses
@@ -214,7 +336,7 @@ pub fn load_changes(
         merged(paths, board, repo, id)
     } else {
         match job.head.as_deref().and_then(hex_sha) {
-            Some(head) => branch(repo, base_branch, head),
+            Some(head) => branch(repo, base_branch, head, note_messages(paths, board, id)),
             None => Err(ChangesLoad::NotRecorded),
         }
     };
@@ -370,6 +492,137 @@ mod tests {
         assert_eq!(view.files[0].status, "added");
         assert_eq!(view.files[0].added, 1);
         assert!(view.files[0].patch.contains("+a\n"));
+    }
+
+    fn note(fx: &Fx, name: &str, text: &str) {
+        let dir = fx.paths.sdd.join("d/commit-notes");
+        std::fs::create_dir_all(&dir).expect("notes folder");
+        std::fs::write(dir.join(name), text).expect("note");
+    }
+
+    fn subjects(view: &ChangesView) -> Vec<&str> {
+        view.messages.iter().map(|m| m.subject.as_str()).collect()
+    }
+
+    /// A waiting job with one commit on its branch.
+    fn waiting_head(fx: &Fx) -> String {
+        fx.commit(
+            Some("factory/x"),
+            &[&fx.main_tip()],
+            &[("a.txt", "a\n")],
+            "wip",
+        )
+    }
+
+    #[test]
+    fn a_merged_job_carries_its_commit_message() {
+        let fx = Fx::new();
+        let sha = fx.merge_commit(ID, &[("a.txt", "a\n")]);
+        fx.ledger(&format!("Task 1: complete (merge {sha})\n"));
+        let view = found(fx.load("merged", None));
+        assert_eq!(
+            subjects(&view),
+            [format!("chore(factory): merge job {ID} x")]
+        );
+        assert_eq!(view.messages[0].body, format!("Factory-Job: {ID}\n"));
+    }
+
+    #[test]
+    fn a_waiting_job_carries_its_notes_in_order() {
+        let fx = Fx::new();
+        let head = waiting_head(&fx);
+        note(&fx, "round-2.md", "Fix two\n\nround body\n");
+        note(&fx, "task-10.md", "Ten\n\nb\n");
+        note(&fx, "task-2.md", "Two\n\nb\n");
+        note(&fx, "build.md", "Build\n\nb\n");
+        note(&fx, "other.md", "Other\n\nb\n");
+        let view = found(fx.load("needs-human", Some(&head)));
+        assert_eq!(subjects(&view), ["Build", "Two", "Ten", "Fix two"]);
+        assert_eq!(view.messages[3].body, "round body");
+    }
+
+    #[test]
+    fn a_waiting_job_without_a_notes_folder_has_no_message() {
+        let fx = Fx::new();
+        let head = waiting_head(&fx);
+        let view = found(fx.load("needs-human", Some(&head)));
+        assert!(view.messages.is_empty());
+    }
+
+    #[test]
+    fn at_most_twenty_notes_are_read() {
+        let fx = Fx::new();
+        let head = waiting_head(&fx);
+        for n in 1..=25 {
+            note(&fx, &format!("task-{n}.md"), &format!("Note {n}\n\nb\n"));
+        }
+        let view = found(fx.load("needs-human", Some(&head)));
+        assert_eq!(view.messages.len(), 20);
+        assert_eq!(view.messages[19].subject, "Note 20");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_note_outside_the_jobs_folder_is_skipped() {
+        let fx = Fx::new();
+        let head = waiting_head(&fx);
+        note(&fx, "task-2.md", "Two\n\nb\n");
+        let outside = fx.dir.path().join("outside.md");
+        std::fs::write(&outside, "Outside\n\nb\n").expect("outside");
+        let link = fx.paths.sdd.join("d/commit-notes/task-1.md");
+        std::os::unix::fs::symlink(&outside, link).expect("link");
+        let view = found(fx.load("needs-human", Some(&head)));
+        assert_eq!(subjects(&view), ["Two"]);
+    }
+
+    #[test]
+    fn a_note_that_is_not_a_regular_file_is_skipped() {
+        let fx = Fx::new();
+        let head = waiting_head(&fx);
+        note(&fx, "task-2.md", "Two\n\nb\n");
+        let folder = fx.paths.sdd.join("d/commit-notes/task-1.md");
+        std::fs::create_dir(folder).expect("folder named like a note");
+        let view = found(fx.load("needs-human", Some(&head)));
+        assert_eq!(subjects(&view), ["Two"]);
+    }
+
+    #[test]
+    fn a_large_note_is_skipped() {
+        let fx = Fx::new();
+        let head = waiting_head(&fx);
+        note(&fx, "task-1.md", &"a".repeat(16 * 1024 + 1));
+        note(&fx, "task-2.md", "Two\n\nb\n");
+        note(&fx, "task-3.md", "");
+        let view = found(fx.load("needs-human", Some(&head)));
+        assert_eq!(subjects(&view), ["Two"]);
+    }
+
+    #[test]
+    fn a_large_merge_body_is_cut() {
+        let fx = Fx::new();
+        let message = format!(
+            "chore(factory): merge job {ID} x\n\n{}\n\nFactory-Job: {ID}\n",
+            "é".repeat(10_000)
+        );
+        let sha = fx.commit(
+            Some("main"),
+            &[&fx.main_tip()],
+            &[("a.txt", "a\n")],
+            &message,
+        );
+        fx.ledger(&format!("Task 1: complete (merge {sha})\n"));
+        let view = found(fx.load("merged", None));
+        let body = &view.messages[0].body;
+        assert!(body.ends_with("\n(cut)"), "{body:?}");
+        assert!(body.len() <= 16 * 1024 + 6);
+    }
+
+    #[test]
+    fn an_already_there_job_has_no_message() {
+        let fx = Fx::new();
+        fx.ledger("the files of this job were already on main, no commit added\n");
+        let view = found(fx.load("merged", None));
+        assert!(view.messages.is_empty());
     }
 
     #[test]

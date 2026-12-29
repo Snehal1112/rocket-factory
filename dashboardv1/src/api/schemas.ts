@@ -292,11 +292,15 @@ export const changedFileSchema = z.object({
   cut: z.boolean().catch(false),
 });
 
+export const changeMessageSchema = z.object({ subject: text, body: text.catch("") });
+
 export const changesSchema = z.object({
   source: text.catch(""),
   commit: lenient(z.string().nullable()),
   files: lenientList(changedFileSchema),
   omitted: count,
+  // An older server sends none.
+  messages: lenientList(changeMessageSchema),
 });
 
 export const projectSchema = z.object({

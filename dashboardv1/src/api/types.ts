@@ -2,6 +2,7 @@ import type { z } from "zod";
 import type {
   budgetSchema,
   changedFileSchema,
+  changeMessageSchema,
   changesSchema,
   costsSchema,
   draftCardSchema,
@@ -22,6 +23,7 @@ export type ParkView = z.output<typeof parkSchema>;
 export type JobCost = z.output<typeof jobCostSchema>;
 export type Changes = z.output<typeof changesSchema>;
 export type ChangedFile = z.output<typeof changedFileSchema>;
+export type ChangeMessage = z.output<typeof changeMessageSchema>;
 export type Project = z.output<typeof projectSchema>;
 export type BudgetUsage = z.output<typeof budgetSchema>;
 export type VersionReply = z.output<typeof versionSchema>;

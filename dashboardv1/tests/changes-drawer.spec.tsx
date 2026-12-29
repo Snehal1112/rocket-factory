@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ChangesDrawer } from "@/features/changes/ChangesDrawer";
+import { Toaster } from "@/ui/toaster";
 
 const FILE_A = {
   path: "src/a.rs",
@@ -43,12 +44,73 @@ function stubApi(changes: (path: string) => Response) {
 
 let client = new QueryClient();
 
-function drawer(onClose = () => {}) {
+function drawer(onClose = () => {}, jobId = "148") {
   return (
     <QueryClientProvider client={client}>
-      <ChangesDrawer project="alpha" jobId="148" onClose={onClose} />
+      <ChangesDrawer project="alpha" jobId={jobId} onClose={onClose} />
     </QueryClientProvider>
   );
+}
+
+// The cell of a diff line. A line with a changed part has the text split over child elements, so
+// the text is matched on the whole cell.
+function codeLine(text: string) {
+  return screen.getByText((_, node) => node?.tagName === "TD" && node.textContent === text);
+}
+
+// jsdom has no scrollIntoView. The stub records every call, with the element it was called on.
+function stubScroll() {
+  const scroll = vi.fn();
+  Element.prototype.scrollIntoView = scroll;
+  return scroll;
+}
+
+// The text of each file section that was scrolled to, in call order.
+function scrolledSections(scroll: ReturnType<typeof vi.fn>): string[] {
+  return (scroll.mock.contexts as HTMLElement[])
+    .filter((node) => node.tagName === "SECTION")
+    .map((node) => node.textContent ?? "");
+}
+
+type Fire = (entries: { target: Element; isIntersecting: boolean }[]) => void;
+
+// jsdom has no IntersectionObserver. The stub keeps what each observer watches, so a test can fire
+// an entry the way the browser does when a section scrolls into view.
+class FakeObserver {
+  static all: FakeObserver[] = [];
+  targets = new Set<Element>();
+  fire: Fire;
+  constructor(callback: Fire) {
+    this.fire = callback;
+    FakeObserver.all.push(this);
+  }
+  observe(target: Element) {
+    this.targets.add(target);
+  }
+  disconnect() {
+    this.targets.clear();
+  }
+}
+
+// The observer that still watches sections.
+function liveObserver(): FakeObserver {
+  const live = FakeObserver.all.filter((observer) => observer.targets.size > 0).at(-1);
+  if (!live) throw new Error("no observer watches a section");
+  return live;
+}
+
+function sectionOf(path: string): Element {
+  const section = [...document.querySelectorAll("section")].find((node) =>
+    node.textContent?.includes(path),
+  );
+  if (!section) throw new Error(`no section for ${path}`);
+  return section;
+}
+
+function selectedPaths(): (string | null)[] {
+  return screen
+    .getAllByRole("option")
+    .map((row) => (row.getAttribute("aria-selected") === "true" ? row.textContent : null));
 }
 
 // A button that opens the panel, as a job card does.
@@ -76,6 +138,8 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  FakeObserver.all = [];
   client = new QueryClient();
   vi.unstubAllGlobals();
 });
@@ -92,25 +156,76 @@ describe("ChangesDrawer", () => {
     const rows = screen.getAllByRole("option");
     expect(rows.map((row) => row.getAttribute("aria-selected"))).toEqual(["true", "false"]);
     expect(rows[0]?.textContent).toContain("b.md");
-    expect(screen.getByText("first b")).toBeTruthy();
-    expect(screen.queryByText("new a")).toBeNull();
   });
 
-  it("a_click_and_the_arrows_move_the_selection", async () => {
+  it("every_file_is_shown", async () => {
     stubApi(() => reply(200, MERGED));
     render(drawer());
     await screen.findByText("2 files");
-    const rows = screen.getAllByRole("option");
-    fireEvent.click(rows[1] as HTMLElement);
-    expect(screen.getByText("new a")).toBeTruthy();
-    expect(screen.queryByText("first b")).toBeNull();
-    fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowUp" });
     expect(screen.getByText("first b")).toBeTruthy();
+    expect(codeLine("new a")).toBeTruthy();
+    expect(screen.queryByText(/^@@/)).toBeNull();
+  });
+
+  it("a_click_and_the_arrows_move_the_selection", async () => {
+    const scroll = stubScroll();
+    stubApi(() => reply(200, MERGED));
+    render(drawer());
+    await screen.findByText("2 files");
+    const selected = () =>
+      screen.getAllByRole("option").map((row) => row.getAttribute("aria-selected"));
+    fireEvent.click(screen.getAllByRole("option")[1] as HTMLElement);
+    expect(selected()).toEqual(["false", "true"]);
+    // The file is scrolled to the top of the column.
+    expect(scrolledSections(scroll).at(-1)).toContain("src/a.rs");
+    expect(scroll).toHaveBeenCalledWith({ block: "start" });
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowUp" });
+    expect(selected()).toEqual(["true", "false"]);
+    expect(scrolledSections(scroll).at(-1)).toContain("docs/b.md");
     fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowDown" });
-    expect(screen.getByText("new a")).toBeTruthy();
+    expect(selected()).toEqual(["false", "true"]);
     // The selection stops at the last file.
     fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowDown" });
-    expect(screen.getByText("new a")).toBeTruthy();
+    expect(selected()).toEqual(["false", "true"]);
+  });
+
+  it("scrolling_marks_the_file_in_view", async () => {
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    stubApi(() => reply(200, MERGED));
+    render(drawer());
+    await screen.findByText("2 files");
+    expect(selectedPaths()[0]).toContain("b.md");
+    act(() => liveObserver().fire([{ target: sectionOf("src/a.rs"), isIntersecting: true }]));
+    expect(selectedPaths()[1]).toContain("a.rs");
+    act(() =>
+      liveObserver().fire([
+        { target: sectionOf("src/a.rs"), isIntersecting: false },
+        { target: sectionOf("docs/b.md"), isIntersecting: true },
+      ]),
+    );
+    expect(selectedPaths()[0]).toContain("b.md");
+  });
+
+  it("a_file_added_by_a_reload_is_watched_and_the_others_keep_their_place", async () => {
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    const added = { ...FILE_B, path: "aaa/c.md" };
+    let files = [FILE_A, FILE_B];
+    stubApi(() => reply(200, { ...MERGED, files }));
+    render(drawer());
+    await screen.findByText("2 files");
+    files = [FILE_A, FILE_B, added];
+    await act(() => client.invalidateQueries());
+    await screen.findByText("3 files");
+    // The new file sorts first, so src/a.rs moved from the second place to the third.
+    act(() => liveObserver().fire([{ target: sectionOf("aaa/c.md"), isIntersecting: true }]));
+    expect(selectedPaths()[0]).toContain("c.md");
+    act(() =>
+      liveObserver().fire([
+        { target: sectionOf("aaa/c.md"), isIntersecting: false },
+        { target: sectionOf("src/a.rs"), isIntersecting: true },
+      ]),
+    );
+    expect(selectedPaths()[2]).toContain("a.rs");
   });
 
   it("the_diff_lines_keep_their_marks_and_numbers", async () => {
@@ -118,12 +233,160 @@ describe("ChangesDrawer", () => {
     render(drawer());
     await screen.findByText("1 file");
     const lines = screen.getAllByRole("row");
-    expect(lines.map((line) => line.textContent)).toEqual([
-      "@@ -1,2 +1,2 @@",
-      "11keep a",
-      "2−old a",
-      "2+new a",
-    ]);
+    expect(lines.map((line) => line.textContent)).toEqual(["11keep a", "2−old a", "2+new a"]);
+  });
+
+  it("the_changed_words_of_a_pair_have_a_stronger_tint", async () => {
+    stubApi(() => reply(200, { ...MERGED, files: [FILE_A] }));
+    render(drawer());
+    await screen.findByText("1 file");
+    const marked = Array.from(document.querySelectorAll("td span")).map((node) => node.textContent);
+    expect(marked).toEqual(["old", "new"]);
+  });
+
+  it("large_and_deleted_files_start_folded", async () => {
+    const large = { ...FILE_B, path: "big.rs", added: 401 };
+    const gone = { ...FILE_A, path: "gone.rs", status: "deleted" };
+    stubApi(() => reply(200, { ...MERGED, files: [large, gone] }));
+    render(drawer());
+    await screen.findByText("2 files");
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getByText("401 changed lines")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show big.rs" }));
+    expect(screen.getByRole("button", { name: "Hide big.rs" })).toBeTruthy();
+    expect(screen.getByRole("table")).toBeTruthy();
+  });
+
+  it("choosing_a_folded_file_unfolds_it", async () => {
+    const large = { ...FILE_B, path: "big.rs", added: 401 };
+    stubApi(() => reply(200, { ...MERGED, files: [large, FILE_A] }));
+    render(drawer());
+    await screen.findByText("2 files");
+    expect(screen.queryByText("first b")).toBeNull();
+    const option = screen.getByRole("option", { name: /big\.rs/ });
+    fireEvent.click(option);
+    expect(screen.getByText("first b")).toBeTruthy();
+    expect(option.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("the_commit_message_is_on_top", async () => {
+    const messages = [{ subject: "feat: x", body: "why" }];
+    stubApi(() => reply(200, { ...MERGED, messages }));
+    render(drawer());
+    await screen.findByText("2 files");
+    const subject = screen.getByText("feat: x");
+    expect(screen.getByText("why")).toBeTruthy();
+    const first = screen.getByText("docs/b.md");
+    expect(subject.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("a_long_body_can_be_expanded", async () => {
+    const body = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join("\n");
+    stubApi(() => reply(200, { ...MERGED, messages: [{ subject: "feat: x", body }] }));
+    render(drawer());
+    await screen.findByText("2 files");
+    expect(screen.queryByText(/line 12/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(screen.getByText(/line 12/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    expect(screen.queryByText(/line 12/)).toBeNull();
+  });
+
+  it("a_waiting_job_says_the_notes_are_not_the_final_message", async () => {
+    const messages = [
+      { subject: "Build the thing", body: "" },
+      { subject: "Fix the thing", body: "round body" },
+    ];
+    stubApi(() => reply(200, { ...MERGED, source: "branch", commit: null, messages }));
+    render(drawer());
+    await screen.findByText("2 files");
+    expect(
+      screen.getByText(
+        "Not merged yet. These are the builders' notes. The commit message is written at merge.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("Build the thing")).toBeTruthy();
+    expect(screen.getByText("Fix the thing")).toBeTruthy();
+  });
+
+  it("markup_in_a_message_is_shown_as_text", async () => {
+    const messages = [{ subject: "feat: x", body: "<img src=x>" }];
+    stubApi(() => reply(200, { ...MERGED, messages }));
+    render(drawer());
+    await screen.findByText("<img src=x>");
+    expect(document.querySelector("img")).toBeNull();
+  });
+
+  it("a_reply_without_messages_still_shows_the_files", async () => {
+    stubApi(() => reply(200, MERGED));
+    render(drawer());
+    await screen.findByText("2 files");
+    expect(codeLine("new a")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  it("a_job_with_no_files_still_shows_its_message", async () => {
+    const messages = [{ subject: "feat: x", body: "why" }];
+    stubApi(() => reply(200, { ...MERGED, files: [], messages }));
+    render(drawer());
+    await screen.findByText("This job changed no files");
+    expect(screen.getByText("feat: x")).toBeTruthy();
+  });
+
+  it("a_divider_counts_the_unchanged_lines", async () => {
+    const file = { ...FILE_A, patch: "@@ -5 +5 @@ fn a()\n-a\n+b\n" };
+    stubApi(() => reply(200, { ...MERGED, files: [file] }));
+    render(drawer());
+    await screen.findByText("1 file");
+    expect(screen.getByText("4 unchanged lines fn a()")).toBeTruthy();
+  });
+
+  it("renamed_and_mode_only_files_say_so", async () => {
+    const renamed = { ...FILE_A, path: "a.rs", status: "renamed", old_path: "o.rs", patch: "" };
+    const mode = { ...FILE_A, path: "b.rs", patch: "" };
+    stubApi(() => reply(200, { ...MERGED, files: [renamed, mode] }));
+    render(drawer());
+    await screen.findByText("Renamed, no line changes");
+    expect(screen.getByText("No line changes")).toBeTruthy();
+  });
+
+  it("copy_path_copies_the_path", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    stubApi(() => reply(200, { ...MERGED, files: [FILE_A] }));
+    render(drawer());
+    await screen.findByText("1 file");
+    fireEvent.click(screen.getByRole("button", { name: "Copy path" }));
+    expect(writeText).toHaveBeenCalledWith("src/a.rs");
+  });
+
+  it("a_refused_copy_shows_a_toast_and_keeps_the_button", async () => {
+    const writeText = vi.fn(() => Promise.reject(new Error("refused")));
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    document.execCommand = vi.fn().mockReturnValue(false);
+    stubApi(() => reply(200, { ...MERGED, files: [FILE_A] }));
+    render(
+      <>
+        {drawer()}
+        <Toaster />
+      </>,
+    );
+    await screen.findByText("1 file");
+    fireEvent.click(screen.getByRole("button", { name: "Copy path" }));
+    await screen.findByText("Copy failed. Select the path by hand.");
+    expect(screen.getByRole("button", { name: "Copy path" })).toBeTruthy();
+  });
+
+  it("fold_state_starts_fresh_for_each_job", async () => {
+    stubApi(() => reply(200, MERGED));
+    // Job 149 is in the cache, so the panel swaps jobs without an unmount in between.
+    client.setQueryData(["job-changes", "home", "alpha", "149"], { ...MERGED, messages: [] });
+    const { rerender } = render(drawer());
+    await screen.findByText("2 files");
+    fireEvent.click(screen.getByRole("button", { name: "Hide docs/b.md" }));
+    expect(screen.getByRole("button", { name: "Show docs/b.md" })).toBeTruthy();
+    rerender(drawer(() => {}, "149"));
+    expect(screen.getByRole("button", { name: "Hide docs/b.md" })).toBeTruthy();
   });
 
   it("an_unmerged_job_says_so", async () => {
@@ -152,7 +415,6 @@ describe("ChangesDrawer", () => {
     stubApi(() => reply(200, { ...MERGED, files: [binary, cut] }));
     render(drawer());
     await screen.findByText("Binary file, not shown");
-    fireEvent.click(screen.getAllByRole("option")[1] as HTMLElement);
     expect(screen.getByText("This file is too large to show in full")).toBeTruthy();
   });
 
