@@ -34,7 +34,6 @@ test("the_whole_demo_page_runs_without_csp_violations", async ({ page }) => {
   await page.goto(dashboard.url);
   const parked = page.locator('article[data-job="003"]');
   await expect(parked).toBeVisible();
-  await page.getByText("New job", { exact: true }).click();
 
   await parked.getByRole("button", { name: "See what went wrong" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();

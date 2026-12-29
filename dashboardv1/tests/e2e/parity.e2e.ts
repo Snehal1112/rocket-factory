@@ -22,8 +22,9 @@ async function cards(page: Page, url: string): Promise<Card[]> {
   await page.goto(url);
   await expect(page.locator("article[data-job]").first()).toBeVisible();
   const found = await page.evaluate(() => {
-    const columns = [...document.querySelectorAll("section")].filter((section) =>
-      section.querySelector(":scope > h2"),
+    // The old page also has a status bar in a titled section, which is not a column.
+    const columns = [...document.querySelectorAll("section")].filter(
+      (section) => section.querySelector(":scope > h2") && !section.closest("#summary"),
     );
     return [...document.querySelectorAll("article[data-job]")].map((card) => ({
       id: card.getAttribute("data-job") ?? "",

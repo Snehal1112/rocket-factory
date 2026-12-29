@@ -45,7 +45,7 @@ old one. `tokens.e2e.ts` compares the computed value of every token with the old
 ## Visual check
 
 `bun run screens` builds, embeds, starts the old and the new page on the same demo seed in home
-mode, and writes light and dark screenshots of both (stages board, parked job card, New job panel,
+mode, and writes light and dark screenshots of both (stages board, parked job card,
 park dialog, action dialog, cost panel, and the board at 390 px wide) to a scratch folder it prints.
 The shots never go into git. The last run wrote them to `/tmp/dashboardv1-screens-tTLF6C`. The
 owner reviews them side by side; the work is not final until they do.

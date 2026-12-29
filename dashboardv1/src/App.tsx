@@ -14,7 +14,6 @@ import { CommandsPanel } from "@/features/commands/CommandsPanel";
 import { CostsPanel } from "@/features/costs/CostsPanel";
 import { Header } from "@/features/header/Header";
 import { JobCostDialog } from "@/features/job-cost/JobCostDialog";
-import { NewJobPanel } from "@/features/new-job/NewJobPanel";
 import { LogNotice } from "@/features/notice/LogNotice";
 import { UnassignedAgents } from "@/features/others/UnassignedAgents";
 import { ParkDialog } from "@/features/park/ParkDialog";
@@ -86,7 +85,6 @@ export default function App() {
       />
       <ProjectTabs projects={projectList} selected={selected} onSelect={select} />
       <ProjectNote project={project} />
-      {mode.data === "home" ? <NewJobPanel project={project} /> : null}
       {state.data && !disabled ? (
         <Board
           // A new project starts at page 1 of every lane.

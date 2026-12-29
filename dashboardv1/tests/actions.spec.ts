@@ -4,9 +4,7 @@ import type { Job } from "@/api/types";
 import {
   approveBlocked,
   approveCommand,
-  type BodyError,
   buildCancelBody,
-  buildCreateBody,
   buildOverrideBody,
   buildReworkBody,
   buildWaiveBody,
@@ -30,14 +28,6 @@ function makeJob(overrides: Record<string, unknown> = {}): Job {
   return jobSchema.parse({ id: "001", stage: "build", ...overrides });
 }
 
-const FORM = {
-  spec: "/a/spec.md",
-  plans: "/a/plans",
-  model: "",
-  slug: "",
-  run: true,
-  series: true,
-};
 const SHA = "a".repeat(40);
 const STUCK = makeJob({
   id: "007",
@@ -45,67 +35,6 @@ const STUCK = makeJob({
   park_kind: "checks-failed",
   reason: "checks failed",
   reviews: {},
-});
-
-describe("buildCreateBody", () => {
-  it("returns the body with run and series", () => {
-    expect(buildCreateBody(FORM)).toEqual({
-      spec: "/a/spec.md",
-      plans: "/a/plans",
-      run: true,
-      series: true,
-    });
-  });
-
-  it("adds one_job only when checked", () => {
-    expect(buildCreateBody({ ...FORM, oneJob: true })).toEqual({
-      spec: "/a/spec.md",
-      plans: "/a/plans",
-      run: true,
-      series: true,
-      one_job: true,
-    });
-    expect("one_job" in buildCreateBody({ ...FORM, oneJob: false })).toBe(false);
-  });
-
-  it("keeps model and slug only when given", () => {
-    const body = buildCreateBody({
-      ...FORM,
-      model: " sonnet ",
-      slug: "my-job",
-      run: false,
-      series: false,
-    });
-    expect(body).toEqual({
-      spec: "/a/spec.md",
-      plans: "/a/plans",
-      model: "sonnet",
-      slug: "my-job",
-      run: false,
-      series: false,
-    });
-  });
-
-  it("refuses empty fields and relative paths with a message", () => {
-    const bads = [
-      { spec: "" },
-      { plans: "  " },
-      { spec: "spec.md" },
-      { plans: "./plans" },
-      { spec: "/a/../b" },
-      { model: "bad model" },
-      { model: "x".repeat(65) },
-      { slug: "Upper" },
-      { slug: "-lead" },
-      { slug: "a".repeat(65) },
-    ];
-    for (const bad of bads) {
-      const result = buildCreateBody({ ...FORM, ...bad });
-      expect(result, JSON.stringify(bad)).toHaveProperty("error");
-      expect(String((result as BodyError).error).length).toBeGreaterThan(0);
-      expect("spec" in result).toBe(false);
-    }
-  });
 });
 
 describe("jobActions", () => {

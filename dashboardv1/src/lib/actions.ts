@@ -5,16 +5,6 @@ export type Action = "approve" | "rework" | "cancel" | "retry";
 export type BodyError = { error: string };
 export type Body = Record<string, string | boolean>;
 
-export type CreateForm = {
-  spec?: string;
-  plans?: string;
-  model?: string;
-  slug?: string;
-  run?: boolean;
-  series?: boolean;
-  oneJob?: boolean;
-};
-
 export type DialogView = {
   title: string;
   label: string;
@@ -24,7 +14,6 @@ export type DialogView = {
 };
 
 const MODEL = /^[A-Za-z0-9._-]{1,64}$/;
-const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const NOTE_MAX = 200;
 const REVIEW_DONE = ["pass", "changes", "skipped"];
 const NOTHING_TO_MERGE = ["setup-failed", "builder-tampered"];
@@ -126,38 +115,6 @@ export function jobActions(job: Job): Action[] {
   const at = list.indexOf("retry");
   if (checksFailed(job) && !list.includes("approve") && at >= 0) list.splice(at + 1, 0, "approve");
   return list;
-}
-
-function absolutePath(value: string): boolean {
-  return value.startsWith("/") && !value.split("/").includes("..");
-}
-
-// Returns the request body, or { error } with a message for the user.
-export function buildCreateBody(form: CreateForm): Body | BodyError {
-  const spec = (form.spec ?? "").trim();
-  const plans = (form.plans ?? "").trim();
-  const model = (form.model ?? "").trim();
-  const slug = (form.slug ?? "").trim();
-  if (!spec) return { error: "Enter the spec path." };
-  if (!plans) return { error: "Enter the plans folder." };
-  if (!absolutePath(spec)) return { error: "The spec path must be absolute and hold no '..'." };
-  if (!absolutePath(plans)) return { error: "The plans folder must be absolute and hold no '..'." };
-  if (model && !MODEL.test(model)) {
-    return { error: "The model may only use letters, digits, '.', '_' and '-' (64 at most)." };
-  }
-  if (slug && !SLUG.test(slug)) {
-    return {
-      error:
-        "The slug uses lowercase letters, digits and '-', starts with a letter or digit (64 at most).",
-    };
-  }
-  const body: Body = { spec, plans };
-  if (model) body.model = model;
-  if (slug) body.slug = slug;
-  body.run = form.run !== false;
-  body.series = form.series !== false;
-  if (form.oneJob === true) body.one_job = true;
-  return body;
 }
 
 // A trimmed one-line text of at most 200 characters, or an error for the user.

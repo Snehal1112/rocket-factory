@@ -2,7 +2,6 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseState } from "@/api/schemas";
 import { Board } from "@/features/board/Board";
-import { Summary } from "@/features/board/Summary";
 
 afterEach(cleanup);
 
@@ -239,63 +238,7 @@ describe("lane scrolling", () => {
   });
 });
 
-describe("summary", () => {
-  it("the_summary_counts_each_stage", () => {
-    const state = parseState({
-      jobs: [
-        job("001", "build", { agents: [{ agent_id: "a", status: "running" }] }),
-        job("002", "review"),
-        job("003", "spec"),
-        job("004", "merged"),
-        job("005", "needs-human", { park_resume: "build", reason: "stuck" }),
-      ],
-    });
-    render(<Summary state={state} />);
-    expect(screen.getByText("1 job needs you")).toBeTruthy();
-    expect(screen.getByText(/2 more jobs are still running\. 1 plan is waiting\./)).toBeTruthy();
-    expect(screen.getByText("stuck")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "factory retry 005" })).toBeTruthy();
-  });
-
-  it("running_jobs_name_the_working_agents", () => {
-    const state = parseState({
-      jobs: [job("001", "build", { agents: [{ agent_id: "a", status: "running" }] })],
-    });
-    render(<Summary state={state} />);
-    expect(screen.getByText("1 job is in progress")).toBeTruthy();
-    expect(screen.getByText(/1 agent is working\. Nothing needs you right now\./)).toBeTruthy();
-  });
-
-  it("an_empty_board_says_no_jobs_yet", () => {
-    render(<Summary state={parseState({})} />);
-    expect(screen.getByText("No jobs yet")).toBeTruthy();
-  });
-
-  it("only_waiting_plans_and_merged_jobs_read_correctly", () => {
-    render(<Summary state={parseState({ jobs: [job("001", "spec")] })} />);
-    expect(screen.getByText("1 plan is waiting")).toBeTruthy();
-    cleanup();
-    render(<Summary state={parseState({ jobs: [job("001", "merged")] })} />);
-    expect(screen.getByText("All caught up")).toBeTruthy();
-    expect(screen.getByText(/1 job merged\./)).toBeTruthy();
-  });
-
-  it("drafts_are_counted_with_the_stale_ones", () => {
-    const drafts = [
-      { slug: "a", stage: "interviewing", stale: true },
-      { slug: "b", stage: "interviewing" },
-    ];
-    render(<Summary state={parseState({ drafts })} />);
-    expect(screen.getByText(/2 drafts are in the Spec column \(1 stale\)\./)).toBeTruthy();
-  });
-
-  it("at_most_three_needs_human_jobs_are_listed", () => {
-    const jobs = ["001", "002", "003", "004"].map((id) => job(id, "needs-human"));
-    render(<Summary state={parseState({ jobs })} />);
-    expect(screen.getByText("4 jobs need you")).toBeTruthy();
-    expect(screen.getAllByRole("listitem")).toHaveLength(3);
-  });
-
+describe("spec column", () => {
   it("the_spec_column_puts_drafts_first", () => {
     renderBoard({
       jobs: [job("005", "spec")],

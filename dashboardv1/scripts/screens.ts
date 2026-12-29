@@ -14,11 +14,6 @@ type Shot = (page: Page, file: string) => Promise<unknown>;
 const SHOTS: Record<string, Shot> = {
   board: (page, file) => page.screenshot({ path: file, fullPage: true }),
   "parked-card": (page, file) => page.locator(PARKED).screenshot({ path: file }),
-  "new-job": async (page, file) => {
-    await page.getByText("New job", { exact: true }).click();
-    await page.screenshot({ path: file });
-    await page.getByText("New job", { exact: true }).click();
-  },
   "park-dialog": async (page, file) => {
     await page.locator(PARKED).getByRole("button", { name: "See what went wrong" }).click();
     await page.locator("dialog[open]").waitFor();

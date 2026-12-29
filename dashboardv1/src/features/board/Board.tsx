@@ -3,7 +3,6 @@ import type { CardAction } from "@/features/cards/JobCard";
 import { groupByStage, STRAY_KEY } from "@/lib/board";
 import { plural } from "@/lib/format";
 import { Column } from "./Column";
-import { Summary } from "./Summary";
 
 type Props = {
   state: StateView;
@@ -15,13 +14,12 @@ type Props = {
   onChanges: (jobId: string) => void;
 };
 
-// The summary line and the columns, one per stage, with a stray column for an unknown stage.
+// The columns, one per stage, with a stray column for an unknown stage.
 export function Board({ state, project, onAction, onPark, onCost, onChanges }: Props) {
   const columns = groupByStage(state.jobs, state.specs, state.drafts);
   const strays = columns.find((column) => column.key === STRAY_KEY)?.count ?? 0;
   return (
     <>
-      <Summary state={state} />
       <div className="mt-4 overflow-x-auto pb-2">
         <div className="grid grid-cols-[repeat(6,minmax(17rem,1fr))] items-start gap-3">
           {columns.map((column) => (
