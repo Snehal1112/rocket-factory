@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseState } from "@/api/schemas";
 import { Board } from "@/features/board/Board";
 import { Summary } from "@/features/board/Summary";
@@ -30,6 +30,37 @@ function columnOf(title: string): HTMLElement {
   return section;
 }
 
+type Place = "top" | "bottom";
+
+function jobsIn(stage: string, count: number) {
+  return Array.from({ length: count }, (_, i) => job(String(i + 1).padStart(3, "0"), stage));
+}
+
+function boardOf(jobs: unknown[]) {
+  return (
+    <Board
+      state={parseState({ generated_at: 500, jobs })}
+      project={null}
+      onAction={() => {}}
+      onPark={() => {}}
+      onCost={() => {}}
+    />
+  );
+}
+
+function arrow(lane: string, place: Place, way: "previous" | "next") {
+  const pager = screen.getByRole("navigation", { name: `${lane} pages, ${place}` });
+  return within(pager).getByRole("button", { name: `Go to ${way} page` });
+}
+
+// The page text of the top control. The bottom one must say the same.
+function pageOf(lane: string): string {
+  const texts = within(columnOf(lane)).getAllByText(/^Page \d+ of \d+$/);
+  expect(texts).toHaveLength(2);
+  expect(texts[1].textContent).toBe(texts[0].textContent);
+  return texts[0].textContent ?? "";
+}
+
 describe("board", () => {
   it("the_board_has_six_columns_in_order", () => {
     renderBoard({});
@@ -52,54 +83,103 @@ describe("board", () => {
     expect(within(merged).queryByText("Feature 001")).toBeNull();
   });
 
-  it("show_more_adds_ten_older_merged_cards_at_a_time", () => {
-    const jobs = Array.from({ length: 25 }, (_, i) =>
-      job(String(i + 1).padStart(3, "0"), "merged"),
-    );
-    renderBoard({ jobs });
+  it("both_controls_move_the_lane", () => {
+    render(boardOf(jobsIn("merged", 25)));
+    expect(pageOf("Merged")).toBe("Page 1 of 3");
+    fireEvent.click(arrow("Merged", "top", "next"));
+    expect(pageOf("Merged")).toBe("Page 2 of 3");
     const merged = within(columnOf("Merged"));
-    expect(merged.getByText("10 of 25")).toBeTruthy();
-
-    fireEvent.click(merged.getByRole("button", { name: "Show 10 more" }));
-    expect(merged.getAllByRole("article")).toHaveLength(20);
-    expect(merged.getByText("20 of 25")).toBeTruthy();
-    expect(merged.getByText("Feature 006")).toBeTruthy();
-    expect(merged.queryByText("Feature 005")).toBeNull();
-
-    fireEvent.click(merged.getByRole("button", { name: "Show 5 more" }));
-    expect(merged.getAllByRole("article")).toHaveLength(25);
-    expect(merged.queryByRole("button", { name: /^Show \d+ more$/ })).toBeNull();
-    expect(merged.queryByText(/ of 25$/)).toBeNull();
+    expect(merged.getAllByRole("article")).toHaveLength(10);
+    expect(merged.getByText("Feature 015")).toBeTruthy();
+    expect(merged.queryByText("Feature 016")).toBeNull();
+    fireEvent.click(arrow("Merged", "bottom", "next"));
+    expect(pageOf("Merged")).toBe("Page 3 of 3");
+    expect(merged.getAllByRole("article")).toHaveLength(5);
+    fireEvent.click(arrow("Merged", "bottom", "previous"));
+    expect(pageOf("Merged")).toBe("Page 2 of 3");
   });
 
-  it("ten_merged_cards_need_no_show_more_button", () => {
-    const jobs = Array.from({ length: 10 }, (_, i) =>
-      job(String(i + 1).padStart(3, "0"), "merged"),
-    );
-    renderBoard({ jobs });
-    expect(screen.queryByRole("button", { name: /^Show \d+ more$/ })).toBeNull();
+  it("the_page_stays_after_a_refresh", () => {
+    const view = render(boardOf(jobsIn("merged", 25)));
+    fireEvent.click(arrow("Merged", "top", "next"));
+    view.rerender(boardOf(jobsIn("merged", 26)));
+    expect(pageOf("Merged")).toBe("Page 2 of 3");
+    const merged = within(columnOf("Merged"));
+    expect(merged.getByText("Feature 016")).toBeTruthy();
+    expect(merged.queryByText("Feature 006")).toBeNull();
   });
 
-  it("the_opened_merged_cards_stay_after_a_refresh", () => {
-    const jobs = Array.from({ length: 25 }, (_, i) =>
-      job(String(i + 1).padStart(3, "0"), "merged"),
+  it("every_lane_pages_on_its_own", () => {
+    const stages = ["spec", "build", "review", "approve", "merged", "needs-human"];
+    const jobs = stages.flatMap((stage, lane) =>
+      jobsIn(stage, 12).map((j) => ({ ...j, id: String(Number(j.id) + lane * 100) })),
     );
-    const board = (all: unknown[]) => (
-      <Board
-        state={parseState({ generated_at: 500, jobs: all })}
-        project={null}
-        onAction={() => {}}
-        onPark={() => {}}
-        onCost={() => {}}
-      />
-    );
-    const view = render(board(jobs));
-    fireEvent.click(screen.getByRole("button", { name: "Show 10 more" }));
-    view.rerender(board([...jobs, job("026", "merged")]));
-    const merged = within(columnOf("Merged"));
-    expect(merged.getAllByRole("article")).toHaveLength(20);
-    expect(merged.getByText("20 of 26")).toBeTruthy();
-    expect(merged.getByText("Feature 026")).toBeTruthy();
+    render(boardOf(jobs));
+    fireEvent.click(arrow("Build", "top", "next"));
+    expect(pageOf("Build")).toBe("Page 2 of 2");
+    expect(within(columnOf("Build")).getAllByRole("article")).toHaveLength(2);
+    for (const title of ["Spec", "Review", "Approve", "Merged", "Needs human"]) {
+      expect(pageOf(title)).toBe("Page 1 of 2");
+      expect(within(columnOf(title)).getAllByRole("article")).toHaveLength(10);
+    }
+  });
+
+  it("the_stray_lane_pages_too", () => {
+    render(boardOf(jobsIn("weird", 12)));
+    fireEvent.click(arrow("Unknown stage", "top", "next"));
+    expect(within(columnOf("Unknown stage")).getAllByRole("article")).toHaveLength(2);
+    expect(pageOf("Unknown stage")).toBe("Page 2 of 2");
+    expect(screen.getByText("12 jobs with an unknown stage")).toBeTruthy();
+  });
+
+  it("ten_cards_need_no_controls", () => {
+    render(boardOf(jobsIn("merged", 10)));
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(screen.queryByText(/^Page /)).toBeNull();
+  });
+
+  it("a_lane_that_shrinks_shows_its_last_page", () => {
+    const view = render(boardOf(jobsIn("merged", 25)));
+    fireEvent.click(arrow("Merged", "top", "next"));
+    fireEvent.click(arrow("Merged", "top", "next"));
+    view.rerender(boardOf(jobsIn("merged", 12)));
+    expect(pageOf("Merged")).toBe("Page 2 of 2");
+    expect(within(columnOf("Merged")).getAllByRole("article")).toHaveLength(2);
+  });
+
+  it("previous_moves_from_the_page_on_screen_after_a_lane_shrinks", () => {
+    const view = render(boardOf(jobsIn("merged", 25)));
+    fireEvent.click(arrow("Merged", "top", "next"));
+    fireEvent.click(arrow("Merged", "top", "next"));
+    view.rerender(boardOf(jobsIn("merged", 12)));
+    fireEvent.click(arrow("Merged", "top", "previous"));
+    expect(pageOf("Merged")).toBe("Page 1 of 2");
+  });
+
+  it("a_lane_that_grows_back_shows_the_chosen_page", () => {
+    const view = render(boardOf(jobsIn("merged", 25)));
+    fireEvent.click(arrow("Merged", "top", "next"));
+    fireEvent.click(arrow("Merged", "top", "next"));
+    view.rerender(boardOf([]));
+    expect(within(columnOf("Merged")).getByText("Nothing here")).toBeTruthy();
+    view.rerender(boardOf(jobsIn("merged", 25)));
+    expect(pageOf("Merged")).toBe("Page 3 of 3");
+  });
+
+  it("the_heading_counts_every_card", () => {
+    render(boardOf(jobsIn("merged", 25)));
+    fireEvent.click(arrow("Merged", "top", "next"));
+    fireEvent.click(arrow("Merged", "top", "next"));
+    expect(screen.getByRole("heading", { name: /^Merged/ }).textContent).toContain("25");
+  });
+
+  it("the_focus_stays_on_an_arrow_that_turns_off", () => {
+    render(boardOf(jobsIn("merged", 12)));
+    const next = arrow("Merged", "top", "next");
+    next.focus();
+    fireEvent.click(next);
+    expect(document.activeElement).toBe(next);
+    expect(next.getAttribute("aria-disabled")).toBe("true");
   });
 
   it("an_unknown_stage_gets_a_stray_column", () => {
@@ -120,6 +200,40 @@ describe("board", () => {
     cleanup();
     renderBoard({ jobs: [job("001", "build")] }, "demo");
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+});
+
+describe("lane scrolling", () => {
+  const scroll = vi.fn();
+  beforeEach(() => {
+    scroll.mockClear();
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scroll,
+    });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+
+  it("a_bottom_arrow_brings_the_heading_into_view", () => {
+    render(boardOf(jobsIn("merged", 25)));
+    fireEvent.click(arrow("Merged", "bottom", "next"));
+    expect(scroll.mock.calls).toEqual([[{ block: "nearest", inline: "nearest" }]]);
+    expect(scroll.mock.contexts[0]).toBe(screen.getByRole("heading", { name: /^Merged/ }));
+  });
+
+  it("a_top_arrow_does_not_scroll", () => {
+    render(boardOf(jobsIn("merged", 25)));
+    fireEvent.click(arrow("Merged", "top", "next"));
+    expect(scroll).not.toHaveBeenCalled();
+  });
+
+  it("an_arrow_that_is_off_does_not_scroll", () => {
+    render(boardOf(jobsIn("merged", 25)));
+    fireEvent.click(arrow("Merged", "bottom", "previous"));
+    expect(scroll).not.toHaveBeenCalled();
+    expect(pageOf("Merged")).toBe("Page 1 of 3");
   });
 });
 

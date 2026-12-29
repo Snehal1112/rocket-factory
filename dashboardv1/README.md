@@ -63,6 +63,9 @@ blocked. The `policy.e2e.ts` run found three libraries that break it:
 - Radix Dialog, when modal, uses `react-remove-scroll`, which injects `<style>` tags when it
   opens. `src/ui/dialog.tsx` uses the native `<dialog>` element instead.
 
+- `src/ui/pagination.tsx` is a hand copy of the shadcn Pagination part, because the registry file
+  imports an npm package named `cn`. Its arrows are buttons because they lead to no address.
+
 - Zod probes for `new Function` and a strict CSP reports that as a violation even though the throw
   is caught. `src/api/schemas.ts` sets `jitless`.
 

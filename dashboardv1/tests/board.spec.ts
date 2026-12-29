@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { draftCardSchema, jobSchema, specCardSchema } from "@/api/schemas";
 import type { DraftCard, Job, SpecCard } from "@/api/types";
+import type { Card } from "@/lib/board";
 import {
   groupByStage,
-  MERGED_LIMIT,
+  lanePage,
+  PAGE_SIZE,
   providerLabel,
   reviewRoles,
   roundPips,
@@ -65,27 +67,17 @@ describe("groupByStage", () => {
     expect(ids(groupByStage(jobs, specs, []), "merged")).toEqual(["job:002", "spec:S9", "job:001"]);
   });
 
-  it("the merged column keeps the 10 newest cards of any kind and counts all", () => {
-    const jobs = Array.from({ length: 8 }, (_, n) =>
-      makeJob({ id: String(n + 1).padStart(3, "0"), stage: "merged", stage_since: n + 1 }),
+  it("every_lane_keeps_all_its_cards", () => {
+    const jobs = ["merged", "build"].flatMap((stage, lane) =>
+      Array.from({ length: 12 }, (_, n) =>
+        makeJob({ id: String(lane * 100 + n + 1), stage, stage_since: n + 1 }),
+      ),
     );
-    const specs = Array.from({ length: 5 }, (_, n) =>
-      makeSpec({ series_id: `S${n + 1}`, stage: "merged", stage_since: n + 9 }),
-    );
-    const merged = column(groupByStage(jobs, specs, []), "merged");
-    expect(MERGED_LIMIT).toBe(10);
-    expect(merged.cards).toHaveLength(10);
-    expect(merged.count).toBe(13);
-    const order = ids(groupByStage(jobs, specs, []), "merged");
-    expect(order.indexOf("spec:S5")).toBeLessThan(order.indexOf("spec:S4"));
-    expect(order).not.toContain("job:001");
-  });
-
-  it("columns other than merged are not capped", () => {
-    const jobs = Array.from({ length: 12 }, (_, n) =>
-      makeJob({ id: String(n + 1).padStart(3, "0"), stage_since: n + 1 }),
-    );
-    expect(column(groupByStage(jobs, [], []), "build").cards).toHaveLength(12);
+    const columns = groupByStage(jobs, [], []);
+    for (const key of ["merged", "build"]) {
+      expect(column(columns, key).cards).toHaveLength(12);
+      expect(column(columns, key).count).toBe(12);
+    }
   });
 
   it("equal times keep the later entry first", () => {
@@ -131,6 +123,78 @@ describe("groupByStage", () => {
     expect(stray.count).toBe(1);
     expect(ids(columns, "unknown")).toEqual(["job:007"]);
     expect(groupByStage([], [], []).some((c) => c.key === "unknown")).toBe(false);
+  });
+});
+
+function buildLane(count: number) {
+  const jobs = Array.from({ length: count }, (_, n) =>
+    makeJob({ id: String(n + 1).padStart(3, "0"), stage_since: n + 1 }),
+  );
+  return column(groupByStage(jobs, [], []), "build");
+}
+
+const jobIds = (cards: Card[]) =>
+  cards.map((c) => (c.kind === "job" ? c.job.id : c.spec.series_id));
+
+describe("lanePage", () => {
+  it("a_page_holds_ten_cards", () => {
+    const lane = buildLane(25);
+    const pages = [1, 2, 3].map((page) => lanePage(lane, page));
+    expect(PAGE_SIZE).toBe(10);
+    expect(pages.map((p) => p.cards.length)).toEqual([10, 10, 5]);
+    expect(pages.map((p) => [p.page, p.pages])).toEqual([
+      [1, 3],
+      [2, 3],
+      [3, 3],
+    ]);
+    expect(jobIds(pages[0].cards)[0]).toBe("025");
+    expect(jobIds(pages[1].cards)[0]).toBe("015");
+    expect(jobIds(pages[2].cards)).toEqual(["005", "004", "003", "002", "001"]);
+  });
+
+  it("drafts_come_first_and_count_for_the_page", () => {
+    const jobs = Array.from({ length: 12 }, (_, n) =>
+      makeJob({ id: String(n + 1).padStart(3, "0"), stage: "spec", stage_since: n + 1 }),
+    );
+    const drafts = [makeDraft({ slug: "a" }), makeDraft({ slug: "b" })];
+    const lane = column(groupByStage(jobs, [], drafts), "spec");
+    const first = lanePage(lane, 1);
+    expect(first.drafts.map((d) => d.slug)).toEqual(["a", "b"]);
+    expect(first.cards).toHaveLength(8);
+    const second = lanePage(lane, 2);
+    expect(second.drafts).toEqual([]);
+    expect(jobIds(second.cards)).toEqual(["004", "003", "002", "001"]);
+  });
+
+  it("ten_cards_are_one_page_and_eleven_are_two", () => {
+    const ten = lanePage(buildLane(10), 1);
+    expect(ten.pages).toBe(1);
+    expect(ten.cards).toHaveLength(10);
+    const eleven = lanePage(buildLane(11), 2);
+    expect(eleven.pages).toBe(2);
+    expect(jobIds(eleven.cards)).toEqual(["001"]);
+  });
+
+  it("an_empty_lane_has_one_page", () => {
+    expect(lanePage(buildLane(0), 1)).toEqual({ page: 1, pages: 1, drafts: [], cards: [] });
+  });
+
+  it("drafts_can_fill_more_than_one_page", () => {
+    const drafts = Array.from({ length: 11 }, (_, n) => makeDraft({ slug: `d${n + 1}` }));
+    const jobs = [makeJob({ id: "001", stage: "spec" })];
+    const lane = column(groupByStage(jobs, [], drafts), "spec");
+    const first = lanePage(lane, 1);
+    expect(first.drafts).toHaveLength(10);
+    expect(first.cards).toEqual([]);
+    const second = lanePage(lane, 2);
+    expect(second.drafts.map((d) => d.slug)).toEqual(["d11"]);
+    expect(jobIds(second.cards)).toEqual(["001"]);
+  });
+
+  it("a_page_out_of_range_is_moved_into_range", () => {
+    const lane = buildLane(25);
+    expect([0, -1, 9].map((page) => lanePage(lane, page).page)).toEqual([1, 1, 3]);
+    expect(lanePage(lane, 9).cards).toEqual(lanePage(lane, 3).cards);
   });
 });
 

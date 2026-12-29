@@ -138,7 +138,7 @@ describe("app board wiring", () => {
     expect(screen.queryByText("review_missing: The review has not run.")).toBeNull();
   });
 
-  it("switching_projects_goes_back_to_ten_merged_cards", async () => {
+  it("switching_projects_goes_back_to_page_one", async () => {
     const merged = (prefix: string) =>
       Array.from({ length: 15 }, (_, i) => ({
         ...job(String(i + 1).padStart(3, "0"), { stage: "merged" }),
@@ -171,10 +171,11 @@ describe("app board wiring", () => {
     // Both boards are loaded once, so the last switch shows a cached board at once.
     await open("beta");
     await open("alpha");
-    fireEvent.click(screen.getByRole("button", { name: "Show 5 more" }));
+    const top = screen.getByRole("navigation", { name: "Merged pages, top" });
+    fireEvent.click(within(top).getByRole("button", { name: "Go to next page" }));
     expect(screen.getByText("alpha 1")).toBeTruthy();
     await open("beta");
-    expect(screen.getByText("10 of 15")).toBeTruthy();
+    expect(screen.getAllByText("Page 1 of 2")).toHaveLength(2);
     expect(screen.queryByText("beta 1")).toBeNull();
   });
 

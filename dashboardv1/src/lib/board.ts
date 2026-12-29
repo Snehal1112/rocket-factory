@@ -11,9 +11,9 @@ export const STAGES: Stage[] = [
   { key: "needs-human", title: "Needs human", sub: "Waiting for your call" },
 ];
 
-// The merged cards shown at first, and how many each "Show more" adds.
-export const MERGED_LIMIT = 10;
 export const STRAY_KEY = "unknown";
+// The cards of one lane shown on one page, drafts included.
+export const PAGE_SIZE = 10;
 
 const ROLES = ["format", "lint", "security", "ux", "ui", "code"];
 const MIN_PIPS = 2;
@@ -25,7 +25,7 @@ export type TaskStatus = (typeof TASK_STATUSES)[number];
 export type Card = { kind: "spec"; spec: SpecCard } | { kind: "job"; job: Job };
 
 export type Column = Stage & {
-  // Every card of the stage, also those the limit hides.
+  // Every card of the stage, on all pages.
   count: number;
   drafts: DraftCard[];
   cards: Card[];
@@ -55,16 +55,35 @@ export function roundPips(round: number, max: number = MAX_PIPS): boolean[] {
   return Array.from({ length: drawn }, (_, i) => i < done);
 }
 
+export type LanePage = {
+  // The page shown, from 1 to `pages`.
+  page: number;
+  pages: number;
+  drafts: DraftCard[];
+  cards: Card[];
+};
+
+// One page of a lane. Drafts and cards are one list for paging, with the drafts first.
+export function lanePage(column: Column, page: number): LanePage {
+  const total = column.drafts.length + column.cards.length;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const shown = Math.min(Math.max(page, 1), pages);
+  const start = (shown - 1) * PAGE_SIZE;
+  const end = start + PAGE_SIZE;
+  const own = column.drafts.length;
+  return {
+    page: shown,
+    pages,
+    drafts: column.drafts.slice(start, end),
+    cards: column.cards.slice(Math.max(start - own, 0), Math.max(end - own, 0)),
+  };
+}
+
 type Dated = { card: Card; since: number };
 
 // The cards of the board, one column per stage, then a stray column for an unknown stage. Each
 // column is newest first by `stage_since`, and drafts stay first in the spec column.
-export function groupByStage(
-  jobs: Job[],
-  specs: SpecCard[],
-  drafts: DraftCard[],
-  mergedLimit: number = MERGED_LIMIT,
-): Column[] {
+export function groupByStage(jobs: Job[], specs: SpecCard[], drafts: DraftCard[]): Column[] {
   const known = new Set(STAGES.map((stage) => stage.key));
   const dated = (inColumn: (stage: string) => boolean): Dated[] => [
     ...specs
@@ -88,7 +107,7 @@ export function groupByStage(
       ...stage,
       count: own.length + sorted.length,
       drafts: own,
-      cards: stage.key === "merged" ? sorted.slice(0, mergedLimit) : sorted,
+      cards: sorted,
     };
   });
   const strays = newestFirst(dated((key) => !known.has(key)));
