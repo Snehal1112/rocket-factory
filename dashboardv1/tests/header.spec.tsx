@@ -24,6 +24,11 @@ afterEach(() => {
 });
 
 describe("header", () => {
+  it("the_title_shows_the_logo_mark", () => {
+    const { container } = render(<Header status={{ level: "ok", text: "Live" }} version={null} />);
+    expect(container.querySelector('img[src="favicon.svg"]')).toBeTruthy();
+  });
+
   it("an_unreachable_api_shows_the_error_state", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
     renderApp();

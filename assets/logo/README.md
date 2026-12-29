@@ -33,6 +33,15 @@ B has more movement. It shows a launch, but not connected stages.
 | `concepts/` | The three concepts. |
 | `preview.html` | Open it in a browser to see every file at 16, 32, 64 and 256px, light and dark. |
 
+## Where it is used
+
+| Place | How |
+| --- | --- |
+| Classic dashboard | Serves `favicon.svg` from this folder as the tab icon and the header mark. |
+| `dashboardv1` | Uses a copy in `dashboardv1/public/`. A test keeps the two files the same. |
+| Journeybook | Draws the symbol in `brand.tsx` and holds the favicon as a data URI. Update both by hand. |
+| Root `README.md` | Shows the lockups. |
+
 ## Colors
 
 The palette comes from the dashboard theme in `dashboardv1/src/styles/tokens.css`, converted from oklch to hex.

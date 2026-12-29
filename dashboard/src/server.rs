@@ -18,6 +18,7 @@ const BOARD_JS: &str = include_str!("../static/board.js");
 const PATCH_JS: &str = include_str!("../static/patch.js");
 const PROJECTS_JS: &str = include_str!("../static/projects.js");
 const APP_JS: &str = include_str!("../static/app.js");
+const FAVICON_SVG: &str = include_str!("../../assets/logo/favicon.svg");
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// The most bytes of a request body the server reads. The factory API has the same limit.
 pub const MAX_BODY: usize = 64 * 1024;
@@ -375,6 +376,7 @@ fn frontend_reply(app: &App, path: &str) -> Option<Reply> {
             "/patch.js" => Some(asset("text/javascript; charset=utf-8", PATCH_JS)),
             "/projects.js" => Some(asset("text/javascript; charset=utf-8", PROJECTS_JS)),
             "/app.js" => Some(asset("text/javascript; charset=utf-8", APP_JS)),
+            "/favicon.svg" => Some(asset("image/svg+xml", FAVICON_SVG)),
             _ => None,
         },
     }
@@ -619,6 +621,20 @@ mod tests {
         assert!(error.contains("bun run build"), "{error}");
         assert!(check_ui(Ui::V1, true).is_ok());
         assert!(check_ui(Ui::Classic, false).is_ok());
+    }
+
+    #[test]
+    fn the_classic_page_serves_the_logo_as_its_icon() -> TestResult {
+        let (_dir, app) = app_with_board(None)?;
+        let icon = route(&app, "GET", "/favicon.svg", Some("127.0.0.1:1"), 1, 5.0);
+        assert_eq!(icon.status, 200);
+        assert_eq!(icon.content_type, "image/svg+xml");
+        assert!(String::from_utf8(icon.body)?.contains("<title>rocket-factory</title>"));
+        let page = route(&app, "GET", "/", Some("127.0.0.1:1"), 1, 5.0);
+        let page = String::from_utf8(page.body)?;
+        assert!(page.contains(r#"<link rel="icon" type="image/svg+xml" href="favicon.svg">"#));
+        assert!(page.contains(r#"<img class="mark" src="favicon.svg" alt="">"#));
+        Ok(())
     }
 
     #[test]

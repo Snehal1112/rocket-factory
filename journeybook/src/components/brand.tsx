@@ -1,17 +1,14 @@
 import type * as React from "react"
 
 /**
- * The Rocket Factory mark: the same teal tile as the RocketVault family, with
- * three nodes on a line for the pipeline (spec, build, merge).
+ * The rocket-factory mark, drawn from `assets/logo/symbol.svg`.
  *
  * It is inlined rather than imported as a file for the same reason the fonts
  * are: this page ships as one HTML file opened from disk, so a `<img src>`
  * pointing at a sibling asset would resolve to nothing once the file is
  * emailed on. Keep it in step with the data URI in index.html.
  *
- * The colours are the brand's own hex values, not theme tokens. A logo does
- * not restate itself per theme, and the teal-on-deep-teal pair carries on
- * both the paper and the dark ground.
+ * The colours are the light and dark pairs of the dashboard theme.
  */
 export function BrandMark({
   className,
@@ -19,23 +16,20 @@ export function BrandMark({
 }: React.ComponentProps<"svg">) {
   return (
     <svg
-      viewBox="0 0 64 64"
+      viewBox="0 0 512 512"
       className={className}
       role="img"
-      aria-label="Rocket Factory"
+      aria-label="rocket-factory"
       {...props}
     >
-      <rect x="4" y="4" width="56" height="56" rx="14" fill="#0FA89A" />
-      <rect x="9" y="9" width="46" height="46" rx="10" fill="#0A6B62" />
       <path
-        d="M20 32H44"
-        stroke="#FFFFFF"
-        strokeWidth="2.4"
-        strokeLinecap="round"
+        className="fill-[#007040] dark:fill-[#20D897]"
+        d="M448 64H298Q318 164 192 320Q348 194 448 214Z"
       />
-      <circle cx="20" cy="32" r="4" fill="#0A6B62" stroke="#FFFFFF" strokeWidth="2.4" />
-      <circle cx="32" cy="32" r="4" fill="#0A6B62" stroke="#FFFFFF" strokeWidth="2.4" />
-      <circle cx="44" cy="32" r="4.6" fill="#FFFFFF" />
+      <path
+        className="fill-[#171B1E] dark:fill-[#F1F5F5]"
+        d="M271.87 121.37A166 166 0 1 0 390.63 240.13Q358.42 246.1 318.61 266.25A90 90 0 1 1 245.75 193.39Q265.9 153.58 271.87 121.37Z"
+      />
     </svg>
   )
 }
