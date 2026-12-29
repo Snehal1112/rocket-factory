@@ -644,3 +644,91 @@ fn lost_flag_starts_no_reviewer() {
     assert!(err.to_string().contains("project is busy"), "{err}");
     assert_eq!(runner.call_count(), 0);
 }
+
+const SECURITY_LINE: &str = "security review model:";
+
+fn model_fixture(over: u32, files: &[&'static str], on_size: bool) -> Fixture {
+    let mut fx = Fixture::new();
+    fx.config.reviewer_model = "sonnet".into();
+    fx.config.reviewer_model_large = Some("opus".into());
+    fx.config.reviewer_large_over_lines = over;
+    fx.config.security_large_on_size = on_size;
+    reviewed_fixture_with(fx, &["code", "security"], files)
+}
+
+/// Runs the review and returns the code model, the security model and the ledger.
+fn review_models(fx: &Fixture) -> (Option<String>, Option<String>, String) {
+    let runner = scripted_roles(vec![
+        ("reviewer", reply(CODE_OK)),
+        ("security-review", reply(SECURITY_OK)),
+    ]);
+    engine(fx, &runner).review_stage().expect("review");
+    let model = |role: &str| runner.specs_for(role).pop().and_then(|s| s.model);
+    (model("reviewer"), model("security-review"), fx.ledger())
+}
+
+#[test]
+fn a_large_safe_diff_reviews_security_on_the_normal_model() {
+    let fx = model_fixture(1, &["a.txt", "b.txt"], false);
+    let (code, security, ledger) = review_models(&fx);
+    assert_eq!(code.as_deref(), Some("opus"));
+    assert_eq!(security.as_deref(), Some("sonnet"));
+    assert!(
+        ledger.contains(
+            "Ruling: security review model: sonnet (size only, security_large_on_size is off)"
+        ),
+        "{ledger}"
+    );
+}
+
+#[test]
+fn security_large_on_size_keeps_the_large_model() {
+    let fx = model_fixture(1, &["a.txt", "b.txt"], true);
+    let (code, security, ledger) = review_models(&fx);
+    assert_eq!(code.as_deref(), Some("opus"));
+    assert_eq!(security.as_deref(), Some("opus"));
+    assert!(!ledger.contains(SECURITY_LINE), "{ledger}");
+}
+
+#[test]
+fn a_risky_diff_gives_both_reviewers_the_large_model() {
+    let fx = model_fixture(1, &["src-tauri/src/lib.rs", "a.txt"], false);
+    let (code, security, ledger) = review_models(&fx);
+    assert_eq!(code.as_deref(), Some("opus"));
+    assert_eq!(security.as_deref(), Some("opus"));
+    assert!(!ledger.contains(SECURITY_LINE), "{ledger}");
+}
+
+#[test]
+fn a_job_model_wins_for_both_reviewers() {
+    let fx = model_fixture(1, &["a.txt", "b.txt"], false);
+    let mut board = Board::load(&fx.board_path).expect("load");
+    board.find_mut("001").expect("job").model = Some("claude-opus-5-5".to_string());
+    board.save(&fx.board_path).expect("save");
+    let (code, security, ledger) = review_models(&fx);
+    assert_eq!(code.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(security.as_deref(), Some("claude-opus-5-5"));
+    assert!(!ledger.contains(SECURITY_LINE), "{ledger}");
+}
+
+#[test]
+fn with_no_large_model_there_is_no_security_line() {
+    let mut fx = Fixture::new();
+    fx.config.reviewer_model = "sonnet".into();
+    fx.config.reviewer_model_large = None;
+    fx.config.reviewer_large_over_lines = 1;
+    let fx = reviewed_fixture_with(fx, &["code", "security"], &["a.txt", "b.txt"]);
+    let (code, security, ledger) = review_models(&fx);
+    assert_eq!(code.as_deref(), Some("sonnet"));
+    assert_eq!(security.as_deref(), Some("sonnet"));
+    assert!(!ledger.contains(SECURITY_LINE), "{ledger}");
+}
+
+#[test]
+fn a_skipped_security_review_writes_no_model_line() {
+    let fx = model_fixture(1, &["docs/a.md", "docs/guide/b.md"], false);
+    let (code, security, ledger) = review_models(&fx);
+    assert_eq!(code.as_deref(), Some("opus"));
+    assert_eq!(security, None);
+    assert!(!ledger.contains(SECURITY_LINE), "{ledger}");
+}

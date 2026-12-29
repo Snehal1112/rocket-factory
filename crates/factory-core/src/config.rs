@@ -139,6 +139,8 @@ pub struct Config {
     pub reviewer_model_large: Option<String>,
     /// A round diff with more changed lines than this uses `reviewer_model_large`.
     pub reviewer_large_over_lines: u32,
+    /// Whether a diff that is only large gives the security reviewer the large model.
+    pub security_large_on_size: bool,
     /// A stronger builder model for fix rounds after `escalate_after_fix_rounds` failed ones.
     /// TOML cannot unset it, so `escalate_after_fix_rounds` at or above `fix_rounds` turns escalation off.
     pub escalation_model: Option<String>,
@@ -309,6 +311,7 @@ impl Default for Config {
             reviewer_model: "claude-sonnet-5-5".to_string(),
             reviewer_model_large: Some("claude-opus-5-5".to_string()),
             reviewer_large_over_lines: 800,
+            security_large_on_size: false,
             escalation_model: Some("claude-opus-5-5".to_string()),
             escalate_after_fix_rounds: 1,
             dependents_cap: 6,
@@ -2076,6 +2079,14 @@ mod tests {
         let off = Config::parse("cargo_lock_check = false").expect("parses");
         assert!(!off.cargo_lock_check);
         Config::parse("cargo_lock_check = \"yes\"").expect_err("not a bool");
+    }
+
+    #[test]
+    fn security_large_on_size_defaults_off_and_parses() {
+        assert!(!Config::default().security_large_on_size);
+        let on = Config::parse("security_large_on_size = true").expect("parses");
+        assert!(on.security_large_on_size);
+        Config::parse("security_large_on_size = \"yes\"").expect_err("not a bool");
     }
 
     #[test]

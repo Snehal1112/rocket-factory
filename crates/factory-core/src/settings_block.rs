@@ -48,6 +48,7 @@ const GROUPS: &[(&str, &[Key])] = &[
             ("reviewer_model", None),
             ("reviewer_model_large", None),
             ("reviewer_large_over_lines", None),
+            ("security_large_on_size", None),
             ("escalation_model", None),
             ("escalate_after_fix_rounds", None),
             ("kb_model", None),

@@ -133,6 +133,12 @@ impl Engine<'_> {
             };
             self.ruling(&format!("review model: {model} ({reason})"))?;
         }
+        // Size alone gives the security reviewer the normal model unless the project asks otherwise.
+        let security_model = if job_model.is_some() || risky || self.config.security_large_on_size {
+            model.clone()
+        } else {
+            self.config.reviewer_model.clone()
+        };
         let review_path = match run_kind {
             ReviewRun::Round => self.job_dir.join(format!("review-code-r{}.md", job.round)),
             ReviewRun::Sync => {
@@ -186,6 +192,11 @@ impl Engine<'_> {
                 resume: Some(failed_resume(run_kind)),
             });
         }
+        if to_run.contains(&"security") && security_model != model {
+            self.ruling(&format!(
+                "security review model: {security_model} (size only, security_large_on_size is off)"
+            ))?;
+        }
 
         let multi = to_run.len() > 1;
         let mut parts: Vec<RolePart> = Vec::new();
@@ -201,7 +212,7 @@ impl Engine<'_> {
                     &round_diff.names,
                     job.round,
                     &extra,
-                    &model,
+                    &security_model,
                 )
             } else {
                 self.reviewer_spec_with_model(
