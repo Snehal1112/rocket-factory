@@ -51,8 +51,8 @@ Changes button -> GET .../jobs/<id>/changes
 
 ### 1. Which commits
 
-- Merged: the last `complete (merge <sha>)` line of the ledger. The diff is from the first parent to that commit.
-- Not merged: from the merge base of the project's base branch and the job's `head` to `head`, so changes merged in from the base branch are not shown. The base branch is `baseBranch` from the factory API in home mode and `main` in root mode.
+- Merged: the last `complete (merge <sha>)` line of the ledger. The diff is from the first parent to that commit, and only when that commit is the job's own: its message has the trailer line `Factory-Job: <id>` with this job's id (`crates/factory-engine/src/message.rs:54`). The engine also records a sha that is only the tip of the base branch, for example when the job was merged by hand (`crates/factory-engine/src/merge.rs:481`, `:564`). Without the trailer the reply is 404 "No changes recorded for this job".
+- Not merged: from the merge base of the project's base branch and the job's `head` to `head`, so changes merged in from the base branch are not shown. The base branch is `baseBranch` from the factory API in home mode. In root mode it is `base_branch` of `<root>/.claude/factory/config.toml`, read with `factory_core::Config::parse`, and `Config::default().base_branch` when the file or the setting is absent. A file that cannot be read or parsed gives 500 "cannot read the project config".
 - A merged job with no merge line has no changes to show. Its head is already part of the base branch, so a branch diff would come out empty and read as "changed nothing".
 - A merged job whose ledger says `the files of this job were already on <base>, no commit added` added no commit. Its recorded sha is the tip of the base branch, which is other work. The reply has `source` `already-there`, no commit and no files, and the panel says "This job's files were already on the base branch".
 - The state reply does not send `head` today (`dashboard/src/model.rs`). Add it as an optional field that is left out when the board has none.
@@ -79,7 +79,7 @@ Changes button -> GET .../jobs/<id>/changes
 - Once the patches add up to 2 MiB, later files come with an empty patch and `cut` true. At most 500 files are listed; `omitted` counts the rest.
 - A binary file has `binary` true and an empty patch. Bytes that are not UTF-8 are replaced.
 - The reply holds repo-relative paths and file content. It never holds the repo's folder, a session id or the API token.
-- The reading code is a new function in `factory-git` that returns this list for two commits. The dashboard depends on `factory-git` by path.
+- The reading code is a new function in `factory-git` that returns this list for two commits. The dashboard depends on `factory-git` and `factory-core` by path.
 
 ### 3. The button
 
@@ -119,14 +119,15 @@ Changes button -> GET .../jobs/<id>/changes
 | Job merged with no file change | "This job changed no files" |
 | Binary file | "Binary file, not shown" |
 | Cut patch | "This file is too large to show in full" under the diff |
-| Merged job with no recorded merge commit | 404, "No changes recorded for this job" |
+| Merged job with no recorded merge commit, or a recorded commit without this job's trailer | 404, "No changes recorded for this job" |
+| Project config that cannot be read in root mode | 500, "cannot read the project config" |
 | Merged job whose files were already on the base branch | "This job's files were already on the base branch" |
 | Cancelled job with a head | Shows its branch changes |
 
 ## Testing
 
 - `crates/factory-git`: added, modified, deleted, renamed and binary files; the per-file cap; the total cap; a missing commit.
-- `dashboard`: merged, branch and already-there sources, a merged job with no merge line, `head` in the state reply, the last merge line wins, bad job ids, a symlinked ledger outside the jobs folder, both modes, and a reply that holds no absolute path.
+- `dashboard`: merged, branch and already-there sources, a merged job with no merge line, a merge line that points at another commit of the base branch, a root-mode base branch other than `main`, `head` in the state reply, the last merge line wins, bad job ids, a symlinked ledger outside the jobs folder, both modes, and a reply that holds no absolute path.
 - `dashboardv1`: the button on and off, the file list, selection by click and arrows, each state above.
 - A browser test with the real policy header: the panel opens with no violation in light and dark.
 
@@ -142,7 +143,7 @@ bun run --cwd dashboardv1 test:e2e
 | Area | Change |
 |---|---|
 | `crates/factory-git/src/` | the file list and patches of two commits |
-| `dashboard/Cargo.toml`, `dashboard/src/` | the `factory-git` dependency, a changes module, the route in both modes |
+| `dashboard/Cargo.toml`, `dashboard/src/` | the `factory-git` and `factory-core` dependencies, a changes module, the route in both modes |
 | `dashboardv1/src/` | the drawer part, the panel, the query, the card button |
 | `dashboard/tests/seed-demo.sh`, `dashboardv1/tests/` | demo data and tests |
 | `docs/reference/software-factory.md`, `dashboard/README.md` | the button and the route |
@@ -154,7 +155,7 @@ bun run --cwd dashboardv1 test:e2e
 
 ## Acceptance criteria
 
-- A merged job's panel lists exactly the files of its merge commit.
+- A merged job's panel lists exactly the files of its merge commit, and never the files of a commit without this job's trailer.
 - A job waiting for approval shows its branch changes against the base branch.
 - A job with no committed work has no button.
 - Each row of the edge case table behaves as written.
@@ -171,3 +172,5 @@ bun run --cwd dashboardv1 test:e2e
 - Where do the changes come from? Options: git, the saved review diff. Chosen: git. Decided by: user
 - Which component draws the panel? Options: shadcn Drawer as it is, the same shape on the native dialog. Chosen: the native dialog, because the policy blocks `vaul`. Decided by: call
 - One request or one per file? Options: one reply with capped patches, a list and then a request per file. Chosen: one reply, because the largest job diff seen is 248 KB. Decided by: call
+- How is a job's own merge commit known? Options: its `Factory-Job` trailer, a tree comparison, trust the recorded sha. Chosen: the trailer, and no changes without it. Decided by: user
+- Which base branch does root mode use? Options: always `main`, the project config. Chosen: the project config. Decided by: user

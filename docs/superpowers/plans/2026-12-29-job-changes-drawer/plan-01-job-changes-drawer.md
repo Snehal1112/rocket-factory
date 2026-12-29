@@ -14,6 +14,8 @@
 ## Global Constraints
 
 - Never shell out to git. The dashboard reads git only through `factory-git`.
+- A merged job shows a commit only when its message has the line `Factory-Job: <id>` with this job's id.
+- Root mode reads the base branch from `<root>/.claude/factory/config.toml` with `factory_core::Config::parse`, never a hardcoded `main`.
 - The content security policy does not change. No `<style>` element, no `dangerouslySetInnerHTML`, no `vaul`, no new frontend package.
 - A patch is cut at a line end above 200 KiB. Once patches add up to 2 MiB, later files have an empty patch and `cut` true. At most 500 files are listed and `omitted` counts the rest.
 - `source` is `merged`, `branch` or `already-there`. `status` is `added`, `modified`, `deleted` or `renamed`.
@@ -26,7 +28,7 @@
 
 ## Review Focus
 
-1. A merged job whose ledger has no merge line. The user expects "No changes recorded", never "changed no files". Pinned by `a_merged_job_without_a_merge_line_is_not_found`.
+1. A merged job with no merge line, or one that records another job's commit. The user expects "No changes recorded", never "changed no files" or another job's diff. Pinned by `a_merged_job_without_a_merge_line_is_not_found` and `a_recorded_commit_of_another_job_is_not_shown`.
 2. A job whose files were already on the base branch. The user expects that note, never another job's diff. Pinned by `an_already_there_job_has_no_files`.
 3. A base branch merged into the job branch. The user expects only the job's own files. Pinned by `a_branch_diff_leaves_out_files_merged_from_the_base`.
 4. A very large or binary file. The user expects a cut or "not shown" note, never a hung page. Pinned by `a_long_patch_is_cut_at_a_line_end` and `a_binary_file_has_no_patch`.
@@ -107,20 +109,21 @@ fn added_and_modified_files_carry_counts_and_hunks() {
 
 **Files:**
 - Create: `dashboard/src/changes.rs`
-- Modify: `dashboard/Cargo.toml`, `dashboard/src/server.rs`, `home_mode.rs`, `model.rs`, `main.rs`, `dashboard/README.md`
+- Modify: `crates/factory-git/src/changes.rs`, `crates/factory-git/tests/changes.rs`, `dashboard/Cargo.toml`, `dashboard/src/server.rs`, `home_mode.rs`, `model.rs`, `main.rs`, `dashboard/README.md`
 - Test: the `tests` modules of `changes.rs`, `server.rs` and `home_mode.rs`
 
 **Interfaces:**
-- Consumes: `factory_git::{Repo, ChangeLimits, Changes, FileChange, FileStatus, GitError}` and `Repo::file_changes(base, head, limits)`, `Repo::merge_base(a, b)`. `park::job_file(paths, board, id, "progress.md")`.
+- Consumes: `factory_git::{Repo, ChangeLimits, Changes, FileChange, FileStatus, GitError}` and `Repo::file_changes(base, head, limits)`, `Repo::merge_base(a, b)`, `factory_core::Config::parse`. `park::job_file(paths, board, id, "progress.md")`.
 - Produces: `GET /api/jobs/<id>/changes` and `GET /api/projects/<project>/jobs/<id>/changes` returning `{"source", "commit", "files": [{"path","old_path","status","added","removed","binary","patch","cut"}], "omitted"}`. `commit` is the 7 character sha of the diffed head, or null for `already-there`. The state reply's jobs carry `head` and `base`, left out when the board has none.
 
 - [ ] **Step 1: Read** the spec sections Design 1 and 2 and the edge case table, `park.rs` (`job_file`), `job_cost.rs` (`load_cost`), `api_cost` in `server.rs`, `project_cost` and the test `setup` in `home_mode.rs`.
-- [ ] **Step 2: Add the dependency** `factory-git = { path = "../crates/factory-git" }`. `git2` is a dev-dependency too (`version = "0.19", default-features = false`) to build test repositories.
+- [ ] **Step 2: Add the dependencies** `factory-git = { path = "../crates/factory-git" }` and `factory-core = { path = "../crates/factory-core" }`. `git2` is a dev-dependency too (`version = "0.19", default-features = false`) to build test repositories.
 - [ ] **Step 3: Write the failing tests** in `changes.rs` over a temporary git repository built with git2, plus a board and a job folder as the cost tests build them.
 
 | Name | Job and ledger | Expected |
 |---|---|---|
 | `a_merged_job_shows_its_merge_commit` | stage `merged`, ledger `Task 1: complete (merge <sha>)` | `source` `merged`, `commit` the first 7 of `<sha>`, exactly the files of that commit |
+| `a_recorded_commit_of_another_job_is_not_shown` | merge line points at a commit on `main` whose message has `Factory-Job: 999`, then one with no trailer | both 404 `No changes recorded for this job` |
 | `the_last_merge_line_wins` | two merge lines with different shas | the second sha |
 | `an_unmerged_job_shows_its_branch` | stage `needs-human`, board `head` | `source` `branch`, the branch files |
 | `a_branch_diff_leaves_out_files_merged_from_the_base` | `main` advances and is merged into the branch | only the job's file |
@@ -132,11 +135,13 @@ fn added_and_modified_files_carry_counts_and_hunks() {
 | `a_bad_job_id_is_not_found` | id `zz` | 404 |
 | `a_ledger_outside_the_jobs_folder_is_not_read` | `progress.md` is a symlink out of the jobs folder, stage `merged` | 404 |
 
-  In `server.rs`, `the_changes_route_answers_in_root_mode` and `the_state_reply_carries_head_and_base`. In `home_mode.rs`, `the_changes_route_reads_the_project_repo`, which also asserts the body holds neither the token nor the repo's folder.
+  Every merge commit the other tests expect to see carries `Factory-Job: <id>` in its message.
+
+  In `server.rs`, `root_mode_uses_the_configured_base_branch` (config `base_branch = "trunk"`, an unmerged job branched from `trunk`), `a_broken_project_config_is_an_error` (500 `cannot read the project config`), `the_changes_route_answers_in_root_mode` and `the_state_reply_carries_head_and_base`. In `home_mode.rs`, `the_changes_route_reads_the_project_repo`, which also asserts the body holds neither the token nor the repo's folder.
 
 - [ ] **Step 4: Run** `cargo test -j4 --manifest-path dashboard/Cargo.toml changes`. Expected: FAIL to compile, the `changes` module does not exist.
-- [ ] **Step 5: Implement** `pub fn load_changes(paths: &Paths, board: &Board, repo: &Path, base_branch: &str, id: &str) -> ChangesLoad` with the variants `Found(ChangesView)`, `NotRecorded`, `Gone`, `Unreadable`. The order is in spec Design 1: a `merged` job uses only its ledger (the already-there line first, then the last merge line, diffed from `<sha>^1`); any other job uses `merge_base(base_branch, head)..head`. Read at most `LOG_WINDOW_BYTES` of the ledger's tail. The limits are 200 KiB, 2 MiB and 500.
-- [ ] **Step 6: Wire the route** beside `cost` in both modes. Root mode: the repo is `--root` and the base branch is `main`, so `Project` gets `pub root: Option<PathBuf>`, set in `App::for_root`. Home mode: the repo is the entry's `repo` and the base branch its `baseBranch`, `main` when absent. Add optional `head` and `base` to the dashboard `Job`, with the same lenient serde attributes as `budget_weighted`.
+- [ ] **Step 5: Implement** `pub fn load_changes(paths: &Paths, board: &Board, repo: &Path, base_branch: &str, id: &str) -> ChangesLoad` with the variants `Found(ChangesView)`, `NotRecorded`, `Gone`, `Unreadable`, `BadConfig`. The order is in spec Design 1: a `merged` job uses only its ledger (the already-there line first, then the last merge line, diffed from `<sha>^1`); any other job uses `merge_base(base_branch, head)..head`. A merge commit counts only when its message has the exact line `Factory-Job: <id>`; else the result is `NotRecorded`. `factory-git` has no message reader yet, so add `pub fn commit_message(&self, rev: &str) -> Result<String>` to `crates/factory-git/src/changes.rs` with a test `commit_message_returns_the_whole_message`. Read at most `LOG_WINDOW_BYTES` of the ledger's tail. The limits are 200 KiB, 2 MiB and 500.
+- [ ] **Step 6: Wire the route** beside `cost` in both modes. Root mode: the repo is `--root` and the base branch comes from the project config (the default when the file is absent, `ChangesLoad::BadConfig` when it cannot be read or parsed, 500 `cannot read the project config`), so `Project` gets `pub root: Option<PathBuf>`, set in `App::for_root`. Home mode: the repo is the entry's `repo` and the base branch its `baseBranch`, `main` when absent. Add optional `head` and `base` to the dashboard `Job`, with the same lenient serde attributes as `budget_weighted`.
 - [ ] **Step 7: Run** `cargo test -j4 --manifest-path dashboard/Cargo.toml`, `cargo fmt --manifest-path dashboard/Cargo.toml` and `cargo clippy -j4 --manifest-path dashboard/Cargo.toml --all-targets -- -D warnings`. Expected: PASS, no warning. `dashboard/Cargo.lock` changes.
 - [ ] **Step 8: Add the two routes** to the table in `dashboard/README.md`.
 
