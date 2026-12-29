@@ -84,7 +84,7 @@ pub fn gates_path(paths: &Paths, dir: &str) -> Option<PathBuf> {
 }
 
 /// The last `TAIL_BYTES` of the file as text. A cut drops the first partial line.
-fn read_tail(path: &std::path::Path) -> Option<String> {
+pub(crate) fn read_tail(path: &std::path::Path) -> Option<String> {
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     let cut = len > TAIL_BYTES;
@@ -105,7 +105,7 @@ fn read_tail(path: &std::path::Path) -> Option<String> {
 }
 
 /// The good lines of a text. Broken, newer-version, unknown-gate and unknown-result lines are skipped.
-fn parse_lines(text: &str) -> Vec<RawLine> {
+pub(crate) fn parse_lines(text: &str) -> Vec<RawLine> {
     text.lines()
         .filter_map(|l| serde_json::from_str::<RawLine>(l).ok())
         .filter(|l| l.v <= LINE_VERSION)

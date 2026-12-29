@@ -41,6 +41,9 @@ for (const scheme of ["light", "dark"] as const) {
     const problems = await watchProblems(page);
     await openCost(page);
 
+    await expect(page.getByText("Not enough finished jobs to compare yet")).toBeVisible();
+    await expect(page.getByRole("table", { name: "Runs" })).toBeVisible();
+    await expect(page.getByRole("table", { name: "Runs" }).getByRole("row")).toHaveCount(9);
     await expect(page.locator(bars)).toHaveCount(8);
     const fills = await page
       .locator(bars)

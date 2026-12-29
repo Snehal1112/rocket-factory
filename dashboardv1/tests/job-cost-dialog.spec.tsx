@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { JobCostDialog } from "@/features/job-cost/JobCostDialog";
 
@@ -41,6 +41,42 @@ const JOB_144 = {
 };
 
 const NO_RUNS = { ...JOB_144, runs: [], total_micro_usd: 0 };
+
+const SUMMARY = {
+  lines: 1073,
+  runs: 8,
+  rounds: 2,
+  turns: 120,
+  secs: 960,
+  builder_micro_usd: 1_890_000,
+  reviewer_micro_usd: 700_000,
+  security_micro_usd: 336_633,
+  total_micro_usd: 2_926_633,
+};
+
+// A reply of the new server: the job of the old reply plus its summary and a typical job.
+const COMPARED = {
+  ...JOB_144,
+  summary: SUMMARY,
+  typical: {
+    ...SUMMARY,
+    jobs: 18,
+    min_lines: 500,
+    max_lines: 2000,
+    lines: 940,
+    total_micro_usd: 1_000_000,
+  },
+  setbacks: [],
+  runs: JOB_144.runs.map((run, index) => ({
+    ...run,
+    secs: 100 + index,
+    turns: 10,
+    start_ctx: 1000,
+    end_ctx: 2000,
+    resumed: false,
+    stop: index === 4 ? "failed" : "done",
+  })),
+};
 
 // A smaller job, so the second job of a test has figures of its own.
 const ONE_RUN = {
@@ -144,13 +180,91 @@ describe("JobCostDialog", () => {
     await screen.findByText("Cache write: $1.21 (41%)");
   });
 
-  it("it_never_renders_a_table_or_a_style_element", async () => {
-    stubApi(() => reply(200, JOB_144));
+  it("it_never_renders_a_style_element", async () => {
+    stubApi(() => reply(200, COMPARED));
     render(dialog("144"));
     await screen.findByText("$2.93 estimated");
     const box = screen.getByRole("dialog", { hidden: true });
-    expect(box.querySelector("table")).toBeNull();
     expect(box.querySelector("style")).toBeNull();
+  });
+
+  it("the_dialog_shows_the_comparison", async () => {
+    stubApi(() => reply(200, COMPARED));
+    render(dialog("144"));
+    await screen.findByText("2.9x the typical $1.00");
+    screen.getByText("Compared with 18 merged jobs of 500 to 2,000 changed lines");
+    const table = screen.getByRole("table", { name: "Comparison" });
+    const row = within(table).getByRole("row", { name: /Changed lines/ });
+    expect(
+      within(row)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    ).toEqual(["1,073", "940"]);
+  });
+
+  it("every_run_is_listed", async () => {
+    stubApi(() => reply(200, COMPARED));
+    render(dialog("144"));
+    const table = await screen.findByRole("table", { name: "Runs" });
+    expect(within(table).getAllByRole("row")).toHaveLength(9);
+    expect(within(table).getAllByText("failed")).toHaveLength(1);
+    expect(within(table).queryByText("done")).toBeNull();
+    const first = within(within(table).getAllByRole("row")[1] as HTMLElement).getAllByRole("cell");
+    expect(first.map((cell) => cell.textContent)).toEqual([
+      "1",
+      "builder",
+      "1",
+      "claude-sonnet-5-5",
+      "2 min",
+      "10",
+      "1K",
+      "2K",
+      "no",
+      "$0.57",
+      "",
+    ]);
+  });
+
+  it("setbacks_are_listed", async () => {
+    const setbacks = [{ gate: "review", round: 1, detail: "Fix the parser." }];
+    stubApi(() => reply(200, { ...COMPARED, setbacks }));
+    render(dialog("144"));
+    const heading = await screen.findByRole("heading", { name: "Sent back" });
+    const section = heading.parentElement as HTMLElement;
+    within(section).getByText("review");
+    within(section).getByText("round 1");
+    within(section).getByText("Fix the parser.");
+  });
+
+  it("markup_in_a_setback_is_shown_as_text", async () => {
+    const setbacks = [{ gate: "checks", round: 2, detail: "<img src=x>" }];
+    stubApi(() => reply(200, { ...COMPARED, setbacks }));
+    const { container } = render(dialog("144"));
+    await screen.findByText("<img src=x>");
+    expect(container.querySelector("img")).toBeNull();
+    expect(document.querySelector("img")).toBeNull();
+  });
+
+  it("an_unpriced_job_has_no_ratio", async () => {
+    const unpriced = {
+      ...COMPARED,
+      total_micro_usd: 0,
+      runs: COMPARED.runs.map((run) => ({ ...run, micro_usd: null })),
+    };
+    stubApi(() => reply(200, unpriced));
+    render(dialog("144"));
+    await screen.findByRole("table", { name: "Runs" });
+    expect(screen.queryByText(/the typical/)).toBeNull();
+    screen.getByRole("table", { name: "Comparison" });
+  });
+
+  it("an_old_reply_shows_what_it_did", async () => {
+    stubApi(() => reply(200, JOB_144));
+    render(dialog("144"));
+    await screen.findByText("$2.93 estimated");
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByText(/Compared with|Not enough finished jobs/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Sent back" })).toBeNull();
   });
 
   it("a_job_without_runs_says_so", async () => {

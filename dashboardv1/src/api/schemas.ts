@@ -271,10 +271,47 @@ export const costRunSchema = z.object({
   // A price that does not parse reads as no price, never as zero dollars.
   micro_usd: byTokenType(z.number()).nullable().catch(null),
   approximate: z.boolean().catch(false),
+  // The fields below are missing in a reply of an older server, and null when the log lacks them.
+  secs: lenient(z.number().nullable()),
+  turns: lenient(z.number().nullable()),
+  start_ctx: lenient(z.number().nullable()),
+  end_ctx: lenient(z.number().nullable()),
+  resumed: lenient(z.boolean().nullable()),
+  stop: lenient(z.string().nullable()),
+});
+
+// A figure that is null when nothing records it, and when the reply holds something else.
+const figure = z.number().nullable().catch(null);
+
+export const costSummarySchema = z.object({
+  lines: figure,
+  runs: figure,
+  rounds: figure,
+  turns: figure,
+  secs: figure,
+  builder_micro_usd: figure,
+  reviewer_micro_usd: figure,
+  security_micro_usd: figure,
+  total_micro_usd: figure,
+});
+
+export const costTypicalSchema = costSummarySchema.extend({
+  jobs: count,
+  min_lines: figure,
+  max_lines: figure,
+});
+
+export const costSetbackSchema = z.object({
+  gate: text.catch(""),
+  round: count,
+  detail: text.catch(""),
 });
 
 export const jobCostSchema = z.object({
   runs: lenientList(costRunSchema),
+  summary: lenient(costSummarySchema),
+  typical: lenient(costTypicalSchema.nullable()),
+  setbacks: lenientList(costSetbackSchema).optional(),
   total_micro_usd: count,
   unpriced: count,
   approximate: count,

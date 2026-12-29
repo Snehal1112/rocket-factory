@@ -1,4 +1,4 @@
-import type { JobCost } from "@/api/types";
+import type { CostSummary, JobCost } from "@/api/types";
 import { formatTokens, plural } from "./format";
 
 export type CostView = "run" | "role" | "type";
@@ -64,16 +64,25 @@ function shareText(micro: number, total: number): string {
   return `${formatUsd(micro)} (${share}%)`;
 }
 
+function orNotRecorded(value: number | null | undefined, text: (value: number) => string): string {
+  return value === null || value === undefined ? NOT_RECORDED : text(value);
+}
+
+// The price of one run, with a ~ when it is approximate.
+function runCost(run: Run): string {
+  if (!run.micro_usd) return NO_PRICE;
+  return `${run.approximate ? "~" : ""}${formatUsd(splitTotal(run.micro_usd))}`;
+}
+
 function runBars(runs: Run[]): CostBar[] {
   return runs.map((run, index) => {
     const n = index + 1;
     const micro = run.micro_usd ? splitTotal(run.micro_usd) : null;
-    const text = micro === null ? NO_PRICE : `${run.approximate ? "~" : ""}${formatUsd(micro)}`;
     return {
       key: `run-${n}`,
       label: `${n} R${run.round} ${roleName(run.role)}`,
       micro,
-      text,
+      text: runCost(run),
       color: ROLE_COLORS[run.role] ?? OTHER_COLOR,
       detail: [run.model || "unknown model", ...tokenLines(run.tokens)],
     };
@@ -138,6 +147,90 @@ export function costTotal(cost: JobCost): string {
   if (!cost.runs.some((run) => run.micro_usd)) return "No price for this job";
   const minimum = cost.unpriced > 0 ? "at least " : "";
   return `${minimum}${formatUsd(cost.total_micro_usd)} estimated`;
+}
+
+const NOT_RECORDED = "not recorded";
+const HIGH_RATIO = 1.5;
+const SECS_PER_MIN = 60;
+
+// Seconds under a minute, else whole minutes.
+export function formatSecs(secs: number): string {
+  return secs < SECS_PER_MIN ? `${Math.round(secs)} s` : `${Math.round(secs / SECS_PER_MIN)} min`;
+}
+
+function countText(value: number): string {
+  return Math.round(value).toLocaleString("en-US");
+}
+
+const ROWS: { label: string; field: keyof CostSummary; text: (value: number) => string }[] = [
+  { label: "Changed lines", field: "lines", text: countText },
+  { label: "Agent runs", field: "runs", text: countText },
+  { label: "Review rounds", field: "rounds", text: countText },
+  { label: "Turns", field: "turns", text: countText },
+  { label: "Agent time", field: "secs", text: formatSecs },
+  { label: "Builder", field: "builder_micro_usd", text: formatUsd },
+  { label: "Code review", field: "reviewer_micro_usd", text: formatUsd },
+  { label: "Security review", field: "security_micro_usd", text: formatUsd },
+];
+
+// The rows of the comparison table. Empty when the reply is from a server without a summary.
+export function compareRows(
+  cost: JobCost,
+): { label: string; job: string; typical: string | null }[] {
+  const { summary, typical } = cost;
+  if (!summary) return [];
+  return ROWS.map(({ label, field, text }) => ({
+    label,
+    job: orNotRecorded(summary[field], text),
+    typical: typical ? orNotRecorded(typical[field], text) : null,
+  }));
+}
+
+// The cells of one row of the run table. A missing figure reads as not recorded.
+export function runCells(run: Run): {
+  time: string;
+  turns: string;
+  startCtx: string;
+  endCtx: string;
+  resumed: string;
+  cost: string;
+  stop: string;
+} {
+  let resumed = NOT_RECORDED;
+  if (typeof run.resumed === "boolean") resumed = run.resumed ? "yes" : "no";
+  return {
+    time: orNotRecorded(run.secs, formatSecs),
+    turns: orNotRecorded(run.turns, countText),
+    startCtx: orNotRecorded(run.start_ctx, formatTokens),
+    endCtx: orNotRecorded(run.end_ctx, formatTokens),
+    resumed,
+    cost: runCost(run),
+    stop: !run.stop || run.stop === "done" ? "" : run.stop,
+  };
+}
+
+// The job's cost against the typical one. Null without a typical cost, without a price, or when
+// an unpriced run leaves the total partial.
+export function costRatio(cost: JobCost): { text: string; high: boolean } | null {
+  const typical = cost.typical?.total_micro_usd;
+  if (!typical || typical <= 0 || cost.total_micro_usd <= 0 || cost.unpriced > 0) return null;
+  // The colour follows the figure on screen, so 1.46 reads 1.5x and is marked.
+  const shown = Math.round((cost.total_micro_usd / typical) * 10) / 10;
+  return {
+    text: `${shown.toFixed(1)}x the typical ${formatUsd(typical)}`,
+    high: shown >= HIGH_RATIO,
+  };
+}
+
+// Says which jobs the typical figures come from.
+export function comparedWith(cost: JobCost): string {
+  const { typical } = cost;
+  if (!typical) return "Not enough finished jobs to compare yet";
+  if (typical.min_lines === null || typical.max_lines === null) {
+    return `Compared with all ${countText(typical.jobs)} merged jobs`;
+  }
+  const range = `${countText(typical.min_lines)} to ${countText(typical.max_lines)}`;
+  return `Compared with ${countText(typical.jobs)} merged jobs of ${range} changed lines`;
 }
 
 // The caveats under the chart, only the ones that apply.

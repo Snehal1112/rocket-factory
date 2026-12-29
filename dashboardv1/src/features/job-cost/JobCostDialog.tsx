@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { useJobCost } from "@/api/hooks";
 import type { JobCost } from "@/api/types";
-import { type CostView, costBars, costNotes, costTotal } from "@/lib/job-cost";
+import { type CostView, costBars, costNotes } from "@/lib/job-cost";
 import { Button } from "@/ui/button";
 import { Dialog } from "@/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/ui/tabs";
 import { CostChart } from "./CostChart";
+import { CostCompare, CostHeader } from "./CostCompare";
+import { CostRuns, CostSetbacks } from "./CostRuns";
 
 type Props = {
   project: string | null;
@@ -31,7 +33,8 @@ function Body({ cost, live }: { cost: JobCost; live: boolean }) {
   const current = VIEWS.find((item) => item.value === view) ?? VIEWS[0];
   return (
     <>
-      <p className="mt-1 text-lg font-semibold tabular-nums">{costTotal(cost)}</p>
+      <CostHeader cost={cost} />
+      <CostCompare cost={cost} />
       <Tabs
         value={view}
         onValueChange={(value) => isCostView(value) && setView(value)}
@@ -44,7 +47,7 @@ function Body({ cost, live }: { cost: JobCost; live: boolean }) {
             </TabsTrigger>
           ))}
         </TabsList>
-        <TabsContent value={view} className="max-h-[60vh] overflow-auto">
+        <TabsContent value={view} className="overflow-x-auto">
           {bars.length === 0 ? (
             <p className="py-3 text-muted-foreground">No price for this job.</p>
           ) : (
@@ -52,6 +55,8 @@ function Body({ cost, live }: { cost: JobCost; live: boolean }) {
           )}
         </TabsContent>
       </Tabs>
+      {cost.summary ? <CostRuns runs={cost.runs} /> : null}
+      <CostSetbacks setbacks={cost.setbacks} />
       <div className="mt-3 grid gap-1 text-xs text-muted-foreground">
         {costNotes(cost, live).map((note) => (
           <p key={note}>{note}</p>
@@ -72,7 +77,7 @@ export function JobCostDialog({ project, jobId, live, onClose }: Props) {
       title={`Job ${jobId} cost`}
       // Anchored at the top, so the tabs stay put when a shorter chart shrinks the dialog. A tab
       // that moves under the mouse turns its click into a backdrop click, which closes the dialog.
-      className="mt-[6vh] max-h-[88vh] max-w-2xl"
+      className="mt-[6vh] max-h-[88vh] max-w-4xl overflow-y-auto"
     >
       {query.isPending ? <p className="mt-3 text-muted-foreground">Loading the cost...</p> : null}
       {query.isError ? (

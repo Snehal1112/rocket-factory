@@ -4,6 +4,7 @@ import type {
   changedFileSchema,
   changeMessageSchema,
   changesSchema,
+  costSummarySchema,
   costsSchema,
   draftCardSchema,
   jobCostSchema,
@@ -21,6 +22,7 @@ export type SpecCard = z.output<typeof specCardSchema>;
 export type DraftCard = z.output<typeof draftCardSchema>;
 export type ParkView = z.output<typeof parkSchema>;
 export type JobCost = z.output<typeof jobCostSchema>;
+export type CostSummary = z.output<typeof costSummarySchema>;
 export type Changes = z.output<typeof changesSchema>;
 export type ChangedFile = z.output<typeof changedFileSchema>;
 export type ChangeMessage = z.output<typeof changeMessageSchema>;

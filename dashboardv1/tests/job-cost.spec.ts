@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { jobCostSchema } from "@/api/schemas";
 import type { JobCost } from "@/api/types";
-import { costBars, costNotes, costTotal, formatUsd } from "@/lib/job-cost";
+import {
+  comparedWith,
+  compareRows,
+  costBars,
+  costNotes,
+  costRatio,
+  costTotal,
+  formatUsd,
+  runCells,
+} from "@/lib/job-cost";
 
 // role, round, model, [input, cache_write, cache_read, output] in tokens, the same in micro-dollars.
 const RUNS = [
@@ -173,5 +183,105 @@ describe("job cost bars", () => {
       "2 log lines could not be read.",
     ]);
     expect(costNotes({ ...job144(), unpriced: 1 }, false)[1]).toBe("1 run has no known price.");
+  });
+});
+
+const SUMMARY = {
+  lines: 1073,
+  runs: 13,
+  rounds: 2,
+  turns: 120,
+  secs: 960,
+  builder_micro_usd: 2_100_000,
+  reviewer_micro_usd: 900_000,
+  security_micro_usd: 0,
+  total_micro_usd: 3_000_000,
+};
+
+const TYPICAL = { ...SUMMARY, jobs: 18, min_lines: 500, max_lines: 2000, lines: 940, secs: 30 };
+
+describe("job cost comparison", () => {
+  it("the_ratio_is_marked_from_one_and_a_half", () => {
+    const cost = (total: number, typical: number) =>
+      jobCostSchema.parse({
+        total_micro_usd: total,
+        typical: { jobs: 5, total_micro_usd: typical },
+      });
+    expect(costRatio(cost(1_400_000, 1_000_000))).toEqual({
+      text: "1.4x the typical $1.00",
+      high: false,
+    });
+    expect(costRatio(cost(1_500_000, 1_000_000))?.high).toBe(true);
+    expect(costRatio(cost(1_500_000, 0))).toBeNull();
+  });
+
+  it("the_colour_follows_the_shown_ratio", () => {
+    const cost = jobCostSchema.parse({
+      total_micro_usd: 1_460_000,
+      typical: { jobs: 5, total_micro_usd: 1_000_000 },
+    });
+    expect(costRatio(cost)).toEqual({ text: "1.5x the typical $1.00", high: true });
+  });
+
+  it("a_partial_total_has_no_ratio", () => {
+    const cost = jobCostSchema.parse({
+      total_micro_usd: 2_000_000,
+      unpriced: 1,
+      typical: { jobs: 5, total_micro_usd: 1_000_000 },
+    });
+    expect(costRatio(cost)).toBeNull();
+  });
+
+  it("the_comparison_is_named", () => {
+    const named = (typical: unknown) => comparedWith(jobCostSchema.parse({ typical }));
+    expect(named({ ...TYPICAL })).toBe(
+      "Compared with 18 merged jobs of 500 to 2,000 changed lines",
+    );
+    expect(named({ ...TYPICAL, jobs: 120, min_lines: null, max_lines: null })).toBe(
+      "Compared with all 120 merged jobs",
+    );
+    expect(named(null)).toBe("Not enough finished jobs to compare yet");
+  });
+
+  it("rows_show_not_recorded", () => {
+    const rows = compareRows(jobCostSchema.parse({ summary: { ...SUMMARY, secs: null } }));
+    expect(rows.map((row) => row.label)).toEqual([
+      "Changed lines",
+      "Agent runs",
+      "Review rounds",
+      "Turns",
+      "Agent time",
+      "Builder",
+      "Code review",
+      "Security review",
+    ]);
+    expect(rows.find((row) => row.label === "Agent time")?.job).toBe("not recorded");
+    expect(rows.every((row) => row.typical === null)).toBe(true);
+  });
+
+  it("rows_read_figures_for_both_columns", () => {
+    const rows = compareRows(jobCostSchema.parse({ summary: SUMMARY, typical: TYPICAL }));
+    const row = (label: string) => rows.find((item) => item.label === label);
+    expect(row("Changed lines")).toEqual({ label: "Changed lines", job: "1,073", typical: "940" });
+    expect(row("Agent time")).toEqual({ label: "Agent time", job: "16 min", typical: "30 s" });
+    expect(row("Builder")?.job).toBe("$2.10");
+    expect(row("Security review")?.job).toBe("$0.00");
+  });
+
+  it("a_run_without_the_new_fields_reads_not_recorded", () => {
+    const cells = runCells(run("builder", 1, "claude-sonnet-5-5", [1, 2, 3, 4], [5, 6, 7, 8]));
+    expect(cells).toEqual({
+      time: "not recorded",
+      turns: "not recorded",
+      startCtx: "not recorded",
+      endCtx: "not recorded",
+      resumed: "not recorded",
+      cost: "under $0.01",
+      stop: "",
+    });
+  });
+
+  it("an_old_reply_has_no_rows", () => {
+    expect(compareRows(jobCostSchema.parse({}))).toEqual([]);
   });
 });
