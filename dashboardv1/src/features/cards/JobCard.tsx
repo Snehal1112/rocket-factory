@@ -43,6 +43,7 @@ type Props = {
   onAction?: (action: CardAction, job: Job) => void;
   onPark: (jobId: string) => void;
   onCost: (jobId: string) => void;
+  onChanges: (jobId: string) => void;
 };
 
 const CHIP_STAGES = ["review", "approve", "needs-human", "merged"];
@@ -153,7 +154,7 @@ function Parked({ job, onPark }: Pick<Props, "job" | "onPark">) {
 }
 
 // One job on the board.
-export function JobCard({ job, now, specs, onAction, onPark, onCost }: Props) {
+export function JobCard({ job, now, specs, onAction, onPark, onCost, onChanges }: Props) {
   const stage = STAGES.find((candidate) => candidate.key === job.stage) ?? STAGES[0];
   const machineWait = (job.machine_wait ?? "").trim();
   const showAge = job.stage !== "merged" && job.stage !== "needs-human";
@@ -203,7 +204,7 @@ export function JobCard({ job, now, specs, onAction, onPark, onCost }: Props) {
       {started ? <Durations job={job} /> : null}
       {started ? <TokenBar job={job} /> : null}
       {started ? (
-        <p className="mt-[0.45rem]">
+        <p className="mt-[0.45rem] flex gap-[0.35rem]">
           <Button
             type="button"
             size="xs"
@@ -213,6 +214,17 @@ export function JobCard({ job, now, specs, onAction, onPark, onCost }: Props) {
           >
             Cost
           </Button>
+          {job.head ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              aria-label={`Changes of job ${job.id}`}
+              onClick={() => onChanges(job.id)}
+            >
+              Changes
+            </Button>
+          ) : null}
         </p>
       ) : null}
       {CHIP_STAGES.includes(job.stage) && !hasGates ? <ReviewChips job={job} /> : null}

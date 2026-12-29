@@ -1,6 +1,7 @@
 import { isSafeProject } from "@/lib/actions";
 import {
   budgetSchema,
+  changesSchema,
   jobCostSchema,
   parkSchema,
   parseObject,
@@ -10,6 +11,7 @@ import {
 } from "./schemas";
 import type {
   BudgetUsage,
+  Changes,
   JobCost,
   Mode,
   ParkView,
@@ -82,9 +84,17 @@ async function send(path: string, init: RequestInit): Promise<Response> {
   }
 }
 
-async function getJson(path: string): Promise<unknown> {
+// A reply that is not a JSON error body keeps its own text, for routes that answer in plain text.
+async function plainFailure(response: Response): Promise<ApiError> {
+  const copy = response.clone();
+  const error = await failure(response);
+  const message = error.code === "api_error" ? (await copy.text()).trim() : "";
+  return message === "" ? error : new ApiError("api_error", message, response.status);
+}
+
+async function getJson(path: string, plainErrors = false): Promise<unknown> {
   const response = await send(path, { cache: "no-store" });
-  if (!response.ok) throw await failure(response);
+  if (!response.ok) throw await (plainErrors ? plainFailure(response) : failure(response));
   return readJson(response);
 }
 
@@ -154,4 +164,14 @@ export async function fetchJobCost(
 ): Promise<JobCost> {
   const path = `${projectBase(mode, project)}/jobs/${encodeURIComponent(id)}/cost`;
   return parseObject(jobCostSchema, await getJson(path));
+}
+
+// The route answers an error in plain text, such as "No changes recorded for this job".
+export async function fetchChanges(
+  mode: Mode,
+  project: string | null,
+  id: string,
+): Promise<Changes> {
+  const path = `${projectBase(mode, project)}/jobs/${encodeURIComponent(id)}/changes`;
+  return parseObject(changesSchema, await getJson(path, true));
 }

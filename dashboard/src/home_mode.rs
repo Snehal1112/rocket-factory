@@ -10,9 +10,10 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::changes::load_changes;
 use crate::paths::Paths;
 use crate::server::{
-    api_cost, api_park, json_reply, state_reply, HomeState, Project, Reply, Request,
+    api_changes, api_cost, api_park, json_reply, state_reply, HomeState, Project, Reply, Request,
     DASHBOARD_VERSION,
 };
 
@@ -368,6 +369,22 @@ fn project_park(home: &HomeState, name: &str, id: &str) -> Reply {
     }
 }
 
+/// The changes of one job, read from the project's repository on the base branch the API reports.
+fn project_changes(home: &HomeState, name: &str, id: &str) -> Reply {
+    let entry = match find_project(home, name) {
+        Ok(entry) => entry,
+        Err(reply) => return reply,
+    };
+    let (Some(paths), Some(repo)) = (project_paths(&entry), str_field(&entry, "repo")) else {
+        return crate::server::text(404, "No changes recorded for this job");
+    };
+    let base_branch = str_field(&entry, "baseBranch")
+        .unwrap_or_else(|| factory_core::Config::default().base_branch);
+    api_changes(&paths.board, |board| {
+        load_changes(&paths, board, Path::new(&repo), &base_branch, id)
+    })
+}
+
 fn project_cost(home: &HomeState, name: &str, id: &str) -> Reply {
     let entry = match find_project(home, name) {
         Ok(entry) => entry,
@@ -524,6 +541,13 @@ pub fn route(home: &HomeState, request: &Request, path: &str, now: f64) -> Optio
                 wrong_method()
             }
         }
+        [_, "jobs", id, "changes"] if valid_job_id(id) => {
+            if is_get {
+                project_changes(home, name, id)
+            } else {
+                wrong_method()
+            }
+        }
         [_, "jobs", id, action @ ("approve" | "rework" | "cancel" | "retry")]
             if valid_job_id(id) =>
         {
@@ -545,6 +569,7 @@ pub fn route(home: &HomeState, request: &Request, path: &str, now: f64) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::server::test_repo::{commit_file, init_repo, job_board};
     use crate::server::{route_request, App, Request};
     use serde_json::{json, Value};
     use std::sync::{Arc, Mutex};
@@ -664,7 +689,7 @@ mod tests {
         let projects = json!([
             {"name": "zeta", "repo": "/r/zeta", "preset": "rust", "baseBranch": "main", "status": "disabled",
              "reason": "project.toml is broken", "stateDir": null, "jobsDir": null, "activeJob": null},
-            {"name": "alpha", "repo": "/r/alpha", "preset": "rust", "baseBranch": "main", "status": "ready",
+            {"name": "alpha", "repo": repo.path().join("checkout"), "preset": "rust", "baseBranch": "main", "status": "ready",
              "reason": null, "stateDir": state, "jobsDir": repo.path().join("jobs"), "activeJob": null}
         ]);
         let fake = fake_api(projects, post_status, post_body);
@@ -809,6 +834,47 @@ mod tests {
         assert_eq!(get(&s.app, "/api/projects/alpha/jobs/002/cost").status, 404);
         // A project that cannot take work has no job folders.
         assert_eq!(get(&s.app, "/api/projects/zeta/jobs/001/cost").status, 404);
+        assert_eq!(good_post(&s.app, url, b"{}").status, 405);
+        Ok(())
+    }
+
+    #[test]
+    fn the_changes_route_reads_the_project_repo() -> TestResult {
+        let s = setup()?;
+        let url = "/api/projects/alpha/jobs/001/changes";
+        // A project whose checkout is no repository is an error, not an empty change.
+        let board = s._repo.path().join("state/board.json");
+        std::fs::write(&board, job_board("needs-human", "abc1234"))?;
+        std::fs::create_dir(s._repo.path().join("checkout"))?;
+        assert_eq!(get(&s.app, url).status, 500);
+        let (git, base) = init_repo(&s._repo.path().join("checkout"), "main")?;
+        let head = commit_file(&git, "factory/x", Some(&base), "a.txt")?;
+        std::fs::write(&board, job_board("needs-human", &head))?;
+        let reply = get(&s.app, url);
+        assert_eq!(reply.status, 200);
+        let json: Value = serde_json::from_slice(&reply.body)?;
+        assert_eq!(json["source"], "branch");
+        assert_eq!(json["files"][0]["path"], "a.txt");
+        let text = String::from_utf8_lossy(&reply.body);
+        let repo = s._repo.path().to_string_lossy().to_string();
+        assert!(!text.contains(TOKEN) && !text.contains(&repo));
+        assert_eq!(
+            get(&s.app, "/api/projects/nope/jobs/001/changes").status,
+            404
+        );
+        assert_eq!(
+            get(&s.app, "/api/projects/alpha/jobs/zz/changes").status,
+            404
+        );
+        assert_eq!(
+            get(&s.app, "/api/projects/alpha/jobs/002/changes").status,
+            404
+        );
+        // A project that cannot take work has no job folders.
+        assert_eq!(
+            get(&s.app, "/api/projects/zeta/jobs/001/changes").status,
+            404
+        );
         assert_eq!(good_post(&s.app, url, b"{}").status, 405);
         Ok(())
     }

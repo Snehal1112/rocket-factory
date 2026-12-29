@@ -19,6 +19,7 @@ function renderBoard(raw: Record<string, unknown>, project: string | null = null
       onAction={() => {}}
       onPark={() => {}}
       onCost={() => {}}
+      onChanges={() => {}}
     />,
   );
 }
@@ -44,6 +45,7 @@ function boardOf(jobs: unknown[]) {
       onAction={() => {}}
       onPark={() => {}}
       onCost={() => {}}
+      onChanges={() => {}}
     />
   );
 }

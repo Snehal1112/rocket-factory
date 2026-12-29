@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::changes::{load_root_changes, ChangesLoad};
 use crate::embedded_ui;
 use crate::events::{pump, Registry, Tailer, LOG_WINDOW_BYTES};
 use crate::home_mode;
 use crate::job_cost::{load_cost, CostLoad};
+use crate::model::Board;
 use crate::park::{load_park, ParkReply};
 use crate::paths::Paths;
 use crate::state::{build_draft_cards, build_state, load_board, DEFAULT_DRAFT_STALE_SECS};
@@ -53,6 +55,8 @@ pub struct Project {
     pub registry: Mutex<Registry>,
     /// Seconds without a change before a draft shows as stale.
     pub draft_stale_secs: f64,
+    /// The checkout of a `--root` project, where its repository and project config are.
+    pub root: Option<PathBuf>,
 }
 
 impl Project {
@@ -61,6 +65,7 @@ impl Project {
             paths,
             registry: Mutex::new(Registry::new()),
             draft_stale_secs: DEFAULT_DRAFT_STALE_SECS,
+            root: None,
         }
     }
 
@@ -113,7 +118,10 @@ pub struct App {
 impl App {
     pub fn for_root(root: &Path) -> App {
         App {
-            mode: Mode::Root(Arc::new(Project::new(Paths::for_root(root)))),
+            mode: Mode::Root(Arc::new(Project {
+                root: Some(root.to_path_buf()),
+                ..Project::new(Paths::for_root(root))
+            })),
             ui: Ui::Classic,
             assets: embedded_ui::ASSETS,
         }
@@ -349,6 +357,14 @@ pub fn route_request(app: &App, request: &Request, port: u16, now: f64) -> Reply
         if let Some(id) = job_route.and_then(|rest| rest.strip_suffix("/cost")) {
             return api_cost(&project.paths, id);
         }
+        if let (Some(id), Some(root)) = (
+            job_route.and_then(|rest| rest.strip_suffix("/changes")),
+            &project.root,
+        ) {
+            return api_changes(&project.paths.board, |board| {
+                load_root_changes(&project.paths, board, root, id)
+            });
+        }
     }
     match path {
         "/healthz" => text(200, "ok"),
@@ -414,6 +430,22 @@ pub fn api_cost(paths: &Paths, id: &str) -> Reply {
         CostLoad::Found(view) => json_reply(200, &view),
         CostLoad::Unknown => text(404, "no such job"),
         CostLoad::Unreadable => text(500, "cannot read the cost log"),
+    }
+}
+
+/// The changes of one job. `load` gets the board of the project at `board_path` and reads the repository.
+pub fn api_changes(board_path: &Path, load: impl FnOnce(&Board) -> ChangesLoad) -> Reply {
+    let (board, _) = load_board(board_path);
+    match load(&board) {
+        ChangesLoad::Found(view) => json_reply(200, &view),
+        ChangesLoad::NotRecorded => text(404, "No changes recorded for this job"),
+        ChangesLoad::Gone => text(
+            404,
+            "The commit for this job is no longer in the repository",
+        ),
+        ChangesLoad::BaseMissing => text(500, "The base branch is not in the repository"),
+        ChangesLoad::Unreadable => text(500, "cannot read the repository"),
+        ChangesLoad::BadConfig => text(500, "cannot read the project config"),
     }
 }
 
@@ -521,8 +553,54 @@ pub fn serve(server: tiny_http::Server, app: Arc<App>, port: u16) {
     }
 }
 
+/// Git repositories and boards for the tests of the changes route.
+#[cfg(test)]
+pub mod test_repo {
+    use std::path::Path;
+
+    type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+    /// A repository in `dir` whose first commit is on `base`. Returns the repository and that commit.
+    pub fn init_repo(dir: &Path, base: &str) -> TestResult<(git2::Repository, String)> {
+        let mut opts = git2::RepositoryInitOptions::new();
+        opts.initial_head(base);
+        let git = git2::Repository::init_opts(dir, &opts)?;
+        let sha = commit_file(&git, base, None, "base.txt")?;
+        Ok((git, sha))
+    }
+
+    /// Commits a file on `branch` on top of `parent`, or as the first commit.
+    pub fn commit_file(
+        git: &git2::Repository,
+        branch: &str,
+        parent: Option<&str>,
+        path: &str,
+    ) -> TestResult<String> {
+        let parent = parent
+            .map(|sha| git.find_commit(git2::Oid::from_str(sha)?))
+            .transpose()?;
+        let base_tree = parent.as_ref().map(|p| p.tree()).transpose()?;
+        let mut builder = git.treebuilder(base_tree.as_ref())?;
+        builder.insert(path, git.blob(b"one\n")?, 0o100644)?;
+        let tree = git.find_tree(builder.write()?)?;
+        let sig = git2::Signature::now("t", "t@t")?;
+        let parents: Vec<&git2::Commit> = parent.iter().collect();
+        let name = format!("refs/heads/{branch}");
+        let id = git.commit(Some(&name), &sig, &sig, "work", &tree, &parents)?;
+        Ok(id.to_string())
+    }
+
+    /// A board with job 001 in `stage` and the given `head`.
+    pub fn job_board(stage: &str, head: &str) -> String {
+        format!(
+            r#"{{"jobs":[{{"id":"001","dir":"d","slug":"s","created":"2026-10-13","feature":"f","branch":"b","stage":"{stage}","round":0,"stage_since":1.0,"reviews":{{}},"head":"{head}"}}]}}"#
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::test_repo::{commit_file, init_repo, job_board};
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpStream;
@@ -961,6 +1039,131 @@ mod tests {
             route(&app, "POST", "/api/jobs/001/cost", host, 1, 5.0).status,
             405
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_changes_route_answers_in_root_mode() -> TestResult {
+        let (dir, app) = app_with_board(None)?;
+        let (git, base) = init_repo(dir.path(), "main")?;
+        let head = commit_file(&git, "factory/x", Some(&base), "a.txt")?;
+        let board = dir.path().join(".superpowers/factory/board.json");
+        std::fs::write(&board, job_board("needs-human", &head))?;
+        let host = Some("127.0.0.1:1");
+        let ok = route(&app, "GET", "/api/jobs/001/changes?x=1", host, 1, 5.0);
+        assert_eq!(ok.status, 200);
+        assert_eq!(ok.content_type, "application/json");
+        let json: serde_json::Value = serde_json::from_slice(&ok.body)?;
+        assert_eq!(json["source"], "branch");
+        assert_eq!(json["commit"], head[..7]);
+        assert_eq!(json["omitted"], 0);
+        let file = &json["files"][0];
+        assert_eq!(file["path"], "a.txt");
+        assert_eq!(file["status"], "added");
+        assert!(file["old_path"].is_null());
+        assert_eq!(file["patch"], "@@ -0,0 +1 @@\n+one\n");
+        assert_eq!(
+            (file["added"].as_u64(), file["removed"].as_u64()),
+            (Some(1), Some(0))
+        );
+        assert_eq!(
+            (&file["binary"], &file["cut"]),
+            (&false.into(), &false.into())
+        );
+        let text = String::from_utf8_lossy(&ok.body);
+        assert!(!text.contains(&dir.path().to_string_lossy().to_string()));
+        for id in ["002", "zz"] {
+            let reply = route(
+                &app,
+                "GET",
+                &format!("/api/jobs/{id}/changes"),
+                host,
+                1,
+                5.0,
+            );
+            assert_eq!(reply.status, 404, "{id}");
+            assert_eq!(reply.body, b"No changes recorded for this job");
+        }
+        assert_eq!(
+            route(&app, "POST", "/api/jobs/001/changes", host, 1, 5.0).status,
+            405
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn root_mode_uses_the_configured_base_branch() -> TestResult {
+        let (dir, app) = app_with_board(None)?;
+        // The repository has no `main`, so a hardcoded base branch would find nothing.
+        let (git, base) = init_repo(dir.path(), "trunk")?;
+        let head = commit_file(&git, "factory/x", Some(&base), "a.txt")?;
+        let board = dir.path().join(".superpowers/factory/board.json");
+        std::fs::write(&board, job_board("needs-human", &head))?;
+        let host = Some("127.0.0.1:1");
+        let before = route(&app, "GET", "/api/jobs/001/changes", host, 1, 5.0);
+        assert_eq!(before.status, 500);
+        assert_eq!(before.body, b"The base branch is not in the repository");
+        let config = dir.path().join(".claude/factory");
+        std::fs::create_dir_all(&config)?;
+        std::fs::write(config.join("config.toml"), "base_branch = \"trunk\"\n")?;
+        let reply = route(&app, "GET", "/api/jobs/001/changes", host, 1, 5.0);
+        assert_eq!(reply.status, 200);
+        let json: serde_json::Value = serde_json::from_slice(&reply.body)?;
+        assert_eq!(json["files"][0]["path"], "a.txt");
+        Ok(())
+    }
+
+    #[test]
+    fn a_commit_that_is_gone_answers_404_with_its_own_text() -> TestResult {
+        let (dir, app) = app_with_board(None)?;
+        init_repo(dir.path(), "main")?;
+        let board = dir.path().join(".superpowers/factory/board.json");
+        std::fs::write(&board, job_board("needs-human", &"0".repeat(40)))?;
+        let reply = route(
+            &app,
+            "GET",
+            "/api/jobs/001/changes",
+            Some("127.0.0.1:1"),
+            1,
+            5.0,
+        );
+        assert_eq!(reply.status, 404);
+        assert_eq!(
+            reply.body,
+            b"The commit for this job is no longer in the repository"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_broken_project_config_is_an_error() -> TestResult {
+        let (dir, app) = app_with_board(Some(JOB))?;
+        let config = dir.path().join(".claude/factory");
+        std::fs::create_dir_all(&config)?;
+        std::fs::write(config.join("config.toml"), "base_branch = [\n")?;
+        let reply = route(
+            &app,
+            "GET",
+            "/api/jobs/001/changes",
+            Some("127.0.0.1:1"),
+            1,
+            5.0,
+        );
+        assert_eq!(reply.status, 500);
+        assert_eq!(reply.body, b"cannot read the project config");
+        Ok(())
+    }
+
+    #[test]
+    fn the_state_reply_carries_head_and_base() -> TestResult {
+        let board = r#"{"jobs":[{"id":"001","dir":"d","slug":"s","created":"2026-10-13","feature":"f","branch":"b","stage":"build","round":0,"stage_since":1.0,"reviews":{},"head":"abc1234","base":"def5678"},{"id":"002","dir":"e","slug":"s","created":"2026-10-13","feature":"f","branch":"b","stage":"spec","round":0,"stage_since":1.0,"reviews":{}}]}"#;
+        let (_dir, app) = app_with_board(Some(board))?;
+        let reply = route(&app, "GET", "/api/state", Some("127.0.0.1:1"), 1, 5.0);
+        let json: serde_json::Value = serde_json::from_slice(&reply.body)?;
+        assert_eq!(json["jobs"][0]["head"], "abc1234");
+        assert_eq!(json["jobs"][0]["base"], "def5678");
+        let bare = json["jobs"][1].as_object().ok_or("job object")?;
+        assert!(!bare.contains_key("head") && !bare.contains_key("base"));
         Ok(())
     }
 

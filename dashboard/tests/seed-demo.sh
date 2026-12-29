@@ -79,6 +79,27 @@ cat >"$sdd/2026-10-13-003-demo/park.json" <<JSON
   "text":"## cargo test -j4 -p factory-engine (exit 101)\nrunning 3 tests\ntest ports::tests::usage_line_has_the_counters ... ok\ntest ports::tests::a_killed_run_names_its_stop_reason ... FAILED\n\nfailures:\n\n---- ports::tests::a_killed_run_names_its_stop_reason stdout ----\nthread 'ports::tests::a_killed_run_names_its_stop_reason' panicked at src/ports.rs:171:9:\nassertion \`left == right\` failed\n  left: \"done\"\n right: \"budget-stop\"\n\nerror: test failed, to rerun pass \`-p factory-engine --lib\`"}]}
 JSON
 
+# Job 003 has a branch with two changed files, for a look at the Changes drawer. A root that is
+# already a repository without that branch is left alone, so the card shows no Changes button.
+demo_git() { git -C "$root" -c user.name=demo -c user.email=demo@example.com "$@"; }
+branch="factory/003-demo"
+if [ ! -e "$root/.git" ]; then
+  demo_git init -q -b main
+  printf 'one\ntwo\n' >"$root/demo.txt"
+  demo_git add demo.txt
+  demo_git commit -q -m "Add the demo file"
+  demo_git checkout -q -b "$branch"
+  printf 'one\ntwo changed\nthree\n' >"$root/demo.txt"
+  printf 'new file\n' >"$root/notes.txt"
+  demo_git add demo.txt notes.txt
+  demo_git commit -q -m "Rename the environment variables panel"
+  demo_git checkout -q main
+fi
+if head3="$(demo_git rev-parse -q --verify "refs/heads/$branch")"; then
+  sed -e "s/{\"id\":\"003\",/{\"id\":\"003\",\"head\":\"$head3\",/" "$data/board.json" >"$data/board.json.tmp"
+  mv "$data/board.json.tmp" "$data/board.json"
+fi
+
 # Job 003 has eight logged agent runs, for a look at the cost chart. They cost $2.93 together.
 cat >"$sdd/2026-10-13-003-demo/usage.jsonl" <<'JSONL'
 {"job":"003","role":"builder","round":1,"provider":"claude","model":"claude-sonnet-5-5","usage_v":4,"input":52,"cache_creation":77989,"cache_read":1621813,"output":21760}

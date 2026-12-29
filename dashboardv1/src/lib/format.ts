@@ -103,6 +103,11 @@ export function formatTokens(count: number): string {
   return String(Math.round(n));
 }
 
+// A whole number with a comma between thousands, such as 1,834.
+export function thousands(value: number): string {
+  return value.toLocaleString("en-US");
+}
+
 export function plural(count: number, one: string, many: string): string {
   return count === 1 ? one : many;
 }

@@ -32,7 +32,7 @@ describe("facts box", () => {
 
   it("a_spec_stage_job_hides_the_facts_box", () => {
     const job = makeJob({ stage: "spec", branch: "factory/001-x" });
-    render(<JobCard job={job} now={0} onPark={() => {}} onCost={() => {}} />);
+    render(<JobCard job={job} now={0} onPark={() => {}} onCost={() => {}} onChanges={() => {}} />);
     expect(screen.queryByText("Branch and files")).toBeNull();
   });
 });

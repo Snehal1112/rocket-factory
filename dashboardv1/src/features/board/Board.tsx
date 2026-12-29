@@ -12,10 +12,11 @@ type Props = {
   onAction: (action: CardAction, job: Job) => void;
   onPark: (jobId: string) => void;
   onCost: (jobId: string) => void;
+  onChanges: (jobId: string) => void;
 };
 
 // The summary line and the columns, one per stage, with a stray column for an unknown stage.
-export function Board({ state, project, onAction, onPark, onCost }: Props) {
+export function Board({ state, project, onAction, onPark, onCost, onChanges }: Props) {
   const columns = groupByStage(state.jobs, state.specs, state.drafts);
   const strays = columns.find((column) => column.key === STRAY_KEY)?.count ?? 0;
   return (
@@ -32,6 +33,7 @@ export function Board({ state, project, onAction, onPark, onCost }: Props) {
               onAction={project === null ? undefined : onAction}
               onPark={onPark}
               onCost={onCost}
+              onChanges={onChanges}
             />
           ))}
         </div>

@@ -281,6 +281,24 @@ export const jobCostSchema = z.object({
   skipped: count,
 });
 
+export const changedFileSchema = z.object({
+  path: text,
+  old_path: lenient(z.string().nullable()),
+  status: text.catch("modified"),
+  added: count,
+  removed: count,
+  binary: z.boolean().catch(false),
+  patch: text.catch(""),
+  cut: z.boolean().catch(false),
+});
+
+export const changesSchema = z.object({
+  source: text.catch(""),
+  commit: lenient(z.string().nullable()),
+  files: lenientList(changedFileSchema),
+  omitted: count,
+});
+
 export const projectSchema = z.object({
   name: text,
   status: text.catch("ready"),

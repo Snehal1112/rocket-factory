@@ -1032,6 +1032,7 @@ mod tests {
         "crates/factory-engine/src/tracker.rs",
         "crates/factory-engine/src/waivers.rs",
         "crates/factory-engine/src/work_source.rs",
+        "crates/factory-git/src/changes.rs",
         "crates/factory-git/src/commits.rs",
         "crates/factory-git/src/error.rs",
         "crates/factory-git/src/exclude.rs",

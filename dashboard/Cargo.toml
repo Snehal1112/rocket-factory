@@ -5,11 +5,14 @@ edition = "2021"
 description = "Local dashboard server for Rocket's software factory"
 
 [dependencies]
+factory-core = { path = "../crates/factory-core" }
+factory-git = { path = "../crates/factory-git" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tiny_http = "0.12"
 
 [dev-dependencies]
+git2 = { version = "0.19", default-features = false }
 tempfile = "3"
 
 [workspace]

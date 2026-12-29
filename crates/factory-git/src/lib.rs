@@ -1,5 +1,6 @@
 //! Git layer for the factory driver. Built on git2, never shells out to git.
 
+mod changes;
 mod commits;
 mod diff;
 mod error;
@@ -15,6 +16,7 @@ mod state;
 mod tip;
 mod worktree;
 
+pub use changes::{ChangeLimits, Changes, FileChange, FileStatus};
 pub use commits::{CommitInfo, Committed};
 pub use diff::{AddedLines, DiffCounts, DiffFiles};
 pub use error::{GitError, Result};

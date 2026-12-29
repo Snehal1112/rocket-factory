@@ -232,6 +232,20 @@ pub struct Job {
         skip_serializing_if = "Option::is_none"
     )]
     pub last_review: Option<LastReviewView>,
+    /// The sha the job branch was cut from, written by the driver. A bad value is dropped.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub base: Option<String>,
+    /// The sha of the last commit of the job, written by the driver. A bad value is dropped.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub head: Option<String>,
 }
 
 /// The part of the latest review the page shows.

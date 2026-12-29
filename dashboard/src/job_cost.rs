@@ -199,7 +199,7 @@ pub fn cost_view(text: &str) -> CostView {
 
 /// The text of the last `window` bytes of a regular file. A log longer than the window starts
 /// at a cut line, which is dropped and left as one unreadable line for the count.
-fn read_log(path: &Path, window: u64) -> std::io::Result<String> {
+pub fn read_log(path: &Path, window: u64) -> std::io::Result<String> {
     // The check comes before the open, because opening a FIFO would block.
     if !std::fs::metadata(path)?.is_file() {
         return Err(std::io::Error::other("not a regular file"));

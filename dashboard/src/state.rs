@@ -398,6 +398,8 @@ mod tests {
             spec_warning: None,
             provider: None,
             last_review: None,
+            base: None,
+            head: None,
         }
     }
 

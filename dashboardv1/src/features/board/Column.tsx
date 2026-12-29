@@ -13,10 +13,11 @@ type Props = {
   onAction?: (action: CardAction, job: Job) => void;
   onPark: (jobId: string) => void;
   onCost: (jobId: string) => void;
+  onChanges: (jobId: string) => void;
 };
 
 // One stage of the board: its heading, a count of every card and one page of the cards.
-export function Column({ column, now, specs, onAction, onPark, onCost }: Props) {
+export function Column({ column, now, specs, onAction, onPark, onCost, onChanges }: Props) {
   // The page the user chose. It stays when the lane shrinks, so the lane can grow back to it.
   const [page, setPage] = useState(1);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -63,6 +64,7 @@ export function Column({ column, now, specs, onAction, onPark, onCost }: Props) 
               onAction={onAction}
               onPark={onPark}
               onCost={onCost}
+              onChanges={onChanges}
             />
           ) : (
             <SpecCardView key={`spec-${card.spec.series_id}`} spec={card.spec} />

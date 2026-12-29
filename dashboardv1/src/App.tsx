@@ -9,6 +9,7 @@ import { ErrorBanner } from "@/features/banner/ErrorBanner";
 import { Board } from "@/features/board/Board";
 import { BudgetStrip } from "@/features/budget/BudgetStrip";
 import type { CardAction } from "@/features/cards/JobCard";
+import { ChangesDrawer } from "@/features/changes/ChangesDrawer";
 import { CommandsPanel } from "@/features/commands/CommandsPanel";
 import { CostsPanel } from "@/features/costs/CostsPanel";
 import { Header } from "@/features/header/Header";
@@ -63,6 +64,7 @@ export default function App() {
   const [request, setRequest] = useLocalState<ActionRequest | null>(null);
   const [parkId, setParkId] = useLocalState<string | null>(null);
   const [costId, setCostId] = useLocalState<string | null>(null);
+  const [changesId, setChangesId] = useLocalState<string | null>(null);
   const parkedJob = state.data?.jobs.find((job) => job.id === parkId);
   const costJob = state.data?.jobs.find((job) => job.id === costId);
   const act = (action: CardAction, job: Job) => {
@@ -94,6 +96,7 @@ export default function App() {
           onAction={act}
           onPark={setParkId}
           onCost={setCostId}
+          onChanges={setChangesId}
         />
       ) : null}
       {state.data && !disabled ? (
@@ -128,6 +131,14 @@ export default function App() {
           jobId={costId}
           live={costJob?.token_view?.live === true}
           onClose={() => setCostId(null)}
+        />
+      ) : null}
+      {changesId !== null ? (
+        <ChangesDrawer
+          key={changesId}
+          project={selected}
+          jobId={changesId}
+          onClose={() => setChangesId(null)}
         />
       ) : null}
       <CommandsPanel />

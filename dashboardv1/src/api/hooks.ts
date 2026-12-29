@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   detectMode,
   fetchBudget,
+  fetchChanges,
   fetchJobCost,
   fetchPark,
   fetchProjects,
@@ -75,6 +76,18 @@ export function usePark(project: string | null, id: string | null) {
     queryFn: () => fetchPark(mode ?? "root", project, id ?? ""),
     enabled: mode !== undefined && id !== null && (mode === "root" || project !== null),
     retry: false,
+  });
+}
+
+// The changes are read again every time the panel opens, because a job that is not merged moves on.
+export function useJobChanges(project: string | null, id: string) {
+  const mode = useMode().data;
+  return useQuery({
+    queryKey: ["job-changes", mode, project, id],
+    queryFn: () => fetchChanges(mode ?? "root", project, id),
+    enabled: mode !== undefined && (mode === "root" || project !== null),
+    retry: false,
+    staleTime: 0,
   });
 }
 

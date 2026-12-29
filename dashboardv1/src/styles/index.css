@@ -37,6 +37,16 @@
   --radius-xl: calc(var(--radius) + 4px);
   --font-sans: var(--font);
   --font-mono: var(--font);
+  --animate-drawer-in: drawer-in 200ms ease-out;
+
+  @keyframes drawer-in {
+    from {
+      transform: translateX(100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
 }
 
 @layer base {
