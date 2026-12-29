@@ -1,4 +1,9 @@
-# rocket-factory
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/lockup-reversed.svg">
+    <img src="assets/logo/lockup.svg" alt="rocket-factory" height="88">
+  </picture>
+</h1>
 
 [![CI](https://github.com/Snehal1112/rocket-factory/actions/workflows/ci.yml/badge.svg)](https://github.com/Snehal1112/rocket-factory/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Snehal1112/rocket-factory)](https://github.com/Snehal1112/rocket-factory/releases)

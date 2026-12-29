@@ -19,6 +19,7 @@ export function Header({ status, version }: { status: HeaderStatus; version: unk
   return (
     <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
       <div className="flex items-baseline gap-2.5">
+        <img src="favicon.svg" alt="" className="size-7 self-center" />
         <h1 className="m-0 text-[22px] leading-none font-semibold tracking-[-0.025em] md:text-[27px]">
           Rocket <span className="text-brand">Factory</span>
         </h1>
