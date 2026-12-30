@@ -17,6 +17,7 @@ The fix is to run the check on the Cargo files of a mixed diff too. The job stil
 | `Engine::risk_in` (`crates/factory-engine/src/cargo_risk.rs`) | Returns all risky paths with no note unless every one is `cargo_clearable` |
 | Park reason (`review.rs`, `risky_summary`) | `risk_summary(&risk.risky, ..)`, never the note |
 | Gate line (`review.rs`, `risk_line`) | A risky diff drops the note |
+| `risky-paths.txt` (`review.rs`) | Holds `risk.risky` from the first risky review. This job changes its content to every changed path that matches `risk_paths` |
 | Park card (`park.rs`, `risk_part`) | Already appends the note when there is one |
 | `outside_note` (`cargo_risk.rs`) | Lists every outside crate, 45 names in job 123, on one line |
 
@@ -123,5 +124,5 @@ Keeping an approval across re-parks and shortening the risky list each get their
 ## Decisions
 
 - What should the park message do in a mixed diff? Options: run the check and report it, only say it was skipped, list triggers and Cargo files separately. Chosen: run the check and report it. Decided by: user
-- Where does the result show? Chosen: the park reason, the gate line and the existing Risk part. Decided by: call
+- Where does the result show? Options: the park reason, gate line and Risk part; only the Risk part; the reason and Risk part without the gate line. Chosen: all three. Decided by: user
 - Where is the crate list cut? Options: only the park reason and gate line, nowhere, everywhere at 5 names. Chosen: only the park reason and gate line, at 5 names; the ledger and the card keep every name. Decided by: user
