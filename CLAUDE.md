@@ -18,6 +18,7 @@ cargo test -j4 -p factory-cli --test e2e         # one integration test file
 cargo test -j4 -p factory-core <test_name>       # one test
 cargo build -j4 -p factory-cli                   # binary: target/debug/factory
 cargo test -j4 -p factory-supervisor             # factoryd
+./scripts/clean-build.sh                         # clears old build files after a version change; stop factoryd first
 cargo run -j4 --manifest-path dashboard/Cargo.toml -- --root <checkout> --port 8765   # dashboard, one project
 cargo run -j4 --manifest-path dashboard/Cargo.toml -- --home ~/.factory --port 8765     # dashboard, every project via factoryd's API
 ```

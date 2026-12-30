@@ -35,3 +35,21 @@ sysinfo = { version = "=0.38.4", default-features = false, features = ["system"]
 sha2 = "=0.10.9"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "registry", "fmt", "std"] }
+
+# Line tables are enough for panic backtraces and make the test binaries much
+# smaller. `cargo test` uses this profile too.
+[profile.dev]
+debug = "line-tables-only"
+
+# Dependencies get no debug information.
+[profile.dev.package."*"]
+debug = false
+
+# Full debug information for a debugger: `cargo build --profile debugging`.
+[profile.debugging]
+inherits = "dev"
+debug = true
+
+# Without this, dependencies inherit the `dev` setting above.
+[profile.debugging.package."*"]
+debug = true

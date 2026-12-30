@@ -107,6 +107,10 @@ cargo build -j4 --manifest-path dashboard/Cargo.toml
 
 Always use `-j4`. Do not use `--workspace` or `--all`.
 
+A normal build keeps only line numbers for backtraces, which keeps `target/` small. To use a debugger, build with `cargo build -j4 --profile debugging -p factory-cli`. The program is then in `target/debugging/`.
+
+`target/` grows with every version change. To clear the old files, stop `factoryd` and run `./scripts/clean-build.sh`.
+
 You get three programs:
 
 | Program | Path |

@@ -9,6 +9,7 @@ The pattern comes from rocket-mem and the release playbook in the knowledge base
 | File | What it does |
 |---|---|
 | `scripts/release.sh` | Runs the CI gate, bumps the version, commits, creates and verifies the signed tag, pushes. |
+| `scripts/clean-build.sh` | Clears the build files of old versions and builds `factory` and `factoryd` again. Run it after a release. |
 | `scripts/live-smoke.sh` | Runs a tiny job through the real `claude` or `codex` and fails unless it merges. Run it before `release.sh`. |
 | `cliff.toml` | git-cliff config for the release notes. |
 | `.github/workflows/ci.yml` | fmt, clippy `-D warnings` and tests for the driver crates and the dashboard. |
@@ -77,6 +78,15 @@ The script does this, in order:
 7. Sets the new version in `Cargo.toml` and `dashboard/Cargo.toml`, refreshes both lockfiles, runs `factory plugin sync` to regenerate `plugins/factory/.claude-plugin/plugin.json` with the new version, and commits them all as `chore: bump version to vX.Y.Z`. The script makes this commit itself, so it does not use the commit skill.
 8. Runs `git tag -s`, then `git tag -v`. Without `Good signature` it deletes the tag and stops.
 9. Pushes the branch and the tag and prints the Actions link.
+
+Each version change leaves a full set of old build files in `target/`. After the release, when no factory job is running, stop `factoryd` and clear them:
+
+```bash
+factoryd stop
+./scripts/clean-build.sh
+```
+
+The script refuses to run while a program from `target/debug` is running. Start `factoryd` again afterwards.
 
 Users pick up a release with `claude plugin update factory@rocket-factory`.
 
