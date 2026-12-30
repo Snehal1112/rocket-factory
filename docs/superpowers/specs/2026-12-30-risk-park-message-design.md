@@ -18,7 +18,7 @@ The fix is to run the check on the Cargo files of a mixed diff too. The job stil
 | Park reason (`review.rs`, `risky_summary`) | `risk_summary(&risk.risky, ..)`, never the note |
 | Gate line (`review.rs`, `risk_line`) | A risky diff drops the note |
 | Park card (`park.rs`, `risk_part`) | Already appends the note when there is one |
-| `outside_note` (`cargo_risk.rs`) | Lists every outside crate, 45 names in job 123 |
+| `outside_note` (`cargo_risk.rs`) | Lists every outside crate, 45 names in job 123, on one line |
 
 ## Non-goals
 
@@ -48,19 +48,25 @@ The gate `risky.iter().all(cargo_clearable)` becomes "at least one risky path is
 
 ### 2. The park reason and the gate line
 
-When a risky diff has a note, the reason and the gate detail end with `; <note>`.
+When a risky diff has a note, the reason and the gate detail end with `; <short note>`, where the short note is described in section 3.
 
 ```
 risky diff: risky paths (1): crates/factory-core/src/resolve.rs; cargo lock check: no outside code changed, Cargo files are not risky
 ```
 
-`risk_line` keeps its signature, and its third argument is renamed from `cleared_by_lock` to `note`. A risky result is `risky: <paths>` plus `; <note>` when there is one. The pass cases are unchanged. A small function in `review.rs`, `risk_reason(risky: &[String], note: Option<&str>, cfg: &Config) -> String`, builds `risky_summary` so it can be tested.
+`risk_line` keeps its signature, and its third argument is renamed from `cleared_by_lock` to `note`. A risky result is `risky: <paths>` plus `; <short note>` when there is one. The pass cases are unchanged. The doc comment that says the note is ignored for a risky diff, and the assertion of `risk_line_cleared_by_lock_says_so` that pins it, are updated. A small function in `review.rs`, `risk_reason(risky: &[String], note: Option<&str>, cfg: &Config) -> String`, builds `risky_summary` so it can be tested.
 
-`risk_part` needs no change: its list shrinks with `Risk::risky` and it already appends the note. `risky-paths.txt` records the shorter list, so cleared files are not reported as risky paths.
+`risk_part` needs no change: its list shrinks with `Risk::risky` and it already appends the full note.
 
-### 3. Short outside crate lists
+`risky-paths.txt` is different. It records every changed path that matches `risk_paths`, before any clearing. `risk_part` compares against it to name the paths that fix rounds added, so a Cargo file that was in the first diff, cleared then and risky later, is not reported as added.
 
-`outside_note` shows at most 5 names in each of its three lists, then ` (+N more)`.
+### 3. Short crate lists on the one-line texts only
+
+The ledger, `cargo-check.txt` and the park card keep every crate name, because the owner reads them before approving outside code. Only the park reason and the gate line are shortened. A function in `review.rs`, `short_note(note: &str) -> String`, acts on a note that starts with `cargo lock check: outside crates added: ` and returns every other note unchanged. It shows at most 5 names in each of the three lists, then ` (+N more)`.
+
+```
+cargo lock check: outside crates added: a 1, b 1, c 1, d 1, e 1 (+2 more); removed: none; source or checksum changed: none, diff stays risky
+```
 
 ## Error handling and edge cases
 
@@ -82,9 +88,8 @@ In `cargo_risk.rs`, with the existing `engine_with_job`, `passing_job`, `outside
 | `a_mixed_diff_drops_cleared_cargo_files` | class is `Risky`, `risky == ["a/src/guard.rs"]`, note is `PASS_NOTE` |
 | `a_mixed_diff_keeps_uncleared_cargo_files` | the outside crate case keeps the Cargo paths and `a/src/guard.rs`, note holds `outside crates added` |
 | `a_mixed_diff_with_the_check_off_has_no_note` | `cargo_lock_check = false`: all paths, `note` is `None` |
-| `the_outside_note_caps_long_lists` | 7 added names give 5 names and `(+2 more)` |
 
-In `review.rs`: `a_risky_line_carries_the_note` asserts `risk_line(true, ["a.rs"], Some("n"))` is `(Note, "risky: a.rs; n")`, and `the_reason_carries_the_note` asserts `risk_reason` ends with `; n` with a note and has no `;` without one.
+In `review.rs`: `the_short_note_caps_long_lists` (7 added names give 5 names and `(+2 more)`, exactly 5 give no `more`, any other note is returned unchanged), `risky_before_clearing_keeps_cargo_files`, `a_risky_line_carries_the_note` asserts `risk_line(true, ["a.rs"], Some("n"))` is `(Note, "risky: a.rs; n")`, and `the_reason_carries_the_note` asserts `risk_reason` ends with `; n` with a note and has no `;` without one.
 
 Commands: `cargo test -j4 -p factory-engine cargo_risk`, `cargo test -j4 -p factory-engine review`, `cargo clippy -j4 -p factory-engine --all-targets -- -D warnings`.
 
@@ -107,7 +112,8 @@ Commands: `cargo test -j4 -p factory-engine cargo_risk`, `cargo test -j4 -p fact
 - A mixed diff with `cargo_lock_check = false` parks as today.
 - A Cargo-only diff behaves as today.
 - The `risk` gate line of a risky diff carries the note.
-- No outside crate list in a note shows more than 5 names.
+- The park reason and the gate line show at most 5 names per crate list; the ledger, `cargo-check.txt` and the park card show every name.
+- A Cargo file that was in the first risky diff is never reported as added by fix rounds.
 - The reference doc says the check also runs on mixed diffs and what it then changes.
 
 ## Out of scope
@@ -118,4 +124,4 @@ Keeping an approval across re-parks and shortening the risky list each get their
 
 - What should the park message do in a mixed diff? Options: run the check and report it, only say it was skipped, list triggers and Cargo files separately. Chosen: run the check and report it. Decided by: user
 - Where does the result show? Chosen: the park reason, the gate line and the existing Risk part. Decided by: call
-- How long may a crate list be? Chosen: 5 names per list, to keep the reason readable. Decided by: call
+- Where is the crate list cut? Options: only the park reason and gate line, nowhere, everywhere at 5 names. Chosen: only the park reason and gate line, at 5 names; the ledger and the card keep every name. Decided by: user
