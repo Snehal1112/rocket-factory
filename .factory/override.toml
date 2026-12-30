@@ -56,3 +56,8 @@ risk_paths = [
 [[checks]]
 paths = ["crates/*/**"]
 commands = ["cargo test -j4 -p {dependents}"]
+
+# A change to these settings runs the tests that read them.
+[[checks]]
+paths = [".factory/**"]
+commands = ["cargo test -j4 -p factory-core the_repo_override"]
