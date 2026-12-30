@@ -973,7 +973,6 @@ mod tests {
         "crates/factory-core/src/home.rs",
         "crates/factory-core/src/homeconfig.rs",
         "crates/factory-core/src/ids.rs",
-        "crates/factory-core/src/layout.rs",
         "crates/factory-core/src/ledger.rs",
         "crates/factory-core/src/lib.rs",
         "crates/factory-core/src/outcome_lines.rs",
@@ -997,7 +996,6 @@ mod tests {
         "crates/factory-engine/src/escalation.rs",
         "crates/factory-engine/src/followups.rs",
         "crates/factory-engine/src/gate_record.rs",
-        "crates/factory-engine/src/intake.rs",
         "crates/factory-engine/src/intake_refusal.rs",
         "crates/factory-engine/src/intake_state.rs",
         "crates/factory-engine/src/jobmsg.rs",
@@ -1012,8 +1010,6 @@ mod tests {
         "crates/factory-engine/src/notion/check.rs",
         "crates/factory-engine/src/notion/client.rs",
         "crates/factory-engine/src/notion/mod.rs",
-        "crates/factory-engine/src/notion/pick.rs",
-        "crates/factory-engine/src/notion/source.rs",
         "crates/factory-engine/src/notion/types.rs",
         "crates/factory-engine/src/one_job.rs",
         "crates/factory-engine/src/planlint.rs",
@@ -1029,7 +1025,6 @@ mod tests {
         "crates/factory-engine/src/tasks.rs",
         "crates/factory-engine/src/tick.rs",
         "crates/factory-engine/src/tickets.rs",
-        "crates/factory-engine/src/tracker.rs",
         "crates/factory-engine/src/waivers.rs",
         "crates/factory-engine/src/work_source.rs",
         "crates/factory-git/src/changes.rs",
@@ -1042,15 +1037,12 @@ mod tests {
         "crates/factory-git/src/reset.rs",
         "crates/factory-git/src/stage.rs",
         "crates/factory-git/src/state.rs",
-        "crates/factory-git/src/tip.rs",
         "crates/factory-git/src/worktree.rs",
         "crates/factory-procgroup/src/bin/shutdown-demo.rs",
         "crates/factory-procgroup/src/lib.rs",
         "crates/factory-procgroup/src/registry.rs",
         "crates/factory-procgroup/src/shutdown.rs",
         "crates/factory-supervisor/src/api/events.rs",
-        "crates/factory-supervisor/src/api/http.rs",
-        "crates/factory-supervisor/src/api/mod.rs",
         "crates/factory-supervisor/src/api/read.rs",
         "crates/factory-supervisor/src/api/testutil.rs",
         "crates/factory-supervisor/src/api/usage.rs",
@@ -1062,7 +1054,6 @@ mod tests {
         "crates/factory-supervisor/src/procinfo.rs",
         "crates/factory-supervisor/src/records.rs",
         "crates/factory-supervisor/src/scheduler.rs",
-        "crates/factory-supervisor/src/spawn.rs",
         "crates/factory-supervisor/src/supervisor.rs",
         "crates/factory-supervisor/src/version_check.rs",
         "crates/factory-telemetry/src/init.rs",
@@ -1138,6 +1129,28 @@ mod tests {
         assert!(config.checks.iter().any(
             |c| c.paths == ["crates/*/**"] && c.commands == ["cargo test -j4 -p {dependents}"]
         ));
+    }
+
+    #[test]
+    fn the_repo_override_keeps_the_guard_files_risky() {
+        // These files guard API access, untrusted input and this list.
+        let config = repo_config();
+        for path in [
+            "crates/factory-supervisor/src/api/http.rs",
+            "crates/factory-supervisor/src/api/mod.rs",
+            "crates/factory-supervisor/src/spawn.rs",
+            "dashboard/src/home_mode.rs",
+            "dashboard/src/server.rs",
+            "dashboard/src/main.rs",
+            "crates/factory-engine/src/intake.rs",
+            "crates/factory-engine/src/tracker.rs",
+            "crates/factory-engine/src/notion/pick.rs",
+            "crates/factory-engine/src/notion/source.rs",
+            "crates/factory-git/src/tip.rs",
+            "crates/factory-core/src/layout.rs",
+        ] {
+            assert!(is_risky(path, &config), "{path}");
+        }
     }
 
     #[test]
