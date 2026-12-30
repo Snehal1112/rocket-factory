@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live board updates in dashboard v1</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 40px 24px 24px; color: #1a2744; background: #f4f7fb; font-family: Geist, system-ui, sans-serif; }
+    main { max-width: 960px; min-width: 0; margin-inline: auto; }
+    .eyebrow { margin: 0 0 8px; font: 500 11px "Geist Mono", monospace; letter-spacing: .14em; color: #3d4f72; }
+    h1 { margin: 0 0 8px; font-size: 28px; font-weight: 400; letter-spacing: -.035em; }
+    .intro { margin: 0 0 24px; font-size: 14px; line-height: 1.55; color: #3d4f72; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    svg { display: block; width: 100%; min-width: 960px; }
+    @media print {
+      body { padding: 0; }
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <p class="eyebrow">PROPOSED DESIGN</p>
+  <h1>Live board updates in dashboard v1</h1>
+  <p class="intro">When a project changes, factory-server tells the browser which board to refresh.</p>
+  <div class="diagram-container" tabindex="0" role="region" aria-label="Board update sequence diagram">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" role="img" aria-labelledby="dashboard-v1-board-notifications-title dashboard-v1-board-notifications-desc">
+      <title id="dashboard-v1-board-notifications-title">Live board updates in dashboard v1</title>
+      <desc id="dashboard-v1-board-notifications-desc">After subscribing and loading a snapshot, dashboard v1 refetches the selected board when factory-server detects a local change and sends a notification, with polling during disconnections and a fresh snapshot on reconnect.</desc>
+      <defs>
+        <marker id="arrow-request" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <path d="M0 0 L8 3 L0 6 Z" fill="#1b4f9c"/>
+        </marker>
+        <marker id="arrow-return" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <path d="M0 0 L8 3 L0 6 Z" fill="#3d4f72"/>
+        </marker>
+        <marker id="arrow-event" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polyline points="0,0 8,3 0,6" fill="none" stroke="#1b4f9c" stroke-width="1.2"/>
+        </marker>
+        <marker id="arrow-local" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polyline points="0,0 8,3 0,6" fill="none" stroke="#3d4f72" stroke-width="1.2"/>
+        </marker>
+      </defs>
+
+      <rect width="960" height="600" fill="#f4f7fb"/>
+      <g stroke="#b7c3d4" stroke-dasharray="3 3">
+        <line x1="168" y1="64" x2="168" y2="448"/>
+        <line x1="480" y1="64" x2="480" y2="448"/>
+        <line x1="792" y1="64" x2="792" y2="288"/>
+      </g>
+
+      <g fill="none" stroke-width="1.2">
+        <line x1="168" y1="124" x2="480" y2="124" stroke="#1b4f9c" marker-end="url(#arrow-request)"/>
+        <line x1="480" y1="168" x2="168" y2="168" stroke="#3d4f72" stroke-dasharray="5 4" marker-end="url(#arrow-return)"/>
+        <line x1="168" y1="212" x2="480" y2="212" stroke="#1b4f9c" marker-end="url(#arrow-request)"/>
+        <line x1="480" y1="256" x2="168" y2="256" stroke="#3d4f72" stroke-dasharray="5 4" marker-end="url(#arrow-return)"/>
+        <line x1="792" y1="288" x2="480" y2="288" stroke="#3d4f72" stroke-dasharray="5 4" marker-end="url(#arrow-local)"/>
+        <line x1="480" y1="344" x2="168" y2="344" stroke="#1b4f9c" stroke-dasharray="5 4" stroke-width="2" marker-end="url(#arrow-event)"/>
+        <line x1="168" y1="392" x2="480" y2="392" stroke="#1b4f9c" marker-end="url(#arrow-request)"/>
+        <line x1="480" y1="436" x2="168" y2="436" stroke="#3d4f72" stroke-dasharray="5 4" marker-end="url(#arrow-return)"/>
+      </g>
+
+      <g text-anchor="middle" font-family="Geist Mono, monospace" font-size="8" letter-spacing=".06em" fill="#3d4f72">
+        <rect x="264" y="104" width="120" height="12" fill="#f4f7fb"/>
+        <text x="324" y="113">SUBSCRIBE</text>
+        <rect x="264" y="148" width="120" height="12" fill="#f4f7fb"/>
+        <text x="324" y="157">STREAM READY</text>
+        <rect x="264" y="192" width="120" height="12" fill="#f4f7fb"/>
+        <text x="324" y="201">GET STATE</text>
+        <rect x="264" y="236" width="120" height="12" fill="#f4f7fb"/>
+        <text x="324" y="245">INITIAL JSON</text>
+        <rect x="576" y="268" width="120" height="12" fill="#f4f7fb"/>
+        <text x="636" y="277">CHANGE SEEN</text>
+        <rect x="264" y="324" width="120" height="12" fill="#f4f7fb"/>
+        <text x="324" y="333" fill="#1b4f9c" font-weight="600">BOARD CHANGED</text>
+        <rect x="264" y="372" width="120" height="12" fill="#f4f7fb"/>
+        <text x="324" y="381">GET STATE</text>
+        <rect x="264" y="416" width="120" height="12" fill="#f4f7fb"/>
+        <text x="324" y="425">LATEST JSON</text>
+      </g>
+
+      <g fill="#e8eef5" stroke="#b7c3d4">
+        <rect x="56" y="16" width="224" height="48" rx="6"/>
+        <rect x="368" y="16" width="224" height="48" rx="6"/>
+        <rect x="680" y="16" width="224" height="48" rx="6"/>
+      </g>
+      <g text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#1a2744">
+        <text x="168" y="37">Dashboard v1</text>
+        <text x="480" y="37">factory-server</text>
+        <text x="792" y="37">Local project state</text>
+      </g>
+      <g text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#4a6285">
+        <text x="168" y="52">EventSource + TanStack Query</text>
+        <text x="480" y="52">SSE and JSON endpoints</text>
+        <text x="792" y="52">Board, cost summary, agent log</text>
+      </g>
+
+      <g font-family="Geist, sans-serif" font-size="13" fill="#1a2744">
+        <line x1="544" y1="324" x2="544" y2="428" stroke="#b7c3d4"/>
+        <text x="560" y="339" font-weight="600">One notification per burst</text>
+        <text x="560" y="362">The event carries the project name.</text>
+        <text x="560" y="382">TanStack Query refetches only the selected</text>
+        <text x="560" y="402">board when its project matches.</text>
+        <text x="560" y="425" font-family="Geist Mono, monospace" font-size="11" fill="#4a6285">GET /api/projects/{project}/state</text>
+      </g>
+
+      <g font-family="Geist, sans-serif" fill="#1a2744">
+        <rect x="56" y="472" width="848" height="64" rx="6" fill="#e8eef5"/>
+        <text x="76" y="496" font-size="12" font-weight="600">If the stream drops</text>
+        <text x="76" y="518" font-size="13">Poll the selected board while disconnected. Fetch a fresh snapshot as soon as the stream reconnects.</text>
+      </g>
+
+      <g stroke-width="1.2">
+        <line x1="56" y1="568" x2="84" y2="568" stroke="#1b4f9c" marker-end="url(#arrow-request)"/>
+        <line x1="208" y1="568" x2="236" y2="568" stroke="#3d4f72" stroke-dasharray="5 4" marker-end="url(#arrow-return)"/>
+        <line x1="336" y1="568" x2="364" y2="568" stroke="#3d4f72" stroke-dasharray="5 4" marker-end="url(#arrow-local)"/>
+        <line x1="472" y1="568" x2="500" y2="568" stroke="#1b4f9c" stroke-dasharray="5 4" marker-end="url(#arrow-event)"/>
+      </g>
+      <g font-family="Geist, sans-serif" font-size="11" fill="#3d4f72">
+        <text x="96" y="572">HTTP request</text>
+        <text x="248" y="572">HTTP reply</text>
+        <text x="376" y="572">Local signal</text>
+        <text x="512" y="572">SSE notification</text>
+      </g>
+    </svg>
+  </div>
+</main>
+</body>
+</html>
