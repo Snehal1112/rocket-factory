@@ -278,16 +278,39 @@ fn a_deleted_nested_workspace_manifest_parks() {
     assert!(line.contains("nested/Cargo.toml"), "{line}");
 }
 
+/// The reason of a risky park.
+fn risky_reason(decision: &Decision) -> &str {
+    match decision {
+        Decision::NeedsHuman { kind, reason } => {
+            assert_eq!(*kind, ParkKind::RiskyDiff);
+            reason
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
 #[test]
-fn a_cargo_file_beside_another_risky_path_stays_risky_without_cargo() {
-    let fx = fixture();
+fn a_cargo_file_beside_another_risky_path_parks_with_only_that_path() {
+    let mut fx = fixture();
+    fx.config.gate_record = true;
     let files = vec![
         ("a/Cargo.toml", package("a", "# a note\n")),
         ("src/auth.rs", "\n".to_string()),
     ];
-    assert_risky(&run_job(&fx, change(files, false)));
-    assert!(!fx.job_dir.join("cargo-check.txt").exists());
-    assert_no_check_line(&fx);
+    let decision = run_job(&fx, change(files, false));
+    assert_eq!(
+        risky_reason(&decision),
+        format!("risky diff: risky paths (1): src/auth.rs; {PASS_LINE}")
+    );
+    assert_eq!(check_line(&fx), PASS_LINE);
+    let lines = factory_core::gate_record::read(&fx.job_dir);
+    let risk: Vec<_> = lines
+        .iter()
+        .filter(|l| l.gate == factory_core::gate_record::GateKey::Risk)
+        .collect();
+    assert_eq!(risk.len(), 1, "{lines:?}");
+    assert_eq!(risk[0].result, factory_core::gate_record::GateResult::Note);
+    assert_eq!(risk[0].detail, format!("risky: src/auth.rs; {PASS_LINE}"));
 }
 
 #[test]
@@ -297,6 +320,27 @@ fn a_cargo_config_change_parks() {
     files.push((".cargo/config.toml", "[build]\n".to_string()));
     assert_risky(&run_job(&fx, change(files, true)));
     assert_no_check_line(&fx);
+    assert!(!fx.job_dir.join("cargo-check.txt").exists());
+}
+
+#[test]
+fn an_upper_case_cargo_config_parks_without_cargo() {
+    let fx = fixture();
+    let mut files = internal_dep();
+    files.push((".CARGO/config.toml", "[build]\n".to_string()));
+    assert_risky(&run_job(&fx, change(files, true)));
+    assert_no_check_line(&fx);
+    assert!(!fx.job_dir.join("cargo-check.txt").exists());
+}
+
+#[test]
+fn a_rust_toolchain_change_parks_without_cargo() {
+    let fx = fixture();
+    let mut files = internal_dep();
+    files.push(("rust-toolchain.toml", "[toolchain]\n".to_string()));
+    assert_risky(&run_job(&fx, change(files, true)));
+    assert_no_check_line(&fx);
+    assert!(!fx.job_dir.join("cargo-check.txt").exists());
 }
 
 #[test]
@@ -494,6 +538,45 @@ fn a_cleared_round_then_an_outside_crate_hits_the_risky_cap() {
     assert!(risk.text.contains("Cargo.lock"), "{}", risk.text);
     assert!(!risk.text.contains("added by fix rounds"), "{}", risk.text);
     assert!(risk.text.contains("signal-hook 0.3.17"), "{}", risk.text);
+}
+
+#[test]
+fn a_cleared_cargo_file_is_not_added_by_a_later_fix_round() {
+    let mut fx = fixture();
+    fx.config.fix_rounds = 2;
+    fx.config.risky_fix_rounds = Some(1);
+    let mut files = internal_dep();
+    files.push(("src/auth.rs", "\n".to_string()));
+    let runner = scripted(vec![change(files, true)]);
+    fx.engine(&runner).build_stage().expect("build");
+    fx.engine(&runner).checks_stage().expect("checks");
+    let review = fx.engine(&changes()).review_stage().expect("review");
+    assert_eq!(review.decision, Decision::FixRound);
+    fx.engine(&changes())
+        .apply_decision(&review)
+        .expect("apply");
+    let first = std::fs::read_to_string(fx.job_dir.join("risky-paths.txt")).expect("risky paths");
+    assert!(first.contains("Cargo.lock"), "{first}");
+
+    let runner = scripted(vec![outside_crate()]);
+    fx.engine(&runner).build_stage().expect("fix build");
+    fx.engine(&runner).checks_stage().expect("checks");
+    let review = fx.engine(&approving()).review_stage().expect("review");
+    assert_risky(&review.decision);
+    fx.engine(&approving())
+        .apply_decision(&review)
+        .expect("apply");
+
+    let list = std::fs::read_to_string(fx.job_dir.join("risky-paths.txt")).expect("risky paths");
+    assert!(list.contains("Cargo.lock"), "{list}");
+    let record = factory_core::ParkRecord::read(&fx.job_dir).expect("park.json");
+    let risk = record
+        .parts
+        .iter()
+        .find(|p| p.title == "Risk")
+        .expect("risk part");
+    assert!(risk.text.contains("Cargo.lock"), "{}", risk.text);
+    assert!(!risk.text.contains("added by fix rounds"), "{}", risk.text);
 }
 
 #[test]

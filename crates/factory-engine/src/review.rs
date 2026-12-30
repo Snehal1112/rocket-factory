@@ -3,11 +3,12 @@ use std::path::PathBuf;
 use factory_checks::ChecksReport;
 use factory_core::gate_record::{ApprovedBy, GateKey, GateResult};
 use factory_core::{
-    budget_state, combine_verdicts, open_blockers, parse_verdict, DiffClass, LastReview, ParkKind,
-    ResumeAt, ReviewState, Stage, Verdict, REVIEW_ROLES,
+    budget_state, combine_verdicts, open_blockers, parse_verdict, Config, DiffClass, LastReview,
+    ParkKind, ResumeAt, ReviewState, Stage, Verdict, REVIEW_ROLES,
 };
 use factory_git::GitError;
 
+use crate::cargo_risk::risky_paths;
 use crate::decide::{decide, risk_summary, DecideInput, Decision};
 use crate::ports::{git_err, io_err, short_sha, JobView};
 use crate::specs::{ReviewerExtra, SECURITY_AGENT};
@@ -107,11 +108,13 @@ impl Engine<'_> {
         let risk = self.risk(&paths);
         let class = risk.class;
         let risky = risk.is_risky();
-        // The first review of a risky job records its risky paths, so a park can name those that fix rounds added.
+        // The first review of a risky job records every path that matched `risk_paths`, even the Cargo files the
+        // lock check cleared, so a park can name only the paths that fix rounds added.
         let first_risky = self.job_dir.join(crate::park::RISKY_PATHS_FILE);
         if risky && !first_risky.exists() {
             // Like the other evidence files, this one is best effort and never stops the review.
-            let _ = std::fs::write(&first_risky, risk.risky.join("\n") + "\n");
+            let listed = risky_paths(&paths, &self.config);
+            let _ = std::fs::write(&first_risky, listed.join("\n") + "\n");
         }
         let (risk_result, risk_detail) = risk_line(risky, &risk.risky, risk.note.as_deref());
         self.gate(GateKey::Risk, risk_result, &risk_detail);
@@ -343,7 +346,7 @@ impl Engine<'_> {
             checks_ok,
             verdict: &verdict,
             class,
-            risky_summary: risk_summary(&risk.risky, &self.config),
+            risky_summary: risk_reason(&risk.risky, risk.note.as_deref(), &self.config),
             diff_lines: whole.changed_lines(),
             diff_cap: self.config.diff_cap_lines as usize,
             budget: budget_state(used, self.config.budget_weighted),
@@ -544,13 +547,69 @@ pub(crate) fn next_sync_number(job_dir: &std::path::Path, round: u32) -> Result<
     Ok(highest.saturating_add(1))
 }
 
-/// The `risk` line: pass for a normal diff or one the Cargo lock check cleared, note for a risky one.
-/// `cleared_by_lock` is the lock check's note when it cleared the diff, and is ignored for a risky one.
-fn risk_line(risky: bool, paths: &[String], cleared_by_lock: Option<&str>) -> (GateResult, String) {
-    if risky {
-        return (GateResult::Note, format!("risky: {}", paths.join(", ")));
+/// The outside-crates note of the Cargo lock check, cut into its fixed parts.
+const OUTSIDE_PREFIX: &str = "cargo lock check: outside crates added: ";
+const OUTSIDE_REMOVED: &str = "; removed: ";
+const OUTSIDE_CHANGED: &str = "; source or checksum changed: ";
+const OUTSIDE_SUFFIX: &str = ", diff stays risky";
+
+/// How many crate names a one-line text shows per list.
+const SHOWN_CRATES: usize = 5;
+
+/// The first names of a `, `-separated crate list, with the count of the rest.
+fn cap_list(list: &str) -> String {
+    let names: Vec<&str> = list.split(", ").collect();
+    if names.len() <= SHOWN_CRATES {
+        return list.to_string();
     }
-    match cleared_by_lock {
+    format!(
+        "{} (+{} more)",
+        names[..SHOWN_CRATES].join(", "),
+        names.len() - SHOWN_CRATES
+    )
+}
+
+/// The outside-crates note with each crate list cut to a few names, or `None` for any other note.
+fn cap_outside_note(note: &str) -> Option<String> {
+    let (added, rest) = note
+        .strip_prefix(OUTSIDE_PREFIX)?
+        .split_once(OUTSIDE_REMOVED)?;
+    let (removed, rest) = rest.split_once(OUTSIDE_CHANGED)?;
+    let changed = rest.strip_suffix(OUTSIDE_SUFFIX)?;
+    Some(format!(
+        "{OUTSIDE_PREFIX}{}{OUTSIDE_REMOVED}{}{OUTSIDE_CHANGED}{}{OUTSIDE_SUFFIX}",
+        cap_list(added),
+        cap_list(removed),
+        cap_list(changed)
+    ))
+}
+
+/// The lock check's note for a one-line text. The ledger and the park card keep every crate name.
+fn short_note(note: &str) -> String {
+    cap_outside_note(note).unwrap_or_else(|| note.to_string())
+}
+
+/// The park reason of a risky diff: the risky paths, then the lock check's short note when there is one.
+fn risk_reason(risky: &[String], note: Option<&str>, cfg: &Config) -> String {
+    let summary = risk_summary(risky, cfg);
+    match note {
+        Some(note) => format!("{summary}; {}", short_note(note)),
+        None => summary,
+    }
+}
+
+/// The `risk` line: pass for a normal diff or one the Cargo lock check cleared, note for a risky one.
+/// `note` is the lock check's note. A risky line carries its short form, a cleared line the whole note.
+fn risk_line(risky: bool, paths: &[String], note: Option<&str>) -> (GateResult, String) {
+    if risky {
+        let mut text = format!("risky: {}", paths.join(", "));
+        if let Some(note) = note {
+            text.push_str("; ");
+            text.push_str(&short_note(note));
+        }
+        return (GateResult::Note, text);
+    }
+    match note {
         Some(note) => (
             GateResult::Pass,
             format!("cleared by the Cargo lock check; {note}"),
@@ -673,7 +732,45 @@ mod tests {
         assert_eq!(text, "cleared by the Cargo lock check; only lock bumps");
         let (result, text) = risk_line(true, &["a.rs".to_string()], Some("x"));
         assert_eq!(result, GateResult::Note);
+        assert_eq!(text, "risky: a.rs; x");
+    }
+
+    #[test]
+    fn a_risky_line_carries_the_note() {
+        let (result, text) = risk_line(true, &["a.rs".to_string()], Some("n"));
+        assert_eq!(result, GateResult::Note);
+        assert_eq!(text, "risky: a.rs; n");
+        let (_, text) = risk_line(true, &["a.rs".to_string()], None);
         assert_eq!(text, "risky: a.rs");
+    }
+
+    #[test]
+    fn the_reason_carries_the_note() {
+        let cfg = Config {
+            risk_paths: vec!["a.rs".into()],
+            ..Config::default()
+        };
+        let paths = ["a.rs".to_string()];
+        assert_eq!(
+            risk_reason(&paths, Some("n"), &cfg),
+            "risky paths (1): a.rs; n"
+        );
+        assert_eq!(risk_reason(&paths, None, &cfg), "risky paths (1): a.rs");
+    }
+
+    #[test]
+    fn the_short_note_caps_long_lists() {
+        let head = "cargo lock check: outside crates added: ";
+        let tail = "; removed: none; source or checksum changed: none, diff stays risky";
+        let seven = format!("{head}c1 1, c2 1, c3 1, c4 1, c5 1, c6 1, c7 1{tail}");
+        assert_eq!(
+            short_note(&seven),
+            format!("{head}c1 1, c2 1, c3 1, c4 1, c5 1 (+2 more){tail}")
+        );
+        let five = format!("{head}c1 1, c2 1, c3 1, c4 1, c5 1{tail}");
+        assert_eq!(short_note(&five), five);
+        let other = "cargo lock check: a, b, c, d, e, f, g, diff stays risky";
+        assert_eq!(short_note(other), other);
     }
 
     fn approving(role: &'static str) -> RolePart {

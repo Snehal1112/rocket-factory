@@ -204,6 +204,22 @@ fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+/// The changed paths that match `risk_paths`, before the Cargo lock check clears any of them.
+pub(crate) fn risky_paths(paths: &[String], config: &Config) -> Vec<String> {
+    paths
+        .iter()
+        .filter(|p| classify_paths(std::slice::from_ref(*p), config) == DiffClass::Risky)
+        .cloned()
+        .collect()
+}
+
+/// True for a path in a `.cargo` folder or a `rust-toolchain*` file, which cargo or rustup would read from the export.
+/// It ignores case, because a file system that ignores case finds `.CARGO/config.toml` as `.cargo/config.toml`.
+fn is_toolchain_file(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    lower.split('/').any(|part| part == ".cargo") || file_name(&lower).starts_with("rust-toolchain")
+}
+
 /// A path relative to `root` for a message, `.` for the root itself.
 fn shown(path: &Path, root: &Path) -> String {
     match path.strip_prefix(root) {
@@ -229,17 +245,22 @@ impl Engine<'_> {
                 note: None,
             };
         }
-        let risky: Vec<String> = paths
-            .iter()
-            .filter(|p| classify_paths(std::slice::from_ref(*p), &self.config) == DiffClass::Risky)
-            .cloned()
-            .collect();
+        let risky = risky_paths(paths, &self.config);
         let stays_risky = |note: Option<String>| Risk {
             class: DiffClass::Risky,
             risky: risky.clone(),
             note,
         };
-        if !self.config.cargo_lock_check || !risky.iter().all(|p| cargo_clearable(p, &self.config))
+        // The paths that stay risky even when the Cargo files are clear.
+        let rest: Vec<String> = risky
+            .iter()
+            .filter(|p| !cargo_clearable(p, &self.config))
+            .cloned()
+            .collect();
+        // Cargo reads a job's own `.cargo` config and toolchain file, and either can run code, so cargo never runs then.
+        if !self.config.cargo_lock_check
+            || rest.len() == risky.len()
+            || paths.iter().any(|p| is_toolchain_file(p))
         {
             return stays_risky(None);
         }
@@ -264,14 +285,17 @@ impl Engine<'_> {
         }
         let to_risk = |same: bool, note: String| {
             let note = (!note.is_empty()).then_some(note);
-            if same {
-                Risk {
-                    class: DiffClass::Normal,
-                    risky: Vec::new(),
-                    note,
-                }
-            } else {
-                stays_risky(note)
+            if !same {
+                return stays_risky(note);
+            }
+            Risk {
+                class: if rest.is_empty() {
+                    DiffClass::Normal
+                } else {
+                    DiffClass::Risky
+                },
+                risky: rest.clone(),
+                note,
             }
         };
         // A stored verdict writes no ledger line and no memo: an earlier run already wrote the line.
@@ -630,25 +654,50 @@ pub(crate) mod tests {
 
     /// A job whose head adds an internal path dependency, which the check clears.
     fn passing_job() -> JobRepo {
-        let head = workspace("b = { path = \"../b\" }\n");
-        let head: Vec<(&str, String)> = head
+        engine_with_job(&workspace(""), &passing_head())
+    }
+
+    /// The base lock with an outside crate added.
+    fn outside_lock() -> String {
+        let mut lock = workspace("")
             .into_iter()
-            .filter(|(n, _)| *n == "a/Cargo.toml" || *n == "Cargo.lock")
-            .collect();
-        engine_with_job(&workspace(""), &head)
+            .find(|(n, _)| *n == "Cargo.lock")
+            .expect("lock")
+            .1;
+        lock.push_str("\n[[package]]\nname = \"libc\"\nversion = \"0.2.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"aa\"\n");
+        lock
     }
 
     /// A job whose head lock gains an outside crate, which keeps it risky.
     fn outside_job() -> JobRepo {
-        let base = workspace("");
-        let mut lock = base
-            .iter()
-            .find(|(n, _)| *n == "Cargo.lock")
-            .expect("lock")
-            .1
-            .clone();
-        lock.push_str("\n[[package]]\nname = \"libc\"\nversion = \"0.2.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"aa\"\n");
-        engine_with_job(&base, &[("Cargo.lock", lock)])
+        engine_with_job(&workspace(""), &[("Cargo.lock", outside_lock())])
+    }
+
+    /// Adds a risky file that is not a Cargo file to a job's head files.
+    fn mixed(mut head: Vec<(&'static str, String)>) -> JobRepo {
+        head.push(("a/src/guard.rs", "\n".to_string()));
+        engine_with_job(&workspace(""), &head)
+    }
+
+    fn mixed_config() -> Config {
+        let mut cfg = config();
+        cfg.risk_paths.push("a/src/guard.rs".into());
+        cfg
+    }
+
+    /// The head files of `passing_job`.
+    fn passing_head() -> Vec<(&'static str, String)> {
+        workspace("b = { path = \"../b\" }\n")
+            .into_iter()
+            .filter(|(n, _)| *n == "a/Cargo.toml" || *n == "Cargo.lock")
+            .collect()
+    }
+
+    /// The risk of a job under `cfg`, with the export folder under `temp_root`.
+    fn risk_with(job: &JobRepo, cfg: Config, temp_root: &Path) -> Risk {
+        let engine = job.engine(cfg);
+        let paths = engine.job_changed_paths().expect("paths");
+        engine.risk_in(&paths, temp_root)
     }
 
     fn is_empty(dir: &Path) -> bool {
@@ -656,9 +705,137 @@ pub(crate) mod tests {
     }
 
     fn risk_of(job: &JobRepo, temp_root: &Path) -> Risk {
-        let engine = job.engine(config());
-        let paths = engine.job_changed_paths().expect("paths");
-        engine.risk_in(&paths, temp_root)
+        risk_with(job, config(), temp_root)
+    }
+
+    #[test]
+    fn risky_paths_keeps_cargo_files() {
+        let cfg = Config {
+            risk_paths: vec!["**/Cargo.lock".into(), "g.rs".into()],
+            ..Config::default()
+        };
+        let paths = ["Cargo.lock", "g.rs", "n.rs"].map(String::from);
+        assert_eq!(risky_paths(&paths, &cfg), vec!["Cargo.lock", "g.rs"]);
+    }
+
+    #[test]
+    fn toolchain_files_are_found_by_folder_and_name() {
+        for path in [
+            ".cargo/config.toml",
+            "a/.cargo/config",
+            "rust-toolchain",
+            "a/rust-toolchain.toml",
+            ".CARGO/config.toml",
+            "A/Rust-Toolchain.toml",
+        ] {
+            assert!(is_toolchain_file(path), "{path}");
+        }
+        for path in ["a/Cargo.toml", "cargo/config.toml", "a/my-rust-toolchain"] {
+            assert!(!is_toolchain_file(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_toolchain_file_stops_cargo_even_when_no_glob_names_it() {
+        let mut head = passing_head();
+        head.push(("rust-toolchain.toml", "[toolchain]\n".to_string()));
+        let job = engine_with_job(&workspace(""), &head);
+        let root = tempfile::tempdir().expect("temp root");
+        let risk = risk_with(&job, config(), root.path());
+        assert_eq!(risk.class, DiffClass::Risky);
+        assert_eq!(risk.risky, vec!["Cargo.lock", "a/Cargo.toml"]);
+        assert!(risk.note.is_none());
+        assert!(is_empty(root.path()));
+    }
+
+    #[test]
+    fn a_mixed_diff_drops_cleared_cargo_files() {
+        let job = mixed(passing_head());
+        let root = tempfile::tempdir().expect("temp root");
+        let risk = risk_with(&job, mixed_config(), root.path());
+        assert_eq!(risk.class, DiffClass::Risky);
+        assert_eq!(risk.risky, vec!["a/src/guard.rs"]);
+        assert_eq!(risk.note.as_deref(), Some(PASS_NOTE));
+    }
+
+    #[test]
+    fn a_mixed_diff_keeps_uncleared_cargo_files() {
+        let job = mixed(vec![("Cargo.lock", outside_lock())]);
+        let root = tempfile::tempdir().expect("temp root");
+        let risk = risk_with(&job, mixed_config(), root.path());
+        assert_eq!(risk.class, DiffClass::Risky);
+        assert_eq!(risk.risky, vec!["Cargo.lock", "a/src/guard.rs"]);
+        let note = risk.note.expect("note");
+        assert!(note.contains("outside crates added: libc 0.2.1"), "{note}");
+    }
+
+    #[test]
+    fn a_mixed_diff_with_the_check_off_has_no_note() {
+        let job = mixed(passing_head());
+        let mut cfg = mixed_config();
+        cfg.cargo_lock_check = false;
+        let root = tempfile::tempdir().expect("temp root");
+        let risk = risk_with(&job, cfg, root.path());
+        assert_eq!(risk.class, DiffClass::Risky);
+        assert_eq!(
+            risk.risky,
+            vec!["Cargo.lock", "a/Cargo.toml", "a/src/guard.rs"]
+        );
+        assert!(risk.note.is_none());
+    }
+
+    #[test]
+    fn a_mixed_diff_keeps_all_paths_when_the_check_cannot_run() {
+        let outer = tempfile::tempdir().expect("temp root");
+        std::fs::write(outer.path().join("Cargo.toml"), "[workspace]\n").expect("write");
+        let inner = outer.path().join("inner");
+        std::fs::create_dir(&inner).expect("mkdir");
+        let job = mixed(passing_head());
+        let risk = risk_with(&job, mixed_config(), &inner);
+        assert_eq!(risk.class, DiffClass::Risky);
+        assert_eq!(
+            risk.risky,
+            vec!["Cargo.lock", "a/Cargo.toml", "a/src/guard.rs"]
+        );
+        let note = risk.note.expect("note");
+        assert!(
+            note.contains("a Cargo file sits above the export folder"),
+            "{note}"
+        );
+    }
+
+    #[test]
+    fn a_stored_pass_still_lists_the_other_paths() {
+        let job = mixed(passing_head());
+        let key = store_key(&job.head, &mixed_config());
+        write_store(&job.job_dir, &key, true, PASS_NOTE).expect("store");
+        let root = tempfile::tempdir().expect("temp root");
+        let risk = risk_with(&job, mixed_config(), root.path());
+        assert_eq!(risk.class, DiffClass::Risky);
+        assert_eq!(risk.risky, vec!["a/src/guard.rs"]);
+        assert!(is_empty(root.path()));
+    }
+
+    #[test]
+    fn a_cargo_file_another_glob_names_stays_listed() {
+        let job = mixed(passing_head());
+        let mut cfg = mixed_config();
+        cfg.risk_paths.push("a/*".into());
+        let root = tempfile::tempdir().expect("temp root");
+        let risk = risk_with(&job, cfg, root.path());
+        assert_eq!(risk.class, DiffClass::Risky);
+        assert_eq!(risk.risky, vec!["a/Cargo.toml", "a/src/guard.rs"]);
+    }
+
+    #[test]
+    fn a_diff_with_no_cargo_file_has_no_note() {
+        let job = mixed(Vec::new());
+        let root = tempfile::tempdir().expect("temp root");
+        let risk = risk_with(&job, mixed_config(), root.path());
+        assert_eq!(risk.class, DiffClass::Risky);
+        assert_eq!(risk.risky, vec!["a/src/guard.rs"]);
+        assert!(risk.note.is_none());
+        assert!(is_empty(root.path()));
     }
 
     #[test]
